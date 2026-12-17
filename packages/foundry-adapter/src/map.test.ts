@@ -332,7 +332,8 @@ describe("sanitizeHtml allowlist", () => {
 });
 
 describe("planImport (duplicate-safe)", () => {
-  const bundle: { bundleId: string; entries: ContentEntry[] } = {
+  const bundle = {
+    hashes: new Map([[feature.id, "d".repeat(64)]]),
     bundleId: "b".repeat(16),
     entries: [feature],
   };
@@ -346,16 +347,48 @@ describe("planImport (duplicate-safe)", () => {
     expect(plan.update).toHaveLength(0);
   });
 
-  it("skips unchanged (same bundle id)", () => {
-    const plan = planImport(bundle, existingFor(bundle.bundleId));
-    expect(plan.skip).toEqual([{ entryId: feature.id, reason: "unchanged" }]);
-    expect(plan.create).toHaveLength(0);
+  const hash = "d".repeat(64);
+  const tracked = (liveHash = hash, contentHash = hash) => [
+    {
+      _id: "abc123",
+      liveHash,
+      flags: {
+        [FLAG_KEY]: {
+          entryId: feature.id,
+          bundleId: bundle.bundleId,
+          contentHash,
+          baselineHash: hash,
+        },
+      },
+    },
+  ];
+  const source = { ...bundle, hashes: new Map([[feature.id, hash]]) };
+  it("skips unchanged content even across bundles", () => {
+    expect(
+      planImport({ ...source, bundleId: "c".repeat(16) }, tracked()).skip[0]
+        ?.reason,
+    ).toBe("unchanged");
   });
-
-  it("updates in place when the bundle was regenerated", () => {
-    const plan = planImport(bundle, existingFor("c".repeat(16)));
-    expect(plan.update).toHaveLength(1);
-    expect(plan.update[0]!._id).toBe("abc123");
+  it("updates corrected content in the same bundle", () => {
+    expect(
+      planImport(source, tracked(hash, "e".repeat(64))).update[0]?._id,
+    ).toBe("abc123");
+  });
+  it("protects local changes when the source changes", () => {
+    expect(
+      planImport(source, tracked("f".repeat(64), "e".repeat(64))).skip[0]
+        ?.reason,
+    ).toBe("local_edit");
+  });
+  it("protects legacy docs even across bundles", () => {
+    expect(
+      planImport(source, existingFor("c".repeat(16))).skip[0]?.reason,
+    ).toBe("no_baseline");
+  });
+  it("refuses ambiguous matches", () => {
+    expect(
+      planImport(source, [...tracked(), ...tracked()]).skip[0]?.reason,
+    ).toBe("ambiguous");
   });
 
   it("never duplicates within one bundle", () => {

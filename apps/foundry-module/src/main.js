@@ -6,6 +6,7 @@
  * All mapping/planning logic is bundled from @tomeshare/foundry-adapter
  * (build.mjs); this file only wires Foundry UI + document calls.
  */
+import { bindChildren, digest, snapshot, stamp } from "./revisions.js";
 import { validateBundle } from "@tomeshare/schema";
 import { escapeHtml, FLAG_KEY, planImport } from "@tomeshare/foundry-adapter";
 
@@ -89,7 +90,10 @@ function openDialog() {
     });
 }
 
+let importing = false;
 async function runImport(file, packId) {
+  if (importing) return notify("TomeShare: import already running", "warn");
+  importing = true;
   try {
     // data-directory paths are served at the app root (modules/, images/, …)
     const raw = await fetch(`/${file}`).then((r) =>
@@ -126,9 +130,21 @@ async function runImport(file, packId) {
           `${collection} is locked or has the wrong document type`,
         );
       const existing = pack ? await pack.getDocuments() : [];
+      const hashes = new Map(
+        await Promise.all(entries.map(async (e) => [e.id, await digest(e)])),
+      );
+      const prior = await Promise.all(
+        existing
+          .filter((d) => hashes.has(d.flags?.[FLAG_KEY]?.entryId))
+          .map(async (d) => ({
+            _id: d.id,
+            flags: d.flags,
+            liveHash: await snapshot(d),
+          })),
+      );
       const plan = planImport(
-        { bundleId: bundle.bundleId, entries },
-        existing.map((d) => ({ _id: d.id, flags: d.flags })),
+        { bundleId: bundle.bundleId, entries, hashes },
+        prior,
       );
       const DocumentClass = await getDocumentClass(type);
       jobs.push({
@@ -136,41 +152,77 @@ async function runImport(file, packId) {
         type,
         collection,
         pack,
-        entries,
+        hashes,
         plan,
         byId: new Map(existing.map((d) => [d.id, d])),
         create: plan.create.map((p) => new DocumentClass(p.data)),
       });
     }
     for (const job of jobs) {
-      const { name, type, collection, entries, plan, byId, create } = job;
+      const { name, type, collection, hashes, plan, byId, create } = job;
       const pack = job.pack ?? (await createPack(name, type));
-      for (const doc of create) await pack.importDocument(doc);
-      for (const update of plan.update)
-        await byId.get(update._id).update(stripId(update.data));
-      const expected = new Set(entries.map((e) => e.id));
-      const after = await pack.getDocuments();
-      const owned = after
-        .map((d) => d.flags?.[FLAG_KEY])
-        .filter(
-          (f) => f?.bundleId === bundle.bundleId && expected.has(f.entryId),
-        );
-      const verified = new Set(owned.map((f) => f.entryId)).size;
-      if (verified !== expected.size || owned.length !== verified) {
+      const protectedIds = new Set();
+      function protect(entryId, reason) {
+        protectedIds.add(entryId);
         notify(
-          `TomeShare: verification mismatch in ${collection} (${verified}/${expected.size} distinct, ${owned.length} matching documents)`,
+          `TomeShare: ${collection} preserved ${entryId} (${reason})`,
           "warn",
         );
-      } else {
+      }
+      for (const { entryId, reason } of plan.skip)
+        if (reason !== "unchanged") protect(entryId, reason);
+      for (const doc of create) {
+        const saved = await pack.importDocument(doc);
+        if (saved?.flags?.[FLAG_KEY]?.entryId !== doc.flags[FLAG_KEY].entryId) {
+          notify(`TomeShare: verification mismatch in ${collection}`, "warn");
+          return;
+        }
+        await stamp(saved, doc.flags[FLAG_KEY]);
+      }
+      let updated = 0;
+      for (const update of plan.update) {
+        const doc = byId.get(update._id);
+        const expected = update.data.flags[FLAG_KEY];
+        if ((await snapshot(doc)) !== doc.flags[FLAG_KEY].baselineHash) {
+          protect(expected.entryId, "local_edit");
+          continue;
+        }
+        if (!bindChildren(doc, update.data)) {
+          protect(expected.entryId, "embedded_change");
+          continue;
+        }
+        const saved = await doc.update(stripId(update.data));
+        await stamp(saved, expected);
+        updated++;
+      }
+      const after = await pack.getDocuments();
+      const verified = new Set();
+      let mismatch = false;
+      for (const doc of after) {
+        const f = doc.flags?.[FLAG_KEY];
+        if (!f || protectedIds.has(f.entryId) || !hashes.has(f.entryId))
+          continue;
+        if (
+          verified.has(f.entryId) ||
+          f.contentHash !== hashes.get(f.entryId) ||
+          f.baselineHash !== (await snapshot(doc))
+        )
+          mismatch = true;
+        else verified.add(f.entryId);
+      }
+      if (mismatch || verified.size + protectedIds.size !== hashes.size)
+        notify(`TomeShare: verification mismatch in ${collection}`, "warn");
+      else
         notify(
-          `TomeShare: ${collection} → created ${create.length}, updated ${plan.update.length}, skipped ${plan.skip.length} (verified ${verified})`,
+          `TomeShare: ${collection} → created ${create.length}, updated ${updated}, skipped ${hashes.size - create.length - updated} (verified ${verified.size}, protected ${protectedIds.size})`,
           "info",
         );
-      }
     }
   } catch (e) {
     console.error("TomeShare import failed", e);
-    notify(`TomeShare import failed: ${e.message}`, "error");
+    notify(`TomeShare import failed: ${escapeHtml(e.message)}`, "error");
+  } finally {
+    importing = false;
   }
 }
 

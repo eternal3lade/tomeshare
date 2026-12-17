@@ -17,14 +17,15 @@ const bundle = {
   entries: [feature, journal],
 };
 function pack(collection: string, documentName: string) {
-  const docs: unknown[] = [];
+  const docs: Record<string, unknown>[] = [];
   return {
     collection,
     documentName,
     metadata: { packageType: "world" },
     getDocuments: async () => [...docs],
     importDocument: vi.fn(async (doc: object) => {
-      docs.push(doc);
+      docs.push(doc as Record<string, unknown>);
+      return doc;
     }),
   };
 }
@@ -42,8 +43,18 @@ async function setup(data = bundle) {
   vi.stubGlobal("game", { user: { isGM: true }, packs: [item, page] });
   const config = {
     documentClass: class {
+      id = "synthetic";
+      toObject() {
+        return { ...this };
+      }
+      async update(delta: object) {
+        Object.assign(this, delta);
+        return this;
+      }
       constructor(data: object) {
         Object.assign(this, data);
+        if ("pages" in data && Array.isArray(data.pages))
+          data.pages[0]._id = "page1";
       }
     },
   };
@@ -113,4 +124,54 @@ it("detects wrong identity even with the expected document count", async () => {
   expect(notifications.warn).toHaveBeenCalledWith(
     expect.stringContaining("verification mismatch"),
   );
+});
+it("refreshes corrected text once, preserving identity", async () => {
+  const data = structuredClone(bundle);
+  const { item, run, notifications } = await setup(data);
+  await run();
+  const doc = (await item.getDocuments())[0]!;
+  data.entries[0]!.body[0]!.text = "Corrected";
+  await run();
+  expect(JSON.stringify(doc.system)).toContain("Corrected");
+  expect((await item.getDocuments())[0]).toBe(doc);
+  await run();
+  expect(notifications.info).toHaveBeenCalledWith(
+    expect.stringContaining("world.audit → created 0, updated 0, skipped 1"),
+  );
+  expect(notifications.warn).not.toHaveBeenCalled();
+});
+it("preserves GM changes across bundle revisions", async () => {
+  const data = structuredClone(bundle);
+  const { item, run, notifications } = await setup(data);
+  await run();
+  const doc = (await item.getDocuments())[0]!;
+  doc.name = "GM edit";
+  data.bundleId = "9".repeat(16);
+  data.entries[0]!.body[0]!.text = "Corrected";
+  await run();
+  expect(doc.name).toBe("GM edit");
+  expect(notifications.warn).toHaveBeenCalledWith(
+    expect.stringContaining("local_edit"),
+  );
+});
+it("keeps embedded IDs on journal edits", async () => {
+  const data = structuredClone(bundle);
+  const { page, run } = await setup(data);
+  await run();
+  data.entries[1]!.body[0]!.text = "Revised";
+  await run();
+  expect((await page.getDocuments())[0]?.pages).toMatchObject([
+    { _id: "page1", text: { content: expect.stringContaining("Revised") } },
+  ]);
+});
+it("protects a changed child layout", async () => {
+  const data = structuredClone(bundle);
+  const { page, run, notifications } = await setup(data);
+  await run();
+  data.entries[1]!.name = "Changed";
+  await run();
+  expect(notifications.warn).toHaveBeenCalledWith(
+    expect.stringContaining("embedded_change"),
+  );
+  expect((await page.getDocuments())[0]?.name).toBe(journal.name);
 });

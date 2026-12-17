@@ -9,6 +9,7 @@
 - P04 LOTR Core extraction profile — 3 virtues end-to-end
 - P05 minimal Foundry module UI + import → compendium, duplicate-safe, persistence-verified
 - P06 complex content: 1 heroic culture (+ features/relationships), 1 adversary (stats/traits/attacks)
+- P07 import integrity and revision management before Phase 1
 - Exit criteria: see the milestone evidence in PROJECT_STATUS.md and PHASE0_AUDIT.md.
 
 ## Phase 1 (planned, post-PoC)

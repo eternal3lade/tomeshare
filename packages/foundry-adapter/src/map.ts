@@ -12,6 +12,8 @@ import { blocksToHtml } from "./render.js";
 export const FLAG_KEY = "tomeshare" as const;
 
 export type TomeshareFlags = {
+  contentHash?: string;
+  baselineHash?: string | null;
   schemaVersion: number;
   entryId: string;
   bundleId: string;
@@ -388,6 +390,7 @@ function mapTable(
 
 /** Minimal projection of an existing compendium document needed for planning. */
 export type ExistingDoc = {
+  liveHash?: string;
   _id: string;
   flags?: Record<string, Partial<TomeshareFlags> | undefined>;
 };
@@ -397,22 +400,33 @@ export type ImportPlan = {
   update: (DocumentPayload & { _id: string })[];
   skip: {
     entryId: string;
-    reason: "unchanged" | "duplicate_in_bundle" | "unsupported_kind";
+    reason:
+      | "ambiguous"
+      | "local_edit"
+      | "no_baseline"
+      | "unchanged"
+      | "duplicate_in_bundle"
+      | "unsupported_kind";
   }[];
 };
 
 /**
  * Duplicate-safe plan: identity is `flags.tomeshare.entryId` (a stable id,
- * DL-005). Re-importing the same bundle ID is a no-op, even if prose changed.
- * An entry with a different bundle ID updates in place.
+ * DL-005). Only refresh content against a verified unmodified baseline.
  */
 export function planImport(
-  bundle: { bundleId: string; entries: ContentEntry[] },
+  bundle: {
+    bundleId: string;
+    entries: ContentEntry[];
+    hashes: ReadonlyMap<string, string>;
+  },
   existing: ExistingDoc[],
 ): ImportPlan {
+  const ambiguous = new Set<string>();
   const byEntryId = new Map<string, ExistingDoc>();
   for (const d of existing) {
     const eid = d.flags?.[FLAG_KEY]?.entryId;
+    if (eid && byEntryId.has(eid)) ambiguous.add(eid);
     if (eid) byEntryId.set(eid, d);
   }
   const plan: ImportPlan = { create: [], update: [], skip: [] };
@@ -428,16 +442,33 @@ export function planImport(
       plan.skip.push({ entryId: entry.id, reason: "unsupported_kind" });
       continue;
     }
+    const contentHash = bundle.hashes.get(entry.id);
+    if (!contentHash || !/^[a-f0-9]{64}$/.test(contentHash))
+      throw new Error("missing source digest");
+    const flags = (payload.data.flags as Record<string, TomeshareFlags>)[
+      FLAG_KEY
+    ]!;
+    flags.contentHash = contentHash;
+    flags.baselineHash = null;
     const prev = byEntryId.get(entry.id);
     if (!prev) {
       plan.create.push(payload);
       continue;
     }
-    if (prev.flags?.[FLAG_KEY]?.bundleId === bundle.bundleId) {
+    const prior = prev.flags?.[FLAG_KEY];
+    if (ambiguous.has(entry.id))
+      plan.skip.push({ entryId: entry.id, reason: "ambiguous" });
+    else if (
+      !prior?.baselineHash ||
+      !prior.contentHash ||
+      !/^[a-f0-9]{64}$/.test(prior.contentHash)
+    )
+      plan.skip.push({ entryId: entry.id, reason: "no_baseline" });
+    else if (prior.baselineHash !== prev.liveHash)
+      plan.skip.push({ entryId: entry.id, reason: "local_edit" });
+    else if (prior.contentHash === contentHash)
       plan.skip.push({ entryId: entry.id, reason: "unchanged" });
-      continue;
-    }
-    plan.update.push({ ...payload, _id: prev._id });
+    else plan.update.push({ ...payload, _id: prev._id });
   }
   return plan;
 }
