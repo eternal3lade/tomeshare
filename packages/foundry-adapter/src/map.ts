@@ -4,7 +4,7 @@
  * API call. Payload shapes verified live in P05 probes against dnd5e 6.1.2
  * (feat: system.description/requirements/source/type; journal pages[].text).
  */
-import type { ContentEntry, Provenance } from "@tomeshare/schema";
+import type { Block, ContentEntry, Provenance } from "@tomeshare/schema";
 import { blocksToHtml } from "./render.js";
 
 /** Flag namespace carrying round-trip identity inside Foundry documents. */
@@ -16,6 +16,12 @@ export type TomeshareFlags = {
   bundleId: string;
   provenance: Provenance;
   source: string;
+  // P06 structured round-trip data (optional; present for complex kinds).
+  features?: string[];
+  relationships?: unknown[];
+  skillProficiencies?: string[];
+  toolProficiencies?: string[];
+  structured?: Record<string, unknown>;
 };
 
 export type DocumentPayload = {
@@ -71,8 +77,7 @@ export function mapEntry(
     case "species":
     case "class":
     case "subclass":
-    case "background":
-      // P05: prose-only representation for not-yet-mechanical kinds (P06 extends).
+      // Prose-only representation for not-yet-mechanical kinds.
       return {
         documentType: "JournalEntry",
         data: {
@@ -81,23 +86,232 @@ export function mapEntry(
           flags,
         },
       };
+    case "background":
+      return mapBackground(entry, bundleId, flags);
     case "table":
       return mapTable(entry, bundleId, flags);
     case "adversary":
-      return {
-        documentType: "Actor",
-        data: {
-          name: entry.name,
-          type: "npc",
-          system: {
-            biography: { value: html },
-            details: { cr: { value: 0 } },
-          },
-          flags,
-        },
-      };
+      return mapAdversary(entry, bundleId, flags);
   }
   return null;
+}
+
+/* ----------------------------- P06 complex kinds ---------------------------- */
+
+type BackgroundEntryT = Extract<ContentEntry, { kind: "background" }>;
+type AdversaryEntryT = Extract<ContentEntry, { kind: "adversary" }>;
+
+/** Heroic cultures arrive as backgrounds; features/relationships from
+ * DL-010 are rendered as readable sections AND kept structured in flags.
+ * Mechanical advancement entries are deferred (documented P06 limitation). */
+function mapBackground(
+  entry: BackgroundEntryT,
+  bundleId: string,
+  baseFlags: Record<string, unknown>,
+): DocumentPayload {
+  const extra: Block[] = [];
+  const profs: string[] = [];
+  if (entry.skillProficiencies.length)
+    profs.push(`Skills: ${entry.skillProficiencies.join(", ")}.`);
+  if (entry.toolProficiencies.length)
+    profs.push(`Tools: ${entry.toolProficiencies.join(", ")}.`);
+  if (profs.length)
+    extra.push({
+      type: "definition",
+      term: "Proficiencies",
+      text: profs.join(" "),
+    });
+  for (const rel of entry.relationships) {
+    if (rel.type === "feature")
+      extra.push({
+        type: "definition",
+        term: rel.name,
+        text: rel.note ?? "Cultural feature.",
+      });
+  }
+  const suggested = entry.relationships.filter((r) => r.type === "background");
+  if (suggested.length)
+    extra.push({
+      type: "definition",
+      term: "Suggested Backgrounds",
+      text: suggested.map((r) => r.name).join(", "),
+    });
+  const other = entry.relationships.filter(
+    (r) => r.type !== "feature" && r.type !== "background",
+  );
+  if (other.length)
+    extra.push({
+      type: "definition",
+      term: "Relationships",
+      text: other.map((r) => `${r.name} (${r.type})`).join(", "),
+    });
+
+  const flags = Object.values(baseFlags)[0] as TomeshareFlags;
+  flags.features = entry.features;
+  flags.relationships = entry.relationships;
+  flags.skillProficiencies = entry.skillProficiencies;
+  flags.toolProficiencies = entry.toolProficiencies;
+  void bundleId;
+
+  return {
+    documentType: "JournalEntry",
+    data: {
+      name: entry.name,
+      pages: [
+        {
+          name: entry.name,
+          text: { content: blocksToHtml([...entry.body, ...extra]) },
+        },
+      ],
+      flags: baseFlags,
+    },
+  };
+}
+
+const ABILITY_KEYS = ["str", "dex", "con", "int", "wis", "cha"];
+const modOf = (v: number): number => Math.floor((v - 10) / 2);
+const leadingNum = (s: string | undefined): number | undefined => {
+  if (!s) return undefined;
+  const m = /^(\d+)(?:\/(\d+))?/.exec(s.trim());
+  if (!m) return undefined;
+  return m[2] ? Number(m[1]) / Number(m[2]) : Number(m[1]);
+};
+const label = (key: string): string =>
+  key
+    .split(/[_\s]+/)
+    .map((w) => w[0]!.toUpperCase() + w.slice(1))
+    .join(" ");
+
+/** dnd5e-style NPC: mechanical attributes from structured scores/stats,
+ * traits embedded as feat items, attacks structured in flags + biography. */
+function mapAdversary(
+  entry: AdversaryEntryT,
+  bundleId: string,
+  baseFlags: Record<string, unknown>,
+): DocumentPayload {
+  const flags = Object.values(baseFlags)[0] as TomeshareFlags;
+  void bundleId;
+  flags.structured = {
+    scores: entry.scores,
+    stats: entry.stats,
+    attacks: entry.attacks.map((a) => ({
+      name: a.name,
+      toHit: a.toHit,
+      damage: a.damage,
+    })),
+  };
+
+  const abilities: Record<string, { value: number; mod: number }> = {};
+  for (const k of ABILITY_KEYS) {
+    const v = entry.scores[k];
+    if (typeof v === "number") abilities[k] = { value: v, mod: modOf(v) };
+  }
+
+  const stats = entry.stats;
+  const ac = leadingNum(stats["armor_class"]);
+  const hp = leadingNum(stats["hit_points"]);
+  // dnd5e 6.x MovementField: speeds is a numeric ft mapping.
+  const speeds: Record<string, number> = {};
+  if (stats["speed"]) {
+    for (const m of stats["speed"].matchAll(
+      /\b(walk|climb|fly|swim|burrow)\s+(\d+)\s*ft\.?/g,
+    ))
+      speeds[m[1]!] = Number(m[2]);
+    if (!speeds["walk"]) {
+      const w = /^(\d+)\s*ft\.?/.exec(stats["speed"].trim());
+      if (w) speeds["walk"] = Number(w[1]);
+    }
+  }
+  // dnd5e 6.x SensesField: ranges is a numeric ft mapping; passive is plain.
+  const senseRanges: Record<string, number> = {};
+  let passive: number | undefined;
+  if (stats["senses"]) {
+    for (const m of stats["senses"].matchAll(
+      /\b(darkvision|blindsight|tremorsense|truesight)\s+(\d+)\s*ft/gi,
+    ))
+      senseRanges[m[1]!.toLowerCase()] = Number(m[2]);
+    const pp = /passive\s+Perception\s+(\d+)/i.exec(stats["senses"]);
+    if (pp) passive = Number(pp[1]);
+  }
+  const skillMap: Record<string, { value: number }> = {};
+  if (stats["skills"]) {
+    for (const part of stats["skills"].split(/,\s*(?=[A-Z])/)) {
+      const m = /^(.+?)\s+([+-]\d+)\s*$/.exec(part.trim());
+      if (!m) continue;
+      const key = m[1]!.toLowerCase().replace(/[^a-z]/g, "");
+      if (key) skillMap[key] = { value: Number(m[2]) };
+    }
+  }
+  const cr = leadingNum(stats["challenge"]);
+
+  // biography: full readable stat block (prose + every parsed line)
+  const bio: Block[] = [...entry.body];
+  for (const key of [
+    "creature_type",
+    "armor_class",
+    "hit_points",
+    "speed",
+    "skills",
+    "senses",
+    "languages",
+    "challenge",
+  ])
+    if (stats[key])
+      bio.push({ type: "definition", term: label(key), text: stats[key]! });
+  if (entry.traits.length) {
+    bio.push({ type: "heading", level: 2, text: "Traits" });
+    for (const t of entry.traits)
+      for (const b of t.body)
+        if (b.type === "paragraph")
+          bio.push({ type: "definition", term: t.name, text: b.text });
+        else bio.push(b);
+  }
+  if (entry.attacks.length) {
+    bio.push({ type: "heading", level: 2, text: "Actions" });
+    for (const a of entry.attacks)
+      bio.push({
+        type: "definition",
+        term: a.name,
+        text:
+          [
+            a.toHit ? `To Hit: ${a.toHit}` : "",
+            a.damage ? `Damage: ${a.damage}` : "",
+          ]
+            .filter(Boolean)
+            .join(" — ") || "See stat block.",
+      });
+  }
+
+  const items = entry.traits.map((t) => ({
+    name: t.name,
+    type: "feat",
+    system: { description: { value: blocksToHtml(t.body) } },
+  }));
+
+  return {
+    documentType: "Actor",
+    data: {
+      name: entry.name,
+      type: "npc",
+      system: {
+        abilities,
+        attributes: {
+          ac: { override: ac ?? 0 },
+          hp: { value: hp ?? 0, max: hp ?? 0 },
+          movement: { speeds },
+          senses: {
+            ranges: senseRanges,
+            ...(passive !== undefined ? { passive } : {}),
+          },
+        },
+        biography: { value: blocksToHtml(bio) },
+        details: { cr: cr ?? 0 },
+        skills: skillMap,
+      },
+      items,
+      flags: baseFlags,
+    },
+  };
 }
 
 function mapTable(

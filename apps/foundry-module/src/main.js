@@ -115,10 +115,15 @@ async function runImport(file, packId) {
 
     const totals = { created: 0, updated: 0, skipped: 0 };
     for (const [docName, entries] of byDocType) {
+      // Pack names are globally unique per world: only the primary (Item)
+      // pack keeps the bare slug; other document types get suffixed packs.
+      const suffix = docName === "Item" ? "" : `-${docName.toLowerCase()}`;
+      const packSlug = `${slug}${suffix}`;
+      const packCollection = `world.${packSlug}`;
       const pack =
         packs.find(
-          (p) => p.collection === collection && p.documentName === docName,
-        ) ?? (await createPack(slug, docName));
+          (p) => p.collection === packCollection && p.documentName === docName,
+        ) ?? (await createPack(packSlug, docName));
 
       const existing = await pack.getDocuments();
       const existingView = existing.map((d) => ({ _id: d.id, flags: d.flags }));

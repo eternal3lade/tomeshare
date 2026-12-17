@@ -141,3 +141,51 @@ describe("JSON Schema export", () => {
     expect(js.properties && "entries" in js.properties).toBe(true);
   });
 });
+
+describe("background extension (P06, DL-010)", () => {
+  const bgBase = () => ({
+    id: "2222222222222222",
+    kind: "background",
+    name: "Synthetic Culture",
+    provenance: {
+      book: { fingerprint: "a".repeat(64), title: "Synthetic Test Book" },
+      pages: [{ start: 30, end: 31 }],
+      sectionPath: ["Cultures"],
+    },
+  });
+
+  it("accepts a pre-extension background and defaults new fields", () => {
+    const result = validateEntry(bgBase());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const entry = result.data as Record<string, unknown>;
+    expect(entry["features"]).toEqual([]);
+    expect(entry["relationships"]).toEqual([]);
+    expect(entry["skillProficiencies"]).toEqual([]);
+  });
+
+  it("accepts structured features and relationships", () => {
+    const result = validateEntry({
+      ...bgBase(),
+      skillProficiencies: ["Explore", "Old Lore"],
+      features: ["0123456789abcdef"],
+      relationships: [
+        { type: "background", name: "Synthetic Background" },
+        {
+          type: "feature",
+          name: "Archers of the Synthetic Vale",
+          entryId: "0123456789abcdef",
+        },
+      ],
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects malformed relationship types", () => {
+    const result = validateEntry({
+      ...bgBase(),
+      relationships: [{ type: "Bad Type", name: "x" }],
+    });
+    expect(result.ok).toBe(false);
+  });
+});

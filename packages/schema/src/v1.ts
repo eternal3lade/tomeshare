@@ -159,6 +159,22 @@ export const SubclassEntrySchema = z.object({
 export const BackgroundEntrySchema = z.object({
   kind: z.literal("background"),
   ...entryBase,
+  // P06 additive extension (DL-010): heroic cultures are carried as
+  // backgrounds; these optional fields make their feature and relationship
+  // structure machine-readable instead of prose-only.
+  skillProficiencies: z.array(z.string().min(1)).default([]),
+  toolProficiencies: z.array(z.string().min(1)).default([]),
+  features: z.array(ContentIdSchema).default([]),
+  relationships: z
+    .array(
+      z.object({
+        type: z.string().regex(/^[a-z][a-z0-9_.-]*$/),
+        name: z.string().min(1),
+        entryId: ContentIdSchema.optional(),
+        note: z.string().optional(),
+      }),
+    )
+    .default([]),
 });
 
 export const AdversaryEntrySchema = z.object({

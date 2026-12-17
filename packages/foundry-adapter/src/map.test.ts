@@ -125,6 +125,147 @@ describe("journal / table / actor mappings", () => {
   });
 });
 
+describe("P06: background (heroic culture) → JournalEntry with structured flags", () => {
+  const bg = entry({
+    id: "1111111111111111",
+    kind: "background",
+    name: "Gilded Folk",
+    body: [{ type: "paragraph", text: "Hill-folk of the synthetic vales." }],
+    skillProficiencies: ["Explore", "Insight"],
+    toolProficiencies: ["Navigator's tools"],
+    features: ["aaaa1111bbbb2222"],
+    relationships: [
+      { type: "feature", name: "Debt-Singers", entryId: "aaaa1111bbbb2222" },
+      { type: "background", name: "Caravan Ward" },
+    ],
+    provenance: prov,
+  });
+  const payload = mapEntry(bg, "b".repeat(16))!;
+
+  it("targets JournalEntry with a content page (v14 pages[].text)", () => {
+    expect(payload.documentType).toBe("JournalEntry");
+    const d = payload.data as Record<string, any>;
+    const html = d.pages[0].text.content;
+    expect(html).toContain("Hill-folk");
+    expect(html).toContain("Explore, Insight");
+    expect(html).toContain("Debt-Singers");
+    expect(html).toContain("Caravan Ward");
+  });
+
+  it("carries structured features/relationships in round-trip flags", () => {
+    const flags = (payload.data as any).flags[FLAG_KEY];
+    expect(flags.entryId).toBe("1111111111111111");
+    expect(flags.features).toEqual(["aaaa1111bbbb2222"]);
+    expect(flags.relationships.map((r: any) => r.name)).toEqual([
+      "Debt-Singers",
+      "Caravan Ward",
+    ]);
+  });
+
+  it("legacy prose-only background still maps (no structure fields)", () => {
+    const legacy = entry({
+      ...bg,
+      id: "2222222222222222",
+      skillProficiencies: undefined,
+      features: undefined,
+      relationships: undefined,
+    });
+    const p = mapEntry(legacy, "b".repeat(16))!;
+    expect(p.documentType).toBe("JournalEntry");
+    const flags = (p.data as any).flags[FLAG_KEY];
+    expect(flags.features).toEqual([]);
+  });
+});
+
+describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => {
+  const adv = entry({
+    id: "3333333333333333",
+    kind: "adversary",
+    name: "Bog Crawler",
+    body: [{ type: "paragraph", text: "Skitters across the synthetic flats." }],
+    scores: { str: 14, dex: 16, con: 14, int: 3, wis: 10, cha: 7 },
+    stats: {
+      creature_type: "Medium monstrosity",
+      armor_class: "13 (natural armor)",
+      hit_points: "45 (7d8 + 14)",
+      speed: "30 ft., climb 30 ft.",
+      skills: "Stealth +5, Survival +2",
+      senses: "darkvision 60 ft., passive Perception 10",
+      languages: "understands Synthetic but can't speak",
+      challenge: "2 (450 XP, proficiency bonus +2)",
+    },
+    traits: [
+      {
+        name: "Burrowing Sense",
+        body: [{ type: "paragraph", text: "Vibration-based tremorsense." }],
+      },
+    ],
+    attacks: [
+      {
+        name: "Claws",
+        toHit: "+5",
+        damage: "10 (2d6 + 3) piercing damage",
+        body: [
+          {
+            type: "paragraph",
+            text: "Melee Weapon Attack: +5 to hit, reach 5 ft., one target. Hit: 10 (2d6 + 3) piercing damage.",
+          },
+        ],
+      },
+    ],
+    provenance: prov,
+  });
+  const payload = mapEntry(adv, "b".repeat(16))!;
+
+  it("maps ability scores with modifiers", () => {
+    expect(payload.documentType).toBe("Actor");
+    const sys = (payload.data as any).system;
+    expect(sys.abilities.str).toEqual({ value: 14, mod: 2 });
+    expect(sys.abilities.dex).toEqual({ value: 16, mod: 3 });
+    expect(sys.abilities.int).toEqual({ value: 3, mod: -4 });
+  });
+
+  it("maps AC, HP, movement, senses, skills, CR", () => {
+    const sys = (payload.data as any).system;
+    expect(sys.attributes.ac.override).toBe(13);
+    expect(sys.attributes.hp.max).toBe(45);
+    expect(sys.attributes.movement.speeds.walk).toBe(30);
+    expect(sys.attributes.movement.speeds.climb).toBe(30);
+    expect(sys.attributes.senses.ranges.darkvision).toBe(60);
+    expect(sys.attributes.senses.passive).toBe(10);
+    expect(sys.skills.stealth.value).toBe(5);
+    expect(sys.details.cr).toBe(2);
+  });
+
+  it("embeds trait items and renders full stat block in biography", () => {
+    const d = payload.data as any;
+    expect(d.items).toHaveLength(1);
+    expect(d.items[0].name).toBe("Burrowing Sense");
+    expect(d.items[0].system.description.value).toContain("tremorsense");
+    expect(d.system.biography.value).toContain("Burrowing Sense");
+    expect(d.system.biography.value).toContain("Claws");
+    expect(d.system.biography.value).toContain("10 (2d6 + 3) piercing damage");
+    expect(d.system.biography.value).toContain("darkvision 60 ft.");
+  });
+
+  it("keeps attacks structured in flags for machine round-trip", () => {
+    const flags = (payload.data as any).flags[FLAG_KEY];
+    expect(flags.structured.attacks).toEqual([
+      { name: "Claws", toHit: "+5", damage: "10 (2d6 + 3) piercing damage" },
+    ]);
+  });
+
+  it("handles a scores-less adversary without crashing", () => {
+    const bare = mapEntry(
+      entry({ ...adv, id: "4444444444444444", scores: {}, stats: {} }),
+      "b".repeat(16),
+    )!;
+    expect(bare.documentType).toBe("Actor");
+    const sys = (bare.data as any).system;
+    expect(sys.attributes.ac.value ?? 0).toBeLessThanOrEqual(0);
+  });
+});
+
 describe("sanitizeHtml allowlist", () => {
   it("keeps allowed tags, drops all others and their attributes", () => {
     const out = sanitizeHtml(
