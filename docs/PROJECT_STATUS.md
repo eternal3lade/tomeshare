@@ -16,12 +16,12 @@ Phase 0 — Technical Foundation and End-to-End PoC. Branch: `phase0-technical-f
 
 ## Milestones
 
-| ID      | Status      | Evidence                                      |
-| ------- | ----------- | --------------------------------------------- |
-| P00     | in progress | monorepo scaffold, CI, policies (this commit) |
-| P01     | blocked     | needs source PDF location                     |
-| P02     | not started | —                                             |
-| P03–P06 | not started | —                                             |
+| ID      | Status      | Evidence                                                                                                                                                                                                                 |
+| ------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P00     | **DONE**    | branch `phase0-technical-foundation` pushed; CI run 50071442237 green (lint+format+typecheck+tests, synthetic only); all 9 docs committed                                                                                |
+| P01     | started     | v0 fingerprint (local `core-rulebook-v0.json`): 240 pp, 234 embedded text; portrait + **spread** geometry (splitting required); 203 pp hyphenated line-ends; ligatures Unicode-safe; unencrypted. PDF.js v6 holds so far |
+| P02     | not started | —                                                                                                                                                                                                                        |
+| P03–P06 | not started | —                                                                                                                                                                                                                        |
 
 ## Acceptance criteria tracker
 
