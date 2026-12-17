@@ -1,6 +1,6 @@
 # P08 · Coverage inventory and reconciliation (in progress)
 
-Status: **tooling + seeded inventory done; scope review pending owner sign-off.**  
+Status: **scope decisions recorded (owner, 2026-12-17); pruning pass in progress.**  
 Date: 2026-12-17 · Branch: `phase1-full-book` · This report is count-only; the inventory itself (with entry names) is private under `F:/Projects/TomeShare-workspace/inventory/`.
 
 ## What exists now
@@ -50,12 +50,19 @@ Reconciling current P04/P06 sample output against the seed with those families t
 
 Extraction speed is not a Phase 1 bottleneck; correctness, coverage and mapping fidelity are.
 
+## Scope decisions (owner, 2026-12-17) — recorded in `core-rulebook-p08-scope-v1.json`
+
+- **B:** option 1 — all section/reference text becomes searchable journals.
+- **C:** skip all 17 image-only pages, chapter-opener art, and the Eriador maps (209–210).
+- **218 / 221 visually verified:** both are full-page opener art plates (218 = Chapter 8 opener; 221 = Fellowship Phases opener) — no mechanics. Skipped as content; may be attached as header images to the matching journals later.
+- **A:** all native families in-scope; expected counts finalize after false-positive pruning.
+
 ## What is NOT done (P08 remaining)
 
-1. **Owner scope review** of every family: confirm expected counts, mark exclusions (page ranges, decorative sections) and reference-only downgrades. The seed file supports review with entry names + source pages locally.
-2. Disposition of the 17 image-only pages.
-3. Table-row detection for equipment/stat blocks (rows are not headings — known seed blind spot).
-4. Freeze `inventoryVersion` once reviewed; only then does per-family coverage become a release metric.
+1. ~~Owner scope review~~ **DONE** (above).
+2. False-positive pruning pass (quote-line leaks, repeated headers, 22 duplicate-name pairs) → present borderline list → **freeze expected counts**.
+3. Table-row detection for equipment/stat blocks (known seed blind spot; arrives with P14).
+4. Freeze `inventoryVersion` once counts are confirmed; only then does per-family coverage become a release metric.
 
 ## Commands
 

@@ -29,4 +29,4 @@ Phase 0 complete — Technical Foundation and End-to-End PoC. Branch: `phase0-te
 
 ## Acceptance criteria tracker
 
-P01–P06 proof of concept verified. See [Phase 0 audit](PHASE0_AUDIT.md) for the 2026-12-17 regression run and remaining limits. [P07](P07_IMPORT_INTEGRITY.md) completes Phase 0. Phase 1 ([plan](PHASE1_PLAN.md)) started 2026-12-17 on branch `phase1-full-book`: P08 reconcile tooling and the seeded coverage inventory are done ([P08 report](P08_INVENTORY_REPORT.md)); next is the owner scope review to freeze expected counts.
+P01–P06 proof of concept verified. See [Phase 0 audit](PHASE0_AUDIT.md) for the 2026-12-17 regression run and remaining limits. [P07](P07_IMPORT_INTEGRITY.md) completes Phase 0. Phase 1 ([plan](PHASE1_PLAN.md)) started 2026-12-17 on branch `phase1-full-book`: P08 reconcile tooling, the seeded coverage inventory, and the owner scope decisions ([P08 report](P08_INVENTORY_REPORT.md)) are done; next is the false-positive pruning pass to freeze expected counts.
