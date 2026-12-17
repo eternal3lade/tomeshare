@@ -1,6 +1,6 @@
 # P08 · Coverage inventory and reconciliation (in progress)
 
-Status: **scope decisions recorded (owner, 2026-12-17); pruning pass in progress.**  
+Status: **expected counts derived from verified structure; awaiting owner sign-off to freeze.**  
 Date: 2026-12-17 · Branch: `phase1-full-book` · This report is count-only; the inventory itself (with entry names) is private under `F:/Projects/TomeShare-workspace/inventory/`.
 
 ## What exists now
@@ -38,9 +38,21 @@ Date: 2026-12-17 · Branch: `phase1-full-book` · This report is count-only; the
 
 **These are candidate counts, not expected counts.** The seed intentionally over-captures (section headings, subheads, bold prefixes include non-entries) and cannot yet see table-row items (equipment list rows, stat-block variants). It proves the detectors fire in every family region; exact per-family counts are the scope-review output, not an input.
 
-## Baseline reconciliation (evidence the tool detects gaps)
+## Expected counts — `core-rulebook-p08-profile-v1` (awaiting sign-off)
 
-Reconciling current P04/P06 sample output against the seed with those families treated in-scope: `produced 8 → matched 4, missing 170, unexpected 3, ghosts 3`. Sample profiles cover ~2% of the candidates in the three families they touch. This is the honest scale-up estimate the audit suspected.
+The generic candidate seed (2,801, over-capturing) was superseded by `profile-inventory.mjs`: strict structural detectors per family, derived from the book's verified heading hierarchy. Two detector facts drove the design: entry names like virtues survive **only as separate ALL-CAPS PDF text items** (lost to paragraph merging in `flow.json` — hence the new `packages/pdf/text-items.mjs` low-level reader), and top-level entries (cultures, callings) use 29pt+ page-dominating headings while subsections use 12pt.
+
+| Family      | Expected | Cross-check                                                                   |
+| ----------- | -------- | ----------------------------------------------------------------------------- |
+| cultures    | 6        | matches book index "(Culture)" entries exactly ✓                              |
+| callings    | 6        | matches book index "(Calling)" entries exactly ✓                              |
+| crafts      | 8        | matches book index "-craft" entries exactly ✓                                 |
+| virtues     | 37       | item-level ALL-CAPS capture; full name list read locally, all genuine entries |
+| adversaries | 22       | 13pt stat-block headings, 149–170; list verified line-by-line                 |
+
+**Pending families (honest N/A, not silent gaps):** equipment (table rows → P14), rewards (hoard/treasure tables → P12), named NPCs (no dominant headings → P15), reference text (generated deterministically at P16, page-anchored), adventures (rule sections).
+
+Reconciling current P04/P06 sample output against this inventory: `expected 79 → matched 3` in covered families — the scale-up gap, precisely measured.
 
 ## Baseline timing (measured, this host)
 
