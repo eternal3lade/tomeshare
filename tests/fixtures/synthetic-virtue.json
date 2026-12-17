@@ -1,0 +1,7 @@
+{
+  "synthetic": true,
+  "id": "synthetic-virtue-001",
+  "name": "Example Synthetic Virtue",
+  "description": "Placeholder content for automated tests only. Not from any product.",
+  "source": { "book": "SYNTHETIC", "page": 1 }
+}
