@@ -29,6 +29,8 @@ function parseRanges(s) {
   return out;
 }
 const onlyPages = parseRanges(pagesArg);
+const emitFlow = flags.includes("--flow");
+const flow = [];
 
 const doc = await getDocument({
   url: pdfPath,
@@ -226,42 +228,93 @@ for (const pno of pageList) {
       paraChars: paras.reduce((n, p) => n + p.text.length, 0),
     });
 
+    // reading-order flow blocks (full text — goes only to flow.json, workspace-local)
+    if (emitFlow) {
+      const blocks = [];
+      let curFlow = null;
+      for (const l of classified) {
+        if (l.kind === "edge") continue;
+        if (l.kind === "body" || l.kind === "small") {
+          if (
+            curFlow &&
+            curFlow.kind === (l.kind === "small" ? "small" : "body") &&
+            curFlow.col === l.col &&
+            curFlow.y - l.y < l.size * 2.2
+          ) {
+            curFlow.text =
+              curFlow.text.replace(/(\w)-\s*$/, "") +
+              l.text.replace(/^\s+/, "");
+          } else {
+            curFlow = {
+              kind: l.kind,
+              col: l.col,
+              y: Math.round(l.y),
+              x: Math.round(l.x0 - off),
+              size: l.size,
+              text: l.text,
+            };
+            blocks.push(curFlow);
+          }
+        } else {
+          blocks.push({
+            kind: l.kind,
+            col: l.col,
+            y: Math.round(l.y),
+            x: Math.round(l.x0 - off),
+            size: l.size,
+            text: l.text,
+          });
+          curFlow = null;
+        }
+      }
+      flow.push({
+        page: pno,
+        half: halves.indexOf(off),
+        width: HW,
+        height: H,
+        bodySize,
+        blocks,
+      });
+    }
+
     // SVG overlay for this half
-    let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(HW)}" height="${Math.round(H)}"><rect width="100%" height="100%" fill="#101418"/>`;
-    for (const c of columns.slice(1, -1))
-      svg += `<line x1="${c - off}" y1="0" x2="${c - off}" y2="${H}" stroke="#444" stroke-dasharray="4"/>`;
-    for (const l of classified) {
-      const col =
-        l.kind === "heading"
-          ? "#f66"
-          : l.kind === "subhead"
-            ? "#fa0"
-            : l.kind === "edge"
-              ? "#66f"
-              : l.kind === "small"
-                ? "#0aa"
-                : "#4f4";
-      svg += `<rect x="${l.x0 - off}" y="${H - l.y - l.size}" width="${Math.max(1, l.x1 - l.x0)}" height="${l.size + 1}" fill="${col}" opacity="0.65"/>`;
+    if (!emitFlow) {
+      let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(HW)}" height="${Math.round(H)}"><rect width="100%" height="100%" fill="#101418"/>`;
+      for (const c of columns.slice(1, -1))
+        svg += `<line x1="${c - off}" y1="0" x2="${c - off}" y2="${H}" stroke="#444" stroke-dasharray="4"/>`;
+      for (const l of classified) {
+        const col =
+          l.kind === "heading"
+            ? "#f66"
+            : l.kind === "subhead"
+              ? "#fa0"
+              : l.kind === "edge"
+                ? "#66f"
+                : l.kind === "small"
+                  ? "#0aa"
+                  : "#4f4";
+        svg += `<rect x="${l.x0 - off}" y="${H - l.y - l.size}" width="${Math.max(1, l.x1 - l.x0)}" height="${l.size + 1}" fill="${col}" opacity="0.65"/>`;
+      }
+      let n = 0;
+      for (const l of classified) {
+        const label =
+          l.kind === "heading" || l.kind === "subhead" || n++ % 12 === 0;
+        if (label)
+          svg += `<text x="${l.x0 - off}" y="${H - l.y - 2}" font-size="10" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">${l.order}</text>`;
+      }
+      svg += "</svg>";
+      const tag = halves.length > 1 ? `${pno}a` : `${pno}`;
+      const suffix = halves.indexOf(off) === 0 ? "" : "";
+      void suffix;
+      writeFileSync(
+        join(
+          outDir,
+          `overlay-${pno}${halves.length > 1 ? (halves.indexOf(off) === 0 ? "L" : "R") : ""}.svg`,
+        ),
+        svg,
+      );
+      void tag;
     }
-    let n = 0;
-    for (const l of classified) {
-      const label =
-        l.kind === "heading" || l.kind === "subhead" || n++ % 12 === 0;
-      if (label)
-        svg += `<text x="${l.x0 - off}" y="${H - l.y - 2}" font-size="10" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">${l.order}</text>`;
-    }
-    svg += "</svg>";
-    const tag = halves.length > 1 ? `${pno}a` : `${pno}`;
-    const suffix = halves.indexOf(off) === 0 ? "" : "";
-    void suffix;
-    writeFileSync(
-      join(
-        outDir,
-        `overlay-${pno}${halves.length > 1 ? (halves.indexOf(off) === 0 ? "L" : "R") : ""}.svg`,
-      ),
-      svg,
-    );
-    void tag;
   }
   results.push(pageOut);
   page.cleanup();
@@ -278,6 +331,9 @@ writeFileSync(
   join(outDir, "layout.json"),
   JSON.stringify({ pages: results, repeatedEdges: repeated }, null, 1),
 );
+if (emitFlow) {
+  writeFileSync(join(outDir, "flow.json"), JSON.stringify({ flow }, null, 1));
+}
 console.log(
   JSON.stringify(
     {

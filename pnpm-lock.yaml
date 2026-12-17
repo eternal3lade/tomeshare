@@ -284,6 +284,13 @@ importers:
         version: 5.9.3
 
   packages/profiles:
+    dependencies:
+      '@tomeshare/core':
+        specifier: workspace:*
+        version: link:../core
+      '@tomeshare/schema':
+        specifier: workspace:*
+        version: link:../schema
     devDependencies:
       typescript:
         specifier: ^5.9.0

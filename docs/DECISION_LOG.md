@@ -38,6 +38,12 @@ Format: DL-nnn · date · status (Accepted/Superseded by …) · context → dec
 **Decision:** Bundles carry an integer `schemaVersion`; validators are registered per version; unknown versions are rejected with an explicit error (never silently down-parsed). No silent migration; migrations are explicit registered functions added with future versions. v1 lives in `packages/schema/src/v1.ts` and is frozen once released; changes require v2. Identity (DL-005) is version-independent: ids depend only on (fingerprint, kind, normalized name), so re-extraction under a newer schema preserves duplicate detection.
 **Consequences:** Entry kinds in v1: journal, feature, species, class, subclass, background, adversary, table. Descriptive content uses a block-based rich text model; gameplay automation is opt-in with opaque payloads owned by the system adapter (never schema-validated). JSON Schema (draft-2020-12) is exported from the zod source for external tooling.
 
+## DL-008 · 2026-12-17 · Accepted
+
+**Context:** Profiles (book rules) must not depend on PDF.js internals, and extraction output must be reviewable and testable without the PDF.
+**Decision:** The **flow contract** (`packages/profiles/src/flow.ts`) is the boundary: the local layout analyzer emits reading-order blocks (`heading|subhead|body|small` + x/y/size) per half-page; profiles consume only that. Flow output is written only to the external workspace (contains copyrighted text). Book-specific section boundaries (known start/end titles) live in the profile as explicit data, not heuristics.
+**Consequences:** Profiles are pure functions over JSON — CI-testable with synthetic fixtures; a future non-PDF.js extractor only re-implements flow emission. Known irreducible gap: kerning-based lost spaces need x-gap re-tokenization in the extraction layer (tracked as P04 limitation L1).
+
 ## Open items
 
 - O-1: PDF library final choice — PDF.js baseline per spec; alternatives (pdumka/pdfium, pdfplumber-equivalents, commercial SDKs) evaluated in P01 report before any change (DL-006 reserved).
