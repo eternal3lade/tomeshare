@@ -1,0 +1,12 @@
+{
+  "name": "@tomeshare/foundry-module-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@tomeshare/foundry-adapter": "workspace:*"
+  }
+}

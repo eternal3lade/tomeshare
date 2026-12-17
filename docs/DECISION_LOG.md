@@ -48,3 +48,9 @@ Format: DL-nnn · date · status (Accepted/Superseded by …) · context → dec
 
 - O-1: PDF library final choice — PDF.js baseline per spec; alternatives (pdumka/pdfium, pdfplumber-equivalents, commercial SDKs) evaluated in P01 report before any change (DL-006 reserved).
 - ~~O-2~~ RESOLVED 2026-12-17: exact Core Rulebook PDF located and used for the P01 full-book run (see P01 report; file stays in the external workspace).
+
+## DL-009 · 2026-12-17 · Accepted
+
+**Context:** P05 needed the import module to find existing world packs and instantiate system-specialized documents on the live 14.371 client; P02's assumptions (`metadata.scope`, `game.documentClasses`) turned out wrong.
+**Decision:** World-pack detection uses `CompendiumCollection.metadata.packageType === "world"`. Document-class resolution order: `CONFIG[docName].documentClass` (authoritative; → `Item5e`), fallback `game.dnd5e.documents.<Class5e>`, never a global (`Item5e` is not a global). Packs are found-or-created by `collection === "world.<slug>"` and `documentName`; never recreated when present.
+**Consequences:** No duplicate-pack errors on re-import; re-imports are no-ops (verified created 0 / skipped 3). If dnd5e changes its registration point, only `getDocumentClass` changes. `createCompendium`'s `config.scope` is accepted but ignored in v14 — do not rely on it.

@@ -84,6 +84,8 @@ export function bundleJsonSchema(): unknown {
 export const schemas = v1;
 export type Bundle = v1.Bundle;
 export type ContentEntryKind = v1.ContentEntryKind;
+export type ContentEntry = v1.ContentEntry;
+export const ContentEntrySchema = v1.ContentEntrySchema;
 export type Provenance = v1.Provenance;
 export type Warning = v1.Warning;
 export type Block = v1.Block;

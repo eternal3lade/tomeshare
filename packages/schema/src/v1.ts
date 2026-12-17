@@ -214,6 +214,7 @@ export const ContentEntrySchema = z.discriminatedUnion("kind", [
 ]);
 
 export type ContentEntryKind = z.infer<typeof ContentEntrySchema>["kind"];
+export type ContentEntry = z.infer<typeof ContentEntrySchema>;
 
 /* --------------------------------- bundle ----------------------------------- */
 

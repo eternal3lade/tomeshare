@@ -19,3 +19,6 @@ __pycache__/
 .vscode/
 Thumbs.db
 desktop.ini
+
+# built module output (copy to Data/modules, never commit)
+apps/foundry-module/dist/

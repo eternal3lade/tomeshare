@@ -242,6 +242,9 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.8
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       eslint:
         specifier: ^9.0.0
         version: 9.39.5(supports-color@7.2.0)
@@ -258,6 +261,12 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@22.20.8)(supports-color@7.2.0)
 
+  apps/foundry-module:
+    dependencies:
+      '@tomeshare/foundry-adapter':
+        specifier: workspace:*
+        version: link:../../packages/foundry-adapter
+
   packages/core:
     devDependencies:
       '@types/node':
@@ -268,6 +277,13 @@ importers:
         version: 5.9.3
 
   packages/foundry-adapter:
+    dependencies:
+      '@tomeshare/core':
+        specifier: workspace:*
+        version: link:../core
+      '@tomeshare/schema':
+        specifier: workspace:*
+        version: link:../schema
     devDependencies:
       typescript:
         specifier: ^5.9.0

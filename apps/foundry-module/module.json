@@ -1,0 +1,12 @@
+{
+  "id": "tomeshare-import",
+  "title": "TomeShare Import (Phase 0)",
+  "description": "Imports locally generated TomeShare content bundles into world compendia. Duplicate-safe, provenance-preserving.",
+  "version": "0.1.0",
+  "compatibility": { "minimum": "14", "verified": "14" },
+  "esmodules": ["main.js"],
+  "authors": [{ "name": "TomeShare" }],
+  "url": "https://github.com/eternal3lade/tomeshare",
+  "license": "UNLICENSED",
+  "systems": [{ "id": "dnd5e" }]
+}
