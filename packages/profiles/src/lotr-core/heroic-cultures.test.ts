@@ -190,6 +190,19 @@ const flow: FlowPage[] = [
 const OPTS = { cultures: ["gilded folk", "silver wardens"] };
 
 describe("extractHeroicCultures", () => {
+  it("does not merge a nearby foreign heading into a known culture", () => {
+    const blocks = [
+      b("body", 0, 700, 8, "We sail."),
+      b("heading", 1, 680, 30, "RIVER FOLK"),
+      b("heading", 1, 640, 30, "OTHER CHAPTER"),
+      b("body", 1, 600, 8, "Unrelated prose."),
+    ];
+    const { cultures } = extractHeroicCultures([{ ...flow[0]!, blocks }], FP, {
+      cultures: ["River Folk"],
+    });
+    expect(cultures).toMatchObject([{ name: "River Folk", intro: "We sail." }]);
+  });
+
   it("finds both cultures and ends them at the next chapter heading", () => {
     const r = extractHeroicCultures(flow, FP, OPTS);
     expect(r.stats.cultures).toBe(2);

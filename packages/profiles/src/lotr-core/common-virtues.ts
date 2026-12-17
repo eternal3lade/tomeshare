@@ -37,7 +37,7 @@ export type ExtractResult = {
 };
 
 const ALL_CAPS_LEAD =
-  /^([A-Z][A-Z'’\-]*(?:[ \-][A-Z'’\-]+)*)(?=\s|(?=[A-Z][a-z]))/;
+  /^([A-Z][A-Z'’\-]*(?:[ \-][A-Z'’\-]+)*)(?=\s|$|[A-Z][a-z])/;
 
 /**
  * Book knowledge: section titles that END "Common virtues" (from the P01

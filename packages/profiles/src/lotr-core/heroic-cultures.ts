@@ -236,6 +236,7 @@ function findStarts(flow: FlowPage[], known: Set<string>): StartAnchor[] {
       if (b.kind !== "heading" || b.size < 20) continue;
       const own = new Set<FlowBlock>([b]);
       let text = b.text.trim();
+      let matched = known.has(normalizeName(text)) ? { text, count: 1 } : null;
       for (let bj = bi + 1; bj < blocks.length; bj++) {
         const nb = blocks[bj]!;
         if (nb.kind !== "heading" || Math.abs(nb.size - b.size) > 1) break;
@@ -243,13 +244,14 @@ function findStarts(flow: FlowPage[], known: Set<string>): StartAnchor[] {
         if (nb.y >= b.y || b.y - nb.y > nb.size * 3) break;
         text += " " + nb.text.trim();
         own.add(nb);
+        if (known.has(normalizeName(text))) matched = { text, count: own.size };
       }
-      if (!known.has(normalizeName(text))) continue;
+      if (!matched) continue;
       if (starts.some((s) => s.pageIndex === pi)) continue;
       starts.push({
         pageIndex: pi,
-        name: toTitleName(text),
-        ownHeadings: own,
+        name: toTitleName(matched.text),
+        ownHeadings: new Set([...own].slice(0, matched.count)),
       });
     }
   }

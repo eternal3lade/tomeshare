@@ -94,7 +94,11 @@ for (const pno of pageList) {
 
   for (const off of halves) {
     const HW = isSpread ? W / 2 : W;
-    const halfItems = items.filter((i) => i.x >= off - 1 && i.x < off + HW + 1);
+    const halfItems = items.filter(
+      (i) =>
+        i.x >= (off === 0 ? -1 : off) &&
+        i.x < (off + HW === W ? W + 1 : off + HW),
+    );
 
     // --- column detection FIRST, from raw item x-centers (not merged lines)
     const centers = halfItems
@@ -188,26 +192,39 @@ for (const pno of pageList) {
     classified.sort((a, b) => a.col - b.col || b.y - a.y);
     classified.forEach((l, i) => (l.order = i));
 
-    // paragraph join (simple): consecutive same-col body/subhead lines, dehyphenate
+    // Use the same paragraphs for diagnostics and flow. Keep the first
+    // baseline for output, but measure gaps from the preceding line.
+    const blocks = [];
     const paras = [];
-    let cur = null;
+    let previous = null;
     for (const l of classified) {
-      if (l.kind === "body" || l.kind === "small") {
-        if (cur && cur.col === l.col && cur.y - l.y < l.size * 2.2) {
-          cur.text =
-            cur.text.replace(/(\w)-\s*$/, "") + l.text.replace(/^\s+/, "");
-        } else {
-          cur = {
-            col: l.col,
-            y: l.y,
-            x0: l.x0,
-            x1: l.x1,
-            size: l.size,
-            text: l.text,
-          };
-          paras.push(cur);
-        }
-      } else cur = null;
+      const prose = l.kind === "body" || l.kind === "small";
+      if (
+        prose &&
+        previous?.kind === l.kind &&
+        previous.col === l.col &&
+        previous.y - l.y < l.size * 2.2
+      ) {
+        const block = blocks.at(-1);
+        const left = block.text.trimEnd();
+        const right = l.text.trimStart();
+        block.text =
+          /\p{L}-$/u.test(left) && /^\p{L}/u.test(right)
+            ? left.slice(0, -1) + right
+            : `${left} ${right}`;
+      } else if (l.kind !== "edge") {
+        const block = {
+          kind: l.kind,
+          col: l.col,
+          y: Math.round(l.y),
+          x: Math.round(l.x0 - off),
+          size: l.size,
+          text: l.text,
+        };
+        blocks.push(block);
+        if (prose) paras.push(block);
+      }
+      previous = l;
     }
 
     pageOut.halves.push({
@@ -230,43 +247,6 @@ for (const pno of pageList) {
 
     // reading-order flow blocks (full text — goes only to flow.json, workspace-local)
     if (emitFlow) {
-      const blocks = [];
-      let curFlow = null;
-      for (const l of classified) {
-        if (l.kind === "edge") continue;
-        if (l.kind === "body" || l.kind === "small") {
-          if (
-            curFlow &&
-            curFlow.kind === (l.kind === "small" ? "small" : "body") &&
-            curFlow.col === l.col &&
-            curFlow.y - l.y < l.size * 2.2
-          ) {
-            curFlow.text =
-              curFlow.text.replace(/(\w)-\s*$/, "") +
-              l.text.replace(/^\s+/, "");
-          } else {
-            curFlow = {
-              kind: l.kind,
-              col: l.col,
-              y: Math.round(l.y),
-              x: Math.round(l.x0 - off),
-              size: l.size,
-              text: l.text,
-            };
-            blocks.push(curFlow);
-          }
-        } else {
-          blocks.push({
-            kind: l.kind,
-            col: l.col,
-            y: Math.round(l.y),
-            x: Math.round(l.x0 - off),
-            size: l.size,
-            text: l.text,
-          });
-          curFlow = null;
-        }
-      }
       flow.push({
         page: pno,
         half: halves.indexOf(off),

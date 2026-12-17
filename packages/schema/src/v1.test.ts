@@ -39,6 +39,56 @@ function syntheticBundle(overrides: Record<string, unknown> = {}) {
 }
 
 describe("bundle validation", () => {
+  it("rejects reversed page ranges but allows single-page references", () => {
+    const entry = syntheticBundle().entries[0]!;
+    const withPage = (end?: number) =>
+      validateEntry({
+        ...entry,
+        provenance: {
+          ...entry.provenance,
+          pages: [{ start: 10, end }],
+        },
+      });
+    expect(withPage().ok).toBe(true);
+    expect(withPage(10).ok).toBe(true);
+    expect(withPage(9)).toMatchObject({
+      ok: false,
+      errors: [{ path: "provenance.pages.0.end" }],
+    });
+  });
+
+  it.each([0, -1])("rejects table result weight %i", (weight) => {
+    expect(
+      validateEntry({
+        ...syntheticBundle().entries[0]!,
+        kind: "table",
+        results: [{ text: "Synthetic", weight }],
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("reports duplicate ids and foreign provenance at the offending entry", () => {
+    const bundle = syntheticBundle();
+    const entry = bundle.entries[0]!;
+    bundle.entries.push({
+      ...entry,
+      name: "Different synthetic name",
+      provenance: {
+        ...entry.provenance,
+        book: { ...entry.provenance.book, fingerprint: "b".repeat(64) },
+      },
+    });
+    const result = validateBundle(bundle);
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      expect(result.errors.map((e) => e.path)).toEqual(
+        expect.arrayContaining([
+          "entries.1.id",
+          "entries.1.provenance.book.fingerprint",
+        ]),
+      );
+  });
+
   it("accepts a valid synthetic bundle and applies defaults", () => {
     const result = validateBundle(syntheticBundle());
     expect(result.ok).toBe(true);

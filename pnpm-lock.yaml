@@ -266,6 +266,9 @@ importers:
       '@tomeshare/foundry-adapter':
         specifier: workspace:*
         version: link:../../packages/foundry-adapter
+      '@tomeshare/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
 
   packages/core:
     devDependencies:

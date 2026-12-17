@@ -94,7 +94,7 @@ describe("journal / table / actor mappings", () => {
         name: "Example Table",
         body: [],
         results: [
-          { text: "Alpha", weight: 2 },
+          { text: "<b onclick=bad>Alpha</b>", weight: 2 },
           { text: "Beta", weight: 1 },
         ],
       }),
@@ -103,7 +103,10 @@ describe("journal / table / actor mappings", () => {
     expect(p.documentType).toBe("RollTable");
     const d = p.data as any;
     expect(d.formula).toBe("1d3");
-    expect(d.results.map((r: any) => r.text)).toEqual(["Alpha", "Beta"]);
+    expect(d.results).toMatchObject([
+      { type: "text", description: "<b>Alpha</b>", weight: 2 },
+      { type: "text", description: "Beta", weight: 1 },
+    ]);
     expect(d.results.map((r: any) => r.range)).toEqual([
       [1, 2],
       [3, 3],
@@ -232,9 +235,50 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
     expect(sys.attributes.movement.speeds.walk).toBe(30);
     expect(sys.attributes.movement.speeds.climb).toBe(30);
     expect(sys.attributes.senses.ranges.darkvision).toBe(60);
-    expect(sys.attributes.senses.passive).toBe(10);
-    expect(sys.skills.stealth.value).toBe(5);
+    expect(sys.skills).toEqual({
+      ste: { ability: "dex", value: 1 },
+      sur: { ability: "wis", value: 1 },
+    });
     expect(sys.details.cr).toBe(2);
+  });
+
+  function npc(stats: Record<string, string>) {
+    return mapEntry(entry({ ...adv, stats }), "b".repeat(16))!.data
+      .system as Record<string, any>;
+  }
+
+  it.each([
+    ["1/8 (25 XP)", 0.125],
+    ["1 / 4", 0.25],
+    ["½", 0.5],
+    ["0.5", 0.5],
+    ["1/0", 0],
+  ] as const)("maps CR %s to a finite number", (challenge, expected) => {
+    expect(npc({ challenge }).details.cr).toBe(expected);
+  });
+
+  it("uses CR for expertise, preserves unusual bonuses and ignores unknown keys", () => {
+    const sys = npc({
+      challenge: "5",
+      skills:
+        "Sleight of Hand +9, perception +3, Animal Handling -1, Explore +7",
+      senses: "passive Perception 15",
+    });
+    expect(sys.skills).toEqual({
+      slt: { ability: "dex", value: 2 },
+      prc: { ability: "wis", value: 1, bonuses: { passive: "2" } },
+      ani: { ability: "wis", value: 0, roll: { bonus: "-1" } },
+    });
+    expect(sys.details.biography.value).toContain("Explore +7");
+  });
+
+  it("keeps extra stats and attack prose in sanitized biography HTML", () => {
+    const sys = npc({ saving_throws: "Dex +5", speed: "Fly 40 ft." });
+    expect(sys.attributes.movement.speeds).toEqual({ fly: 40 });
+    expect(sys.details.biography.value).toContain(
+      "Saving Throws.</strong> Dex +5",
+    );
+    expect(sys.details.biography.value).toContain("reach 5 ft.");
   });
 
   it("embeds trait items and renders full stat block in biography", () => {
@@ -242,10 +286,12 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
     expect(d.items).toHaveLength(1);
     expect(d.items[0].name).toBe("Burrowing Sense");
     expect(d.items[0].system.description.value).toContain("tremorsense");
-    expect(d.system.biography.value).toContain("Burrowing Sense");
-    expect(d.system.biography.value).toContain("Claws");
-    expect(d.system.biography.value).toContain("10 (2d6 + 3) piercing damage");
-    expect(d.system.biography.value).toContain("darkvision 60 ft.");
+    expect(d.system.details.biography.value).toContain("Burrowing Sense");
+    expect(d.system.details.biography.value).toContain("Claws");
+    expect(d.system.details.biography.value).toContain(
+      "10 (2d6 + 3) piercing damage",
+    );
+    expect(d.system.details.biography.value).toContain("darkvision 60 ft.");
   });
 
   it("keeps attacks structured in flags for machine round-trip", () => {

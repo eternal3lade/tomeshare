@@ -2,14 +2,14 @@
 
 ## Phase 0 (current): Technical foundation + end-to-end proof of concept
 
-- P00 repository/monorepo/CI/policies — in progress
+- P00 repository/monorepo/CI/policies — complete
 - P01 PDF extraction investigation on the real LOTR Core Rulebook (local diagnostics only)
 - P02 Foundry compatibility investigation in isolated `tomeshare-dev` world (feats, species, classes, subclasses, advancement, equipment, NPC, compendium, journal APIs — v14 + dnd5e 6.1.2 only)
 - P03 versioned intermediate schema (zod)
 - P04 LOTR Core extraction profile — 3 virtues end-to-end
 - P05 minimal Foundry module UI + import → compendium, duplicate-safe, persistence-verified
 - P06 complex content: 1 heroic culture (+ features/relationships), 1 adversary (stats/traits/attacks)
-- Exit criteria: see PROJECT_STATUS.md acceptance table.
+- Exit criteria: see the milestone evidence in PROJECT_STATUS.md and PHASE0_AUDIT.md.
 
 ## Phase 1 (planned, post-PoC)
 

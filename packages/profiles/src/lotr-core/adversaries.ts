@@ -62,10 +62,15 @@ function isStatHeading(b: FlowBlock): boolean {
     b.kind === "heading" &&
     b.size >= 12.5 &&
     b.size < 16 &&
+    !isItemSection(b) &&
     b.text.trim().length > 2
   );
 }
+function isItemSection(b: FlowBlock): boolean {
+  return /^(ACTIONS|REACTIONS|SPECIAL)$/.test(b.text.trim());
+}
 function isBoundary(b: FlowBlock): boolean {
+  if (isItemSection(b)) return false;
   return b.kind === "heading" || (b.kind === "subhead" && b.size >= 11.5);
 }
 
@@ -275,10 +280,15 @@ export function extractAdversaries(
   const warnings: Warning[] = [];
   const found = findBlocks(flow);
 
-  let adversaries: ExtractedAdversary[] = found.map((f) => {
+  let adversaries: ExtractedAdversary[] = found.flatMap((f) => {
     const entryWarnings: Warning[] = [];
     const raw = f.blocks.map((b) => b.text.trim()).join("\n");
-    const t = repairSpacing(raw);
+    // Numeric values can touch their labels; normalize once for both
+    // stat parsing and the boundary between challenge and passive traits.
+    const t = repairSpacing(raw).replace(
+      /(ARMOUR?\s*CLASS|HIT POINTS|SPEED|CHALLENGE)(?=\d)/g,
+      "$1 ",
+    );
     const { scores, missing, headerFound } = parseScores(t);
     if (!headerFound || missing.length > 0 || Object.keys(scores).length < 6)
       entryWarnings.push({
@@ -286,6 +296,8 @@ export function extractAdversaries(
         message: `Ability values missing for: ${missing.join(", ") || "header incomplete"}`,
       });
     const stats = parseStats(t);
+    // Heading size alone also matches ordinary chapter prose.
+    if (!headerFound && !(stats.armor_class && stats.hit_points)) return [];
     const ch = /CHALLENGE\s+\d+(?:\/\d+)?\s*(?:\([^)]*\))?/.exec(t);
     const rest = ch ? t.slice(ch.index + ch[0].length) : t;
     const { traits, attacks } = parseItems(rest);

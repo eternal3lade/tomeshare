@@ -31,14 +31,24 @@ export function normalizeName(name: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
+function assertFingerprint(bookFingerprint: string): void {
+  if (
+    typeof bookFingerprint !== "string" ||
+    !/^[0-9a-f]{64}$/.test(bookFingerprint)
+  ) {
+    throw new Error("bookFingerprint must be a SHA-256 hex digest");
+  }
+}
+
 /** Deterministic 16-hex-char content id. */
 export function stableId(
   bookFingerprint: string,
   kind: string,
   name: string,
 ): string {
-  if (!/^[0-9a-f]{64}$/.test(bookFingerprint)) {
-    throw new Error("bookFingerprint must be a SHA-256 hex digest");
+  assertFingerprint(bookFingerprint);
+  if (typeof kind !== "string" || !kind.trim() || kind.includes("\0")) {
+    throw new Error("kind must be nonblank and contain no NUL separator");
   }
   const normalized = normalizeName(name);
   if (normalized.length === 0) {
@@ -52,6 +62,18 @@ export function stableId(
 
 /** Deterministic bundle id from a fingerprint and the sorted set of entry ids. */
 export function bundleId(bookFingerprint: string, entryIds: string[]): string {
+  assertFingerprint(bookFingerprint);
+  if (!Array.isArray(entryIds) || entryIds.length === 0) {
+    throw new Error("bundle requires at least one entry id");
+  }
+  const seen = new Set<string>();
+  for (const id of entryIds) {
+    if (typeof id !== "string" || !/^[0-9a-f]{16}$/.test(id)) {
+      throw new Error("entry id must be 16 lowercase hex characters");
+    }
+    if (seen.has(id)) throw new Error("duplicate entry id");
+    seen.add(id);
+  }
   const sorted = [...entryIds].sort().join("\n");
   return createHash("sha256")
     .update(`${bookFingerprint}\u0000bundle\u0000${sorted}`)

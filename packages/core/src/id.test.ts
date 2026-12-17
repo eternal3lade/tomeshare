@@ -21,8 +21,13 @@ describe("normalizeName", () => {
 });
 
 describe("stableId", () => {
+  it.each(["", "  ", "feature\0journal"])("rejects invalid kind %j", (kind) => {
+    expect(() => stableId(FP, kind, "Synthetic Thing")).toThrow(/kind/);
+  });
+
   it("is deterministic and 16 hex chars", () => {
     const id = stableId(FP, "feature", "Synthetic Thing");
+    expect(id).toBe("0b83dcd25e1ec734");
     expect(id).toMatch(/^[0-9a-f]{16}$/);
     expect(stableId(FP, "feature", "Synthetic Thing")).toBe(id);
   });
@@ -46,8 +51,23 @@ describe("stableId", () => {
 });
 
 describe("bundleId", () => {
+  const id = "a".repeat(16);
+  it.each([
+    ["bad fingerprint", "bad", [id]],
+    ["empty bundle", FP, []],
+    ["duplicate ids", FP, [id, id]],
+    ["short id", FP, ["abcd"]],
+    ["uppercase id", FP, [id.toUpperCase()]],
+    ["embedded separator", FP, [`${id}\n${id}`]],
+  ] as const)("rejects %s", (_, fingerprint, ids) => {
+    expect(() => bundleId(fingerprint, [...ids])).toThrow();
+  });
+
   it("is order-independent and deterministic", () => {
-    const ids = ["aaaa", "bbbb", "cccc"];
+    const ids = ["c".repeat(16), "a".repeat(16), "b".repeat(16)];
+    const original = [...ids];
+    expect(bundleId(FP, ids)).toBe("bca715000bb957dd");
+    expect(ids).toEqual(original);
     expect(bundleId(FP, ids)).toBe(bundleId(FP, [...ids].reverse()));
     expect(bundleId(FP, ids)).toMatch(/^[0-9a-f]{16}$/);
   });

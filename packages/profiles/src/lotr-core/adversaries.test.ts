@@ -117,6 +117,49 @@ const flow: FlowPage[] = [
 ];
 
 describe("extractAdversaries", () => {
+  it("rejects prose headings but keeps internal action subheads and glued stats", () => {
+    const blocks = [
+      b("heading", 0, 730, 13, "The Reed Flats"),
+      b("body", 0, 710, 8, "The reeds sway."),
+      b("heading", 0, 690, 13, "Reed Cat"),
+      b(
+        "body",
+        0,
+        670,
+        8,
+        "ARMOUR CLASS12 HIT POINTS8 SPEED30 ft. CHALLENGE1/2",
+      ),
+      b("subhead", 0, 650, 12, "ACTIONS"),
+      b(
+        "body",
+        0,
+        630,
+        8,
+        "BITE. Melee Weapon Attack: +3 to hit. Hit: 4 damage.",
+      ),
+      b("subhead", 0, 610, 12, "OTHER BEASTS"),
+      b("body", 0, 590, 8, "STRAY. Not a trait."),
+    ];
+    const { adversaries } = extractAdversaries(
+      [{ ...flow[0]!, blocks }],
+      FP,
+      {},
+    );
+    expect(adversaries).toMatchObject([
+      {
+        name: "Reed Cat",
+        stats: {
+          armor_class: "12",
+          hit_points: "8",
+          speed: "30 ft.",
+          challenge: "1/2",
+        },
+        attacks: [{ name: "Bite" }],
+        traits: [],
+      },
+    ]);
+  });
+
   const r = extractAdversaries(flow, FP, {});
 
   it("finds both stat blocks with display names and pages", () => {

@@ -28,4 +28,4 @@ Phase 0 — Technical Foundation and End-to-End PoC. Branch: `phase0-technical-f
 
 ## Acceptance criteria tracker
 
-See ROADMAP.md → exit criteria. All unchecked.
+P01–P06 proof of concept verified. See [Phase 0 audit](PHASE0_AUDIT.md) for the 2026-12-17 regression run and remaining limits. Phase 1 has not started.

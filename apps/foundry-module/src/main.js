@@ -6,7 +6,8 @@
  * All mapping/planning logic is bundled from @tomeshare/foundry-adapter
  * (build.mjs); this file only wires Foundry UI + document calls.
  */
-import { FLAG_KEY, planImport } from "@tomeshare/foundry-adapter";
+import { validateBundle } from "@tomeshare/schema";
+import { escapeHtml, FLAG_KEY, planImport } from "@tomeshare/foundry-adapter";
 
 const BUNDLE_DIR = "modules/tomeshare-import/bundles";
 
@@ -18,6 +19,7 @@ const notify = (message, type = "info") => {
 };
 
 Hooks.on("ready", () => {
+  if (!game.user.isGM) return;
   globalThis.__tomeshareImport = runImport; // debug/test entry point
   const mount = document.querySelector("#settings");
   if (!mount || document.querySelector(".tomeshare-import")) return;
@@ -48,7 +50,7 @@ function openDialog() {
         ? bundles
             .map(
               (b) =>
-                `<option value="${b.path}">${b.path} (${Math.round(b.size / 1024)} KB)</option>`,
+                `<option value="${escapeHtml(b.path).replaceAll('"', "&quot;")}">${escapeHtml(b.path)} (${Math.round(b.size / 1024)} KB)</option>`,
             )
             .join("")
         : `<option value="">(no bundles found in ${BUNDLE_DIR})</option>`;
@@ -93,84 +95,75 @@ async function runImport(file, packId) {
     const raw = await fetch(`/${file}`).then((r) =>
       r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`)),
     );
-    const bundle = JSON.parse(raw);
-    if (!bundle.entries || !bundle.bundleId)
-      throw new Error("not a TomeShare bundle");
-
-    const slug =
-      packId ||
-      bundle.pack ||
-      `tomeshare-${String(bundle.bundleId).slice(0, 8)}`;
-    const collection = `world.${slug}`;
-
-    // v14: metadata.scope is gone; world packs are metadata.packageType === "world"
-    const packs = game.packs.filter((p) => p.metadata.packageType === "world");
-    const byDocType = new Map();
-    for (const e of bundle.entries) {
-      const t = kindToDocType(e.kind);
-      if (t) (byDocType.get(t) ?? byDocType.set(t, []).get(t)).push(e);
+    const result = validateBundle(JSON.parse(raw));
+    if (!result.ok)
+      throw new Error(`invalid bundle at ${result.errors[0].path}`);
+    const bundle = result.data;
+    const slug = packId || `tomeshare-${bundle.bundleId.slice(0, 8)}`;
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug))
+      throw new Error(
+        "use a lowercase pack id with letters, numbers, hyphens or underscores",
+      );
+    const groups = new Map();
+    const ids = new Set();
+    for (const entry of bundle.entries) {
+      if (ids.has(entry.id)) throw new Error("duplicate entry id");
+      ids.add(entry.id);
+      const type = kindToDocType(entry.kind);
+      if (!type) throw new Error("unsupported entry kind");
+      if (!groups.has(type)) groups.set(type, []);
+      groups.get(type).push(entry);
     }
-    if (!byDocType.size)
-      return notify("TomeShare: no importable entries.", "warn");
-
-    const totals = { created: 0, updated: 0, skipped: 0 };
-    for (const [docName, entries] of byDocType) {
-      // Pack names are globally unique per world: only the primary (Item)
-      // pack keeps the bare slug; other document types get suffixed packs.
-      const suffix = docName === "Item" ? "" : `-${docName.toLowerCase()}`;
-      const packSlug = `${slug}${suffix}`;
-      const packCollection = `world.${packSlug}`;
-      const pack =
-        packs.find(
-          (p) => p.collection === packCollection && p.documentName === docName,
-        ) ?? (await createPack(packSlug, docName));
-
-      const existing = await pack.getDocuments();
-      const existingView = existing.map((d) => ({ _id: d.id, flags: d.flags }));
+    // Resolve every destination before creating packs or writing documents.
+    const packs = game.packs.filter((p) => p.metadata.packageType === "world");
+    const jobs = [];
+    for (const [type, entries] of groups) {
+      const name = type === "Item" ? slug : `${slug}-${type.toLowerCase()}`;
+      const collection = `world.${name}`;
+      const pack = packs.find((p) => p.collection === collection);
+      if (pack && (pack.documentName !== type || pack.locked))
+        throw new Error(
+          `${collection} is locked or has the wrong document type`,
+        );
+      const existing = pack ? await pack.getDocuments() : [];
       const plan = planImport(
         { bundleId: bundle.bundleId, entries },
-        existingView,
+        existing.map((d) => ({ _id: d.id, flags: d.flags })),
       );
-
-      // the system-specialized class (Item5e etc.) resolved from package config
-      const DocumentClass = await getDocumentClass(docName);
-
-      for (const p of plan.create) {
-        const doc = new DocumentClass(p.data);
-        await pack.importDocument(doc);
-        totals.created++;
-      }
-      const byId = new Map(existing.map((d) => [d.id, d]));
-      for (const u of plan.update) {
-        const doc = byId.get(u._id);
-        if (doc) {
-          await doc.update(stripId(u.data));
-          totals.updated++;
-        } else {
-          const fresh = new DocumentClass(u.data);
-          await pack.importDocument(fresh);
-          totals.created++;
-        }
-      }
-      totals.skipped += plan.skip.length;
-
-      // verify against the live pack contents (authoritative, PoC scale)
+      const DocumentClass = await getDocumentClass(type);
+      jobs.push({
+        name,
+        type,
+        collection,
+        pack,
+        entries,
+        plan,
+        byId: new Map(existing.map((d) => [d.id, d])),
+        create: plan.create.map((p) => new DocumentClass(p.data)),
+      });
+    }
+    for (const job of jobs) {
+      const { name, type, collection, entries, plan, byId, create } = job;
+      const pack = job.pack ?? (await createPack(name, type));
+      for (const doc of create) await pack.importDocument(doc);
+      for (const update of plan.update)
+        await byId.get(update._id).update(stripId(update.data));
+      const expected = new Set(entries.map((e) => e.id));
       const after = await pack.getDocuments();
-      const owned = after.filter(
-        (d) => d.flags?.[FLAG_KEY]?.bundleId === bundle.bundleId,
-      ).length;
-      const expected =
-        countUnchanged(existingView, bundle) +
-        plan.create.length +
-        plan.update.length;
-      if (owned !== expected) {
+      const owned = after
+        .map((d) => d.flags?.[FLAG_KEY])
+        .filter(
+          (f) => f?.bundleId === bundle.bundleId && expected.has(f.entryId),
+        );
+      const verified = new Set(owned.map((f) => f.entryId)).size;
+      if (verified !== expected.size || owned.length !== verified) {
         notify(
-          `TomeShare: verification mismatch in ${collection} (${owned}/${expected})`,
+          `TomeShare: verification mismatch in ${collection} (${verified}/${expected.size} distinct, ${owned.length} matching documents)`,
           "warn",
         );
       } else {
         notify(
-          `TomeShare: ${collection} → created ${totals.created}, updated ${totals.updated}, skipped ${totals.skipped} (verified ${owned})`,
+          `TomeShare: ${collection} → created ${create.length}, updated ${plan.update.length}, skipped ${plan.skip.length} (verified ${verified})`,
           "info",
         );
       }
@@ -179,14 +172,6 @@ async function runImport(file, packId) {
     console.error("TomeShare import failed", e);
     notify(`TomeShare import failed: ${e.message}`, "error");
   }
-}
-
-function countUnchanged(existing, bundle) {
-  return existing.filter(
-    (d) =>
-      d.flags?.[FLAG_KEY]?.entryId &&
-      d.flags[FLAG_KEY].bundleId === bundle.bundleId,
-  ).length;
 }
 
 function stripId(data) {
@@ -237,7 +222,7 @@ async function getDocumentClass(docName) {
 }
 
 async function createPack(slug, documentName) {
-  const title = `TomeShare (${slug}, "error")`;
+  const title = `TomeShare (${slug})`;
   await CompendiumCollection.createCompendium({
     type: documentName,
     label: title,

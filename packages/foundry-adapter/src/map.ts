@@ -5,6 +5,7 @@
  * (feat: system.description/requirements/source/type; journal pages[].text).
  */
 import type { Block, ContentEntry, Provenance } from "@tomeshare/schema";
+import { sanitizeHtml } from "./html.js";
 import { blocksToHtml } from "./render.js";
 
 /** Flag namespace carrying round-trip identity inside Foundry documents. */
@@ -172,13 +173,74 @@ const ABILITY_KEYS = ["str", "dex", "con", "int", "wis", "cha"];
 const modOf = (v: number): number => Math.floor((v - 10) / 2);
 const leadingNum = (s: string | undefined): number | undefined => {
   if (!s) return undefined;
-  const m = /^(\d+)(?:\/(\d+))?/.exec(s.trim());
+  const m = /^(\d+(?:\.\d+)?)(?:\s*[/⁄]\s*(\d+))?/.exec(
+    s.trim().normalize("NFKC"),
+  );
   if (!m) return undefined;
-  return m[2] ? Number(m[1]) / Number(m[2]) : Number(m[1]);
+  const value = Number(m[1]) / Number(m[2] ?? 1);
+  return Number.isFinite(value) ? value : undefined;
 };
+
+// dnd5e 6.1.2 CONFIG.DND5E.skills: only configured keys survive validation.
+const SKILLS = new Map<string, [string, string]>([
+  ["acrobatics", ["acr", "dex"]],
+  ["animalhandling", ["ani", "wis"]],
+  ["arcana", ["arc", "int"]],
+  ["athletics", ["ath", "str"]],
+  ["deception", ["dec", "cha"]],
+  ["history", ["his", "int"]],
+  ["insight", ["ins", "wis"]],
+  ["intimidation", ["itm", "cha"]],
+  ["investigation", ["inv", "int"]],
+  ["medicine", ["med", "wis"]],
+  ["nature", ["nat", "int"]],
+  ["perception", ["prc", "wis"]],
+  ["performance", ["prf", "cha"]],
+  ["persuasion", ["per", "cha"]],
+  ["religion", ["rel", "int"]],
+  ["sleightofhand", ["slt", "dex"]],
+  ["stealth", ["ste", "dex"]],
+  ["survival", ["sur", "wis"]],
+]);
+
+type Skill = {
+  ability: string;
+  value: number;
+  roll?: { bonus: string };
+  bonuses?: { passive: string };
+};
+
+function mapSkills(entry: AdversaryEntryT, cr: number, passive?: number) {
+  const skills: Record<string, Skill> = {};
+  const proficiency = Math.floor((Math.max(cr, 1) + 7) / 4);
+  let perception = modOf(entry.scores.wis ?? 10);
+  for (const part of entry.stats.skills?.split(/[,;]/) ?? []) {
+    const match = /^([a-z\s]+?)\s*([+−-]\d+)$/i.exec(part.trim());
+    if (!match) continue;
+    const skill = SKILLS.get(match[1]!.toLowerCase().replace(/\s/g, ""));
+    if (!skill) continue;
+    const [key, ability] = skill;
+    const total = Number(match[2]!.replace("−", "-"));
+    if (!Number.isSafeInteger(total)) continue;
+    if (key === "prc") perception = total;
+    // Printed modifiers are totals, not proficiency multipliers. Preserve
+    // nonstandard differences as flat bonuses rather than inventing training.
+    const delta = total - modOf(entry.scores[ability] ?? 10);
+    const value = delta === proficiency ? 1 : delta === 2 * proficiency ? 2 : 0;
+    skills[key] = { ability, value };
+    if (!value && delta) skills[key].roll = { bonus: String(delta) };
+  }
+  if (passive !== undefined && passive !== 10 + perception) {
+    const prc = (skills.prc ??= { ability: "wis", value: 0 });
+    prc.bonuses = { passive: String(passive - 10 - perception) };
+  }
+  return skills;
+}
+
 const label = (key: string): string =>
   key
     .split(/[_\s]+/)
+    .filter(Boolean)
     .map((w) => w[0]!.toUpperCase() + w.slice(1))
     .join(" ");
 
@@ -214,15 +276,15 @@ function mapAdversary(
   const speeds: Record<string, number> = {};
   if (stats["speed"]) {
     for (const m of stats["speed"].matchAll(
-      /\b(walk|climb|fly|swim|burrow)\s+(\d+)\s*ft\.?/g,
+      /\b(walk|climb|fly|swim|burrow)\s+(\d+)\s*ft\.?/gi,
     ))
-      speeds[m[1]!] = Number(m[2]);
+      speeds[m[1]!.toLowerCase()] = Number(m[2]);
     if (!speeds["walk"]) {
       const w = /^(\d+)\s*ft\.?/.exec(stats["speed"].trim());
       if (w) speeds["walk"] = Number(w[1]);
     }
   }
-  // dnd5e 6.x SensesField: ranges is a numeric ft mapping; passive is plain.
+  // dnd5e 6.x SensesField: ranges is a numeric ft mapping; passive Perception is derived from skills.prc.
   const senseRanges: Record<string, number> = {};
   let passive: number | undefined;
   if (stats["senses"]) {
@@ -233,31 +295,12 @@ function mapAdversary(
     const pp = /passive\s+Perception\s+(\d+)/i.exec(stats["senses"]);
     if (pp) passive = Number(pp[1]);
   }
-  const skillMap: Record<string, { value: number }> = {};
-  if (stats["skills"]) {
-    for (const part of stats["skills"].split(/,\s*(?=[A-Z])/)) {
-      const m = /^(.+?)\s+([+-]\d+)\s*$/.exec(part.trim());
-      if (!m) continue;
-      const key = m[1]!.toLowerCase().replace(/[^a-z]/g, "");
-      if (key) skillMap[key] = { value: Number(m[2]) };
-    }
-  }
-  const cr = leadingNum(stats["challenge"]);
+  const cr = leadingNum(stats["challenge"]) ?? 0;
 
   // biography: full readable stat block (prose + every parsed line)
   const bio: Block[] = [...entry.body];
-  for (const key of [
-    "creature_type",
-    "armor_class",
-    "hit_points",
-    "speed",
-    "skills",
-    "senses",
-    "languages",
-    "challenge",
-  ])
-    if (stats[key])
-      bio.push({ type: "definition", term: label(key), text: stats[key]! });
+  for (const [key, text] of Object.entries(stats))
+    if (text) bio.push({ type: "definition", term: label(key) || key, text });
   if (entry.traits.length) {
     bio.push({ type: "heading", level: 2, text: "Traits" });
     for (const t of entry.traits)
@@ -268,18 +311,22 @@ function mapAdversary(
   }
   if (entry.attacks.length) {
     bio.push({ type: "heading", level: 2, text: "Actions" });
-    for (const a of entry.attacks)
-      bio.push({
-        type: "definition",
-        term: a.name,
-        text:
-          [
-            a.toHit ? `To Hit: ${a.toHit}` : "",
-            a.damage ? `Damage: ${a.damage}` : "",
-          ]
-            .filter(Boolean)
-            .join(" — ") || "See stat block.",
-      });
+    for (const a of entry.attacks) {
+      const summary = [
+        a.toHit ? `To Hit: ${a.toHit}` : "",
+        a.damage ? `Damage: ${a.damage}` : "",
+      ]
+        .filter(Boolean)
+        .join(" — ");
+      bio.push(
+        {
+          type: "definition",
+          term: a.name,
+          text: summary || (a.body.length ? "" : "See stat block."),
+        },
+        ...a.body,
+      );
+    }
   }
 
   const items = entry.traits.map((t) => ({
@@ -299,14 +346,10 @@ function mapAdversary(
           ac: { override: ac ?? 0 },
           hp: { value: hp ?? 0, max: hp ?? 0 },
           movement: { speeds },
-          senses: {
-            ranges: senseRanges,
-            ...(passive !== undefined ? { passive } : {}),
-          },
+          senses: { ranges: senseRanges },
         },
-        biography: { value: blocksToHtml(bio) },
-        details: { cr: cr ?? 0 },
-        skills: skillMap,
+        details: { cr, biography: { value: blocksToHtml(bio) } },
+        skills: mapSkills(entry, cr, passive),
       },
       items,
       flags: baseFlags,
@@ -324,10 +367,10 @@ function mapTable(
     const from = acc + 1;
     acc += r.weight;
     return {
-      text: r.text,
+      description: sanitizeHtml(r.text),
       range: [from, acc] as [number, number],
-      weights: [r.weight],
-      type: 0,
+      weight: r.weight,
+      type: "text",
     };
   });
   return {
@@ -360,8 +403,8 @@ export type ImportPlan = {
 
 /**
  * Duplicate-safe plan: identity is `flags.tomeshare.entryId` (a stable id,
- * DL-005). Re-importing the same bundle is a no-op; a re-generated bundle
- * updates in place; nothing ever creates a second document for one entry id.
+ * DL-005). Re-importing the same bundle ID is a no-op, even if prose changed.
+ * An entry with a different bundle ID updates in place.
  */
 export function planImport(
   bundle: { bundleId: string; entries: ContentEntry[] },

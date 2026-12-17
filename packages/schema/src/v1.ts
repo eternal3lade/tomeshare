@@ -21,10 +21,15 @@ export const FingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/, {
 
 /* -------------------------------- provenance -------------------------------- */
 
-export const PageRefSchema = z.object({
-  start: z.number().int().positive(),
-  end: z.number().int().positive().optional(),
-});
+export const PageRefSchema = z
+  .object({
+    start: z.number().int().positive(),
+    end: z.number().int().positive().optional(),
+  })
+  .refine(({ start, end }) => end === undefined || end >= start, {
+    path: ["end"],
+    message: "end page must not precede start page",
+  });
 
 export const BookSourceSchema = z.object({
   fingerprint: FingerprintSchema,
@@ -212,7 +217,7 @@ export const TableEntrySchema = z.object({
     .array(
       z.object({
         text: z.string().min(1),
-        weight: z.number().int().default(1),
+        weight: z.number().int().positive().default(1),
       }),
     )
     .min(1),
@@ -234,15 +239,36 @@ export type ContentEntry = z.infer<typeof ContentEntrySchema>;
 
 /* --------------------------------- bundle ----------------------------------- */
 
-export const BundleSchema = z.object({
-  schemaVersion: z.literal(1),
-  /** Deterministic bundle id: hash(book fingerprint + content-type set + sorted entry ids). */
-  bundleId: ContentIdSchema,
-  generatedAt: z.iso.datetime(),
-  book: BookSourceSchema,
-  entries: z.array(ContentEntrySchema).min(1),
-  warnings: z.array(WarningSchema).default([]),
-});
+export const BundleSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    /** Deterministic bundle id: hash(book fingerprint + sorted entry ids). */
+    bundleId: ContentIdSchema,
+    generatedAt: z.iso.datetime(),
+    book: BookSourceSchema,
+    entries: z.array(ContentEntrySchema).min(1),
+    warnings: z.array(WarningSchema).default([]),
+  })
+  .superRefine(({ entries, book }, ctx) => {
+    const seen = new Set<string>();
+    entries.forEach((entry, index) => {
+      if (seen.has(entry.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entries", index, "id"],
+          message: "duplicate entry id",
+        });
+      }
+      seen.add(entry.id);
+      if (entry.provenance.book.fingerprint !== book.fingerprint) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entries", index, "provenance", "book", "fingerprint"],
+          message: "entry fingerprint must match bundle book",
+        });
+      }
+    });
+  });
 
 export type Bundle = z.infer<typeof BundleSchema>;
 export type Provenance = z.infer<typeof ProvenanceSchema>;

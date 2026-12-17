@@ -119,6 +119,21 @@ const flow: FlowPage[] = [
 ];
 
 describe("extractCommonVirtues (synthetic fixture)", () => {
+  it("keeps a standalone multi-word lead separate from the previous effect", () => {
+    const page = flow[0]!;
+    const blocks = [
+      ...page.blocks.slice(0, 5),
+      { ...page.blocks[2]!, text: "QUIET STEP" },
+      { ...page.blocks[3]!, text: "You tread softly.♦ Move silently." },
+    ];
+    const { virtues } = extractCommonVirtues([{ ...page, blocks }], FP);
+    expect(virtues[1]).toMatchObject({
+      name: "Quiet Step",
+      description: "You tread softly.",
+      effects: ["Move silently."],
+    });
+  });
+
   const result = extractCommonVirtues(flow, FP, {
     endSections: ["example cultural virtues"],
   });
