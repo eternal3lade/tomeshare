@@ -53,19 +53,6 @@ function lineGroups(items, yTol) {
   return lines;
 }
 
-function cluster1d(values, tol) {
-  const s = [...new Set(values)].sort((a, b) => a - b);
-  const clusters = [];
-  for (const v of s) {
-    const c = clusters.at(-1);
-    if (c && v - c.sum / c.n <= tol) {
-      c.push(v);
-      c.sum += v;
-    } else clusters.push({ sum: v, n: 1, push(x) { this.sum += x; this.n++; } });
-  }
-  return clusters.map((c) => Math.round((c.sum / c.n) * 10) / 10);
-}
-
 const results = [];
 const pageList = onlyPages ?? Array.from({ length: doc.numPages }, (_, i) => i + 1);
 const headerVotes = new Map(); // normalized text -> page count
@@ -163,7 +150,6 @@ for (const pno of pageList) {
       [...charBySize.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
 
     // classify lines
-    const margin = 0.06 * (isSpread ? W / 2 : W);
     const classified = lines.map((l) => {
       const ratio = bodySize > 0 ? l.size / bodySize : 1;
       let kind = "body";
@@ -225,7 +211,6 @@ for (const pno of pageList) {
         l.kind === "heading" ? "#f66" : l.kind === "subhead" ? "#fa0" : l.kind === "edge" ? "#66f" : l.kind === "small" ? "#0aa" : "#4f4";
       svg += `<rect x="${l.x0 - off}" y="${H - l.y - l.size}" width="${Math.max(1, l.x1 - l.x0)}" height="${l.size + 1}" fill="${col}" opacity="0.65"/>`;
     }
-    for (const [i, l] of Object.entries(classified).slice(0, 0)) void i, void l;
     let n = 0;
     for (const l of classified) {
       const label = l.kind === "heading" || l.kind === "subhead" || n++ % 12 === 0;
