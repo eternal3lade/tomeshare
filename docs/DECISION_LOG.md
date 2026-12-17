@@ -32,7 +32,13 @@ Format: DL-nnn · date · status (Accepted/Superseded by …) · context → dec
 **Decision:** Content IDs = hash(book fingerprint + type + normalized name). Compendium entries carry the ID; duplicates detected before write.
 **Consequences:** Renames in future book editions create new IDs — acceptable; tracked as a later concern (alias table).
 
+## DL-007 · 2026-12-17 · Accepted
+
+**Context:** The intermediate schema (P03) will evolve while bundles and generated compendiums are in users' hands.
+**Decision:** Bundles carry an integer `schemaVersion`; validators are registered per version; unknown versions are rejected with an explicit error (never silently down-parsed). No silent migration; migrations are explicit registered functions added with future versions. v1 lives in `packages/schema/src/v1.ts` and is frozen once released; changes require v2. Identity (DL-005) is version-independent: ids depend only on (fingerprint, kind, normalized name), so re-extraction under a newer schema preserves duplicate detection.
+**Consequences:** Entry kinds in v1: journal, feature, species, class, subclass, background, adversary, table. Descriptive content uses a block-based rich text model; gameplay automation is opt-in with opaque payloads owned by the system adapter (never schema-validated). JSON Schema (draft-2020-12) is exported from the zod source for external tooling.
+
 ## Open items
 
 - O-1: PDF library final choice — PDF.js baseline per spec; alternatives (pdumka/pdfium, pdfplumber-equivalents, commercial SDKs) evaluated in P01 report before any change (DL-006 reserved).
-- O-2: Which of the user's PDFs is the exact Core Rulebook edition — pending file location.
+- ~~O-2~~ RESOLVED 2026-12-17: exact Core Rulebook PDF located and used for the P01 full-book run (see P01 report; file stays in the external workspace).

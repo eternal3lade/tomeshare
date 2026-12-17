@@ -1,6 +1,8 @@
 /**
  * @tomeshare/core — Extraction engine. Foundry-independent.
- * Phase 0 skeleton. Real implementation arrives with milestones P01-P06.
+ * Stable identity + orchestration. Phase 0: stable IDs (DL-005).
  */
 export const PACKAGE_NAME = "@tomeshare/core";
 export const PHASE = "0";
+
+export { bundleId, normalizeName, stableId } from "./id.js";

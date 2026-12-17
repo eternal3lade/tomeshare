@@ -1,0 +1,235 @@
+/**
+ * v1 of the intermediate content schema.
+ *
+ * Platform-independent: no Foundry concepts (actors, items, activities) appear here.
+ * Every entry carries provenance and warnings; descriptive content is separated from
+ * optional gameplay automation behind an explicit opt-in flag.
+ */
+import { z } from "zod";
+
+/* ---------------------------------- identity --------------------------------- */
+
+/** Deterministic content id: 16 hex chars (derived in @tomeshare/core). */
+export const ContentIdSchema = z.string().regex(/^[0-9a-f]{16}$/, {
+  message: "id must be 16 lowercase hex characters",
+});
+
+/** SHA-256 hex digest of the source PDF (book fingerprint). */
+export const FingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/, {
+  message: "fingerprint must be a SHA-256 hex digest",
+});
+
+/* -------------------------------- provenance -------------------------------- */
+
+export const PageRefSchema = z.object({
+  start: z.number().int().positive(),
+  end: z.number().int().positive().optional(),
+});
+
+export const BookSourceSchema = z.object({
+  fingerprint: FingerprintSchema,
+  /** User-facing label of the source book (title is a fact, not expression). */
+  title: z.string().min(1).optional(),
+  edition: z.string().optional(),
+});
+
+export const WarningCodeSchema = z.string().regex(/^[a-z][a-z0-9_.-]*$/, {
+  message: "warning code must be lowercase dotted slug",
+});
+
+export const ProvenanceSchema = z.object({
+  book: BookSourceSchema,
+  pages: z.array(PageRefSchema).min(1),
+  /** Heading trail that located the content in the book (may include book headings). */
+  sectionPath: z.array(z.string()).default([]),
+});
+
+export const WarningSchema = z.object({
+  code: WarningCodeSchema,
+  message: z.string().min(1),
+  page: z.number().int().positive().optional(),
+});
+
+/* ------------------------------- rich text model ----------------------------- */
+/* Text leaves are HTML strings from a restricted subset (b,i,em,strong,p,br,ul,
+   ol,li,h2..h4,table,tbody,tr,td,th,blockquote). Sanitization is enforced at
+   import time by the adapter, not by the schema, so the schema stays portable. */
+
+const HtmlText = z.string().max(200_000);
+
+export const BlockSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("heading"),
+    level: z.number().int().min(1).max(4),
+    text: HtmlText,
+  }),
+  z.object({ type: z.literal("paragraph"), text: HtmlText }),
+  z.object({
+    type: z.literal("list"),
+    ordered: z.boolean().default(false),
+    items: z.array(z.object({ text: HtmlText })).min(1),
+  }),
+  z.object({
+    type: z.literal("definition"),
+    term: z.string().min(1),
+    text: HtmlText,
+  }),
+  z.object({ type: z.literal("quote"), text: HtmlText }),
+  z.object({
+    type: z.literal("table"),
+    header: z.array(z.string()).default([]),
+    rows: z
+      .array(
+        z.array(
+          z.object({
+            text: HtmlText,
+            colspan: z.number().int().positive().optional(),
+          }),
+        ),
+      )
+      .min(1),
+  }),
+]);
+
+export type Block = z.infer<typeof BlockSchema>;
+
+/** Ordered content blocks. Empty arrays are allowed where prose may legitimately be absent. */
+export const RichTextSchema = z.array(BlockSchema);
+
+/* ------------------------------- automation gate ------------------------------ */
+
+/**
+ * Optional gameplay automation (effects, activities, rolls). Opaque payloads owned
+ * by the system adapter; presence requires the explicit opt-in flag. The schema
+ * never requires automation to be present or correct.
+ */
+export const AutomationSchema = z.object({
+  enabled: z.boolean().default(false),
+  payload: z.array(z.unknown()).default([]),
+});
+
+/* --------------------------------- entries ---------------------------------- */
+
+const entryBase = {
+  id: ContentIdSchema,
+  name: z.string().min(1),
+  summary: RichTextSchema.default([]),
+  body: RichTextSchema.default([]),
+  tags: z.array(z.string()).default([]),
+  provenance: ProvenanceSchema,
+  warnings: z.array(WarningSchema).default([]),
+  automation: AutomationSchema.default({ enabled: false, payload: [] }),
+};
+
+export const JournalEntrySchema = z.object({
+  kind: z.literal("journal"),
+  ...entryBase,
+});
+
+export const FeatureEntrySchema = z.object({
+  kind: z.literal("feature"),
+  ...entryBase,
+  /** Free-form classification labels the adapter maps to system-specific choices. */
+  featureOf: z
+    .object({
+      classRef: ContentIdSchema.optional(),
+      subclassRef: ContentIdSchema.optional(),
+      level: z.number().int().min(0).max(20).optional(),
+    })
+    .optional(),
+});
+
+export const SpeciesEntrySchema = z.object({
+  kind: z.literal("species"),
+  ...entryBase,
+});
+
+export const ClassEntrySchema = z.object({
+  kind: z.literal("class"),
+  ...entryBase,
+  subclassOptions: z.array(ContentIdSchema).default([]),
+});
+
+export const SubclassEntrySchema = z.object({
+  kind: z.literal("subclass"),
+  ...entryBase,
+  classRef: ContentIdSchema,
+});
+
+export const BackgroundEntrySchema = z.object({
+  kind: z.literal("background"),
+  ...entryBase,
+});
+
+export const AdversaryEntrySchema = z.object({
+  kind: z.literal("adversary"),
+  ...entryBase,
+  /** Free-form numeric scores (system adapter maps names like might/agility or str/dex). */
+  scores: z.record(z.string(), z.number()).default({}),
+  /** Free-form scalar stats rendered as label/value pairs (AC-equivalents, saves…). */
+  stats: z.record(z.string(), z.string()).default({}),
+  traits: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        body: RichTextSchema,
+        warnings: z.array(WarningSchema).default([]),
+      }),
+    )
+    .default([]),
+  attacks: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        toHit: z.string().optional(),
+        damage: z.string().optional(),
+        body: RichTextSchema.default([]),
+      }),
+    )
+    .default([]),
+});
+
+export const TableEntrySchema = z.object({
+  kind: z.literal("table"),
+  ...entryBase,
+  results: z
+    .array(
+      z.object({
+        text: z.string().min(1),
+        weight: z.number().int().default(1),
+      }),
+    )
+    .min(1),
+});
+
+export const ContentEntrySchema = z.discriminatedUnion("kind", [
+  JournalEntrySchema,
+  FeatureEntrySchema,
+  SpeciesEntrySchema,
+  ClassEntrySchema,
+  SubclassEntrySchema,
+  BackgroundEntrySchema,
+  AdversaryEntrySchema,
+  TableEntrySchema,
+]);
+
+export type ContentEntryKind = z.infer<typeof ContentEntrySchema>["kind"];
+
+/* --------------------------------- bundle ----------------------------------- */
+
+export const BundleSchema = z.object({
+  schemaVersion: z.literal(1),
+  /** Deterministic bundle id: hash(book fingerprint + content-type set + sorted entry ids). */
+  bundleId: ContentIdSchema,
+  generatedAt: z.iso.datetime(),
+  book: BookSourceSchema,
+  entries: z.array(ContentEntrySchema).min(1),
+  warnings: z.array(WarningSchema).default([]),
+});
+
+export type Bundle = z.infer<typeof BundleSchema>;
+export type Provenance = z.infer<typeof ProvenanceSchema>;
+export type Warning = z.infer<typeof WarningSchema>;
+export type EntryBase = z.infer<typeof JournalEntrySchema>;
+export type AdversaryEntry = z.infer<typeof AdversaryEntrySchema>;
+export type TableEntry = z.infer<typeof TableEntrySchema>;
