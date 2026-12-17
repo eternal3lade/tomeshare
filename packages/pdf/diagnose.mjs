@@ -32,7 +32,6 @@ for (let p = 1; p <= doc.numPages; p++) {
   const tc = await page.getTextContent();
   const items = tc.items.filter((i) => "str" in i && i.str.length > 0);
   const chars = items.reduce((n, i) => n + i.str.length, 0);
-  const widths = items.map((i) => i.width);
   const heights = items.map((i) => Math.hypot(i.transform[2], i.transform[3]));
   const xs = items.map((i) => i.transform[4]);
   const viewport = page.view;
