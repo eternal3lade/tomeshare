@@ -22,6 +22,13 @@ function renderBlock(b: Block): string {
       return `<p><strong>${escapeHtml(b.term)}.</strong> ${sanitizeHtml(b.text)}</p>`;
     case "quote":
       return `<blockquote>${sanitizeHtml(b.text)}</blockquote>`;
+    case "image": {
+      // Placeholder figure: replaced with an extracted asset path when image
+      // extraction lands; never fabricate a source we have not produced.
+      const rect = b.rect ? ` data-tomeshare-rect="${b.rect.join(",")}"` : "";
+      const alt = escapeHtml(b.alt ?? `image on page ${b.page}`);
+      return `<figure class="tomeshare-image-placeholder" data-tomeshare-page="${b.page}"${rect}><figcaption>${alt}</figcaption></figure>`;
+    }
     case "table": {
       const head = b.header.length
         ? `<thead><tr>${b.header.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead>`
