@@ -13,8 +13,10 @@ if (!pdfPath || !outDir) {
 mkdirSync(outDir, { recursive: true });
 const pi = flags.indexOf("--pages");
 const pagesArg =
-  pi >= 0 ? flags[pi + 1] : flags.find((f) => f.startsWith("--pages="))?.slice(8) ??
-  flags.find((f) => /^\d/.test(f));
+  pi >= 0
+    ? flags[pi + 1]
+    : (flags.find((f) => f.startsWith("--pages="))?.slice(8) ??
+      flags.find((f) => /^\d/.test(f)));
 function parseRanges(s) {
   if (!s) return null;
   const out = [];
@@ -28,7 +30,11 @@ function parseRanges(s) {
 }
 const onlyPages = parseRanges(pagesArg);
 
-const doc = await getDocument({ url: pdfPath, isEvalSupported: false, useSystemFonts: true }).promise;
+const doc = await getDocument({
+  url: pdfPath,
+  isEvalSupported: false,
+  useSystemFonts: true,
+}).promise;
 
 // --- helpers -------------------------------------------------------------
 function lineGroups(items, yTol) {
@@ -54,13 +60,15 @@ function lineGroups(items, yTol) {
 }
 
 const results = [];
-const pageList = onlyPages ?? Array.from({ length: doc.numPages }, (_, i) => i + 1);
+const pageList =
+  onlyPages ?? Array.from({ length: doc.numPages }, (_, i) => i + 1);
 const headerVotes = new Map(); // normalized text -> page count
 
 for (const pno of pageList) {
   const page = await doc.getPage(pno);
   const [x0, y0, x1, y1] = page.view;
-  const W = x1 - x0, H = y1 - y0;
+  const W = x1 - x0,
+    H = y1 - y0;
   const isSpread = W > 900;
   const tc = await page.getTextContent();
   const items = tc.items
@@ -74,13 +82,17 @@ for (const pno of pageList) {
     }));
 
   const halves = isSpread ? [0, W / 2] : [0];
-  const pageOut = { page: pno, spread: isSpread, width: W, height: H, halves: [] };
+  const pageOut = {
+    page: pno,
+    spread: isSpread,
+    width: W,
+    height: H,
+    halves: [],
+  };
 
   for (const off of halves) {
     const HW = isSpread ? W / 2 : W;
-    const halfItems = items.filter(
-      (i) => i.x >= off - 1 && i.x < off + HW + 1,
-    );
+    const halfItems = items.filter((i) => i.x >= off - 1 && i.x < off + HW + 1);
 
     // --- column detection FIRST, from raw item x-centers (not merged lines)
     const centers = halfItems
@@ -94,10 +106,14 @@ for (const pno of pageList) {
         hist[b]++;
       }
       const total = centers.length;
-      let bestScore = -1, split = -1, run = 0, at = -1;
+      let bestScore = -1,
+        split = -1,
+        run = 0,
+        at = -1;
       for (let i = 3; i < 36; i++) {
         if (hist[i] === 0) {
-          run++; if (run === 1) at = i;
+          run++;
+          if (run === 1) at = i;
           const end = i + 1;
           const isEnd = end >= 36 || hist[end] > 0;
           if (!isEnd) continue;
@@ -176,9 +192,17 @@ for (const pno of pageList) {
     for (const l of classified) {
       if (l.kind === "body" || l.kind === "small") {
         if (cur && cur.col === l.col && cur.y - l.y < l.size * 2.2) {
-          cur.text = cur.text.replace(/(\w)-\s*$/, "") + l.text.replace(/^\s+/, "");
+          cur.text =
+            cur.text.replace(/(\w)-\s*$/, "") + l.text.replace(/^\s+/, "");
         } else {
-          cur = { col: l.col, y: l.y, x0: l.x0, x1: l.x1, size: l.size, text: l.text };
+          cur = {
+            col: l.col,
+            y: l.y,
+            x0: l.x0,
+            x1: l.x1,
+            size: l.size,
+            text: l.text,
+          };
           paras.push(cur);
         }
       } else cur = null;
@@ -208,12 +232,21 @@ for (const pno of pageList) {
       svg += `<line x1="${c - off}" y1="0" x2="${c - off}" y2="${H}" stroke="#444" stroke-dasharray="4"/>`;
     for (const l of classified) {
       const col =
-        l.kind === "heading" ? "#f66" : l.kind === "subhead" ? "#fa0" : l.kind === "edge" ? "#66f" : l.kind === "small" ? "#0aa" : "#4f4";
+        l.kind === "heading"
+          ? "#f66"
+          : l.kind === "subhead"
+            ? "#fa0"
+            : l.kind === "edge"
+              ? "#66f"
+              : l.kind === "small"
+                ? "#0aa"
+                : "#4f4";
       svg += `<rect x="${l.x0 - off}" y="${H - l.y - l.size}" width="${Math.max(1, l.x1 - l.x0)}" height="${l.size + 1}" fill="${col}" opacity="0.65"/>`;
     }
     let n = 0;
     for (const l of classified) {
-      const label = l.kind === "heading" || l.kind === "subhead" || n++ % 12 === 0;
+      const label =
+        l.kind === "heading" || l.kind === "subhead" || n++ % 12 === 0;
       if (label)
         svg += `<text x="${l.x0 - off}" y="${H - l.y - 2}" font-size="10" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">${l.order}</text>`;
     }
@@ -221,7 +254,13 @@ for (const pno of pageList) {
     const tag = halves.length > 1 ? `${pno}a` : `${pno}`;
     const suffix = halves.indexOf(off) === 0 ? "" : "";
     void suffix;
-    writeFileSync(join(outDir, `overlay-${pno}${halves.length > 1 ? (halves.indexOf(off) === 0 ? "L" : "R") : ""}.svg`), svg);
+    writeFileSync(
+      join(
+        outDir,
+        `overlay-${pno}${halves.length > 1 ? (halves.indexOf(off) === 0 ? "L" : "R") : ""}.svg`,
+      ),
+      svg,
+    );
     void tag;
   }
   results.push(pageOut);
@@ -235,12 +274,24 @@ const repeated = [...headerVotes.entries()]
   .sort((a, b) => b.pages - a.pages)
   .slice(0, 25);
 
-writeFileSync(join(outDir, "layout.json"), JSON.stringify({ pages: results, repeatedEdges: repeated }, null, 1));
+writeFileSync(
+  join(outDir, "layout.json"),
+  JSON.stringify({ pages: results, repeatedEdges: repeated }, null, 1),
+);
 console.log(
-  JSON.stringify({
-    analyzed: results.length,
-    spreads: results.filter((r) => r.spread).length,
-    repeatedEdges: repeated.length,
-    sample: results.slice(0, 2).map((r) => ({ p: r.page, spread: r.spread, cols: r.halves[0].columns.length - 1, heads: r.halves.reduce((n, h) => n + h.headings.length, 0) })),
-  }, null, 1),
+  JSON.stringify(
+    {
+      analyzed: results.length,
+      spreads: results.filter((r) => r.spread).length,
+      repeatedEdges: repeated.length,
+      sample: results.slice(0, 2).map((r) => ({
+        p: r.page,
+        spread: r.spread,
+        cols: r.halves[0].columns.length - 1,
+        heads: r.halves.reduce((n, h) => n + h.headings.length, 0),
+      })),
+    },
+    null,
+    1,
+  ),
 );

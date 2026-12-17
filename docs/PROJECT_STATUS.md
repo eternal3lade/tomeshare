@@ -16,12 +16,12 @@ Phase 0 — Technical Foundation and End-to-End PoC. Branch: `phase0-technical-f
 
 ## Milestones
 
-| ID      | Status      | Evidence                                                                                                                                                                                                                 |
-| ------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| P00     | **DONE**    | branch `phase0-technical-foundation` pushed; CI run 50071442237 green (lint+format+typecheck+tests, synthetic only); all 9 docs committed                                                                                |
+| ID      | Status      | Evidence                                                                                                                                                                                                                                                                                                                            |
+| ------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P00     | **DONE**    | branch `phase0-technical-foundation` pushed; CI run 50071442237 green (lint+format+typecheck+tests, synthetic only); all 9 docs committed                                                                                                                                                                                           |
 | P01     | **DONE**    | Layout analyzer `packages/pdf/layout.mjs` + `docs/P01_LAYOUT_REPORT.md`. Full-book run: 240 pp, 181/242 halves two-column, 6,674 paragraphs / 577,866 chars reconstructed w/ dehyphenation; running heads detected; PDF.js v6 verdict: sufficient for P0–P1. Artifacts local-only in `TomeShare-workspace/diagnostics/layout-full/` |
-| P02     | not started | —                                                                                                                                                                                                                        |
-| P03–P06 | not started | —                                                                                                                                                                                                                        |
+| P02     | not started | —                                                                                                                                                                                                                                                                                                                                   |
+| P03–P06 | not started | —                                                                                                                                                                                                                                                                                                                                   |
 
 ## Acceptance criteria tracker
 

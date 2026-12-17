@@ -5,6 +5,7 @@ No extracted copyrighted prose is stored in this repository; full JSON + per-pag
 SVG overlays live in the local-only workspace (`TomeShare-workspace/diagnostics/`).
 
 ## Method
+
 `packages/pdf/layout.mjs` (PDF.js v6, Node): per page → text items with
 coordinates/sizes → spread split (width > 900pt halves) → gutter detection from
 item x-center histogram (zero-run, both sides ≥ 25% of mass) → per-column line
@@ -13,6 +14,7 @@ grouping → body size = size carrying most characters → line classification
 (col asc, y desc) → paragraph join with dehyphenation → SVG overlay per half.
 
 ## Corpus facts (240 pages)
+
 - 234/240 pages carry embedded text; 6 pages are image-only.
 - Geometry: 612×791pt portrait; only 2 true spreads (pp. 2, 239 — cover/endpapers).
 - Body text: 8.5pt (159 halves) and 8pt (41 halves). 181/242 halves are
@@ -27,6 +29,7 @@ grouping → body size = size carrying most characters → line classification
   cultures pp. 29–44, adversary sections later — sufficient for P04 targeting.
 
 ## PDF.js v6 verdict: SUFFICIENT for P0–P1 extraction
+
 - Accurate content + coordinates + font sizes per text item; deterministic.
 - Weaknesses handled: line grouping is ours (pdf.js emits raw items); column
   detection is ours (pdf.js has no layout model).
@@ -40,5 +43,6 @@ grouping → body size = size carrying most characters → line classification
     strip via first-paragraph initial-cap rule in P04.
 
 ## Artifacts (local-only)
+
 - `layout-full/layout.json` — per-page/column/heading/paragraph metrics, all 240 pp.
 - `layout-full/overlay-<page>[L|R].svg` — colour-coded structural overlay per page.
