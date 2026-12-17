@@ -1,0 +1,14 @@
+# User-owned PDFs are never committed
+extractor/sources/*.pdf
+
+# Build output / scratch
+packs/
+build/
+_tmp/
+__pycache__/
+*.pyc
+
+# Editor / OS
+.vscode/
+Thumbs.db
+desktop.ini
