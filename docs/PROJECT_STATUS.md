@@ -1,6 +1,6 @@
 # Project Status
 
-Phase 0 — Technical Foundation and End-to-End PoC. Branch: `phase0-technical-foundation`.
+Phase 0 complete — Technical Foundation and End-to-End PoC. Branch: `phase0-technical-foundation`.
 
 ## Environment audit (verified 2026-12-17, live host)
 
@@ -29,4 +29,4 @@ Phase 0 — Technical Foundation and End-to-End PoC. Branch: `phase0-technical-f
 
 ## Acceptance criteria tracker
 
-P01–P06 proof of concept verified. See [Phase 0 audit](PHASE0_AUDIT.md) for the 2026-12-17 regression run and remaining limits. Phase 1 has not started.
+P01–P06 proof of concept verified. See [Phase 0 audit](PHASE0_AUDIT.md) for the 2026-12-17 regression run and remaining limits. [P07](P07_IMPORT_INTEGRITY.md) completes Phase 0. The [Phase 1 plan](PHASE1_PLAN.md) is proposed; implementation has not started. Next: P08 inventory and coverage baseline.

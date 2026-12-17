@@ -1,6 +1,6 @@
 # Roadmap
 
-## Phase 0 (current): Technical foundation + end-to-end proof of concept
+## Phase 0 (complete): Technical foundation + end-to-end proof of concept
 
 - P00 repository/monorepo/CI/policies — complete
 - P01 PDF extraction investigation on the real LOTR Core Rulebook (local diagnostics only)
@@ -14,7 +14,12 @@
 
 ## Phase 1 (planned, post-PoC)
 
-Full-book extraction, all content types, streaming import for large books, image/icon handling strategy, translation hooks.
+[Phase 1 execution plan](PHASE1_PLAN.md) — P08–P20, proposed; implementation not started.
+
+- P08–P10: independent book inventory, schema and identity compatibility, clean end-to-end import.
+- P11–P16: layout fidelity, character options, progression, equipment, actors, reference journals, tables and links.
+- P17–P19: streaming and recovery, GM review, local icons and translation hooks.
+- P20: full-book reconciliation, restart and upgrade tests, content-free release candidate.
 
 ## Phase 2 (planned)
 
