@@ -1,6 +1,6 @@
-# P08 · Coverage inventory and reconciliation (in progress)
+# P08 · Coverage inventory and reconciliation
 
-Status: **expected counts derived from verified structure; awaiting owner sign-off to freeze.**  
+Status: **FROZEN — `core-rulebook-p08-frozen-1`, owner sign-off 2026-12-17 (DL-012).**  
 Date: 2026-12-17 · Branch: `phase1-full-book` · This report is count-only; the inventory itself (with entry names) is private under `F:/Projects/TomeShare-workspace/inventory/`.
 
 ## What exists now
@@ -38,7 +38,7 @@ Date: 2026-12-17 · Branch: `phase1-full-book` · This report is count-only; the
 
 **These are candidate counts, not expected counts.** The seed intentionally over-captures (section headings, subheads, bold prefixes include non-entries) and cannot yet see table-row items (equipment list rows, stat-block variants). It proves the detectors fire in every family region; exact per-family counts are the scope-review output, not an input.
 
-## Expected counts — `core-rulebook-p08-profile-v1` (awaiting sign-off)
+## Expected counts — frozen as `core-rulebook-p08-frozen-1` (2026-12-17)
 
 The generic candidate seed (2,801, over-capturing) was superseded by `profile-inventory.mjs`: strict structural detectors per family, derived from the book's verified heading hierarchy. Two detector facts drove the design: entry names like virtues survive **only as separate ALL-CAPS PDF text items** (lost to paragraph merging in `flow.json` — hence the new `packages/pdf/text-items.mjs` low-level reader), and top-level entries (cultures, callings) use 29pt+ page-dominating headings while subsections use 12pt.
 

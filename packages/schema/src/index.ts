@@ -91,3 +91,22 @@ export type Warning = v1.Warning;
 export type Block = v1.Block;
 export type AdversaryEntry = v1.AdversaryEntry;
 export type TableEntry = v1.TableEntry;
+export type EquipmentEntry = v1.EquipmentEntry;
+export type Link = v1.Link;
+export type ChoiceSet = v1.ChoiceSet;
+
+/* Transport manifest: versioned independently of the content schema. */
+import * as transport from "./transport.js";
+export const TransportManifestSchema = transport.TransportManifestSchema;
+export type TransportManifest = transport.TransportManifest;
+export type ManifestChunk = transport.ManifestChunk;
+export type DependencyEdge = transport.DependencyEdge;
+
+export function validateManifest(
+  data: unknown,
+): ValidateResult<transport.TransportManifest> {
+  const result = transport.TransportManifestSchema.safeParse(data);
+  return result.success
+    ? { ok: true, data: result.data }
+    : { ok: false, errors: toErrors(result.error) };
+}

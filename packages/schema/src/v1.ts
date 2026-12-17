@@ -47,6 +47,17 @@ export const ProvenanceSchema = z.object({
   pages: z.array(PageRefSchema).min(1),
   /** Heading trail that located the content in the book (may include book headings). */
   sectionPath: z.array(z.string()).default([]),
+  /**
+   * Explicit, versioned stable source key (P09, DL-012). Required to resolve
+   * same-kind normalized-name collisions between genuinely distinct records;
+   * identity must never depend on encounter order or page position alone.
+   */
+  sourceKey: z
+    .object({
+      version: z.number().int().min(1),
+      key: z.string().min(1),
+    })
+    .optional(),
 });
 
 export const WarningSchema = z.object({
@@ -80,6 +91,14 @@ export const BlockSchema = z.discriminatedUnion("type", [
     text: HtmlText,
   }),
   z.object({ type: z.literal("quote"), text: HtmlText }),
+  z.object({
+    /** Image reference into the source (P09, DL-012): page + normalized rect. */
+    type: z.literal("image"),
+    page: z.number().int().positive(),
+    /** Normalized [x1, y1, x2, y2] in 0..1 page space; omit for full page. */
+    rect: z.array(z.number().min(0).max(1)).length(4).optional(),
+    alt: z.string().optional(),
+  }),
   z.object({
     type: z.literal("table"),
     header: z.array(z.string()).default([]),
@@ -115,6 +134,32 @@ export const AutomationSchema = z.object({
 
 /* --------------------------------- entries ---------------------------------- */
 
+/** Cross-entry link (P09, DL-012): shared references, not duplicates. */
+export const LinkSchema = z.object({
+  /** Stable role in the relationship, e.g. "has-virtue", "mentions", "grants-feature". */
+  role: z.string().regex(/^[a-z][a-z0-9_.-]*$/),
+  name: z.string().min(1),
+  /** Resolved target id when known; name-only links are resolved by the profile pass. */
+  target: ContentIdSchema.optional(),
+  note: z.string().optional(),
+});
+
+/** Constrained selection (P09, DL-012): "choose one virtue", starting options, … */
+export const ChoiceSetSchema = z.object({
+  min: z.number().int().min(0).default(0),
+  max: z.number().int().min(1).default(1),
+  options: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        target: ContentIdSchema.optional(),
+        note: z.string().optional(),
+      }),
+    )
+    .default([]),
+  note: z.string().optional(),
+});
+
 const entryBase = {
   id: ContentIdSchema,
   name: z.string().min(1),
@@ -124,6 +169,9 @@ const entryBase = {
   provenance: ProvenanceSchema,
   warnings: z.array(WarningSchema).default([]),
   automation: AutomationSchema.default({ enabled: false, payload: [] }),
+  // P09 additive extensions (DL-010/DL-012): optional, default-empty.
+  links: z.array(LinkSchema).default([]),
+  choices: ChoiceSetSchema.optional(),
 };
 
 export const JournalEntrySchema = z.object({
@@ -153,6 +201,16 @@ export const ClassEntrySchema = z.object({
   kind: z.literal("class"),
   ...entryBase,
   subclassOptions: z.array(ContentIdSchema).default([]),
+  /** Level progression rows (P09, DL-012); free-form column labels — the
+   * system adapter maps them, the schema never assumes a specific system. */
+  progression: z
+    .array(
+      z.object({
+        level: z.number().int().min(0).max(20),
+        cells: z.record(z.string(), z.string()),
+      }),
+    )
+    .default([]),
 });
 
 export const SubclassEntrySchema = z.object({
@@ -208,6 +266,29 @@ export const AdversaryEntrySchema = z.object({
       }),
     )
     .default([]),
+  /** Generalized activities (P09, DL-012): non-attack actions with the same shape. */
+  activities: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        toHit: z.string().optional(),
+        damage: z.string().optional(),
+        body: RichTextSchema.default([]),
+      }),
+    )
+    .default([]),
+});
+
+/** Equipment (P09, DL-012): item-like entries. Price/burden kept as source
+ * formatted strings — the adapter parses system-specific numeric forms. */
+export const EquipmentEntrySchema = z.object({
+  kind: z.literal("equipment"),
+  ...entryBase,
+  price: z.string().optional(),
+  burden: z.string().optional(),
+  category: z.string().optional(),
+  /** Free-form scalar columns (damage, hidden/detached, skill…) as strings. */
+  columns: z.record(z.string(), z.string()).default({}),
 });
 
 export const TableEntrySchema = z.object({
@@ -218,6 +299,16 @@ export const TableEntrySchema = z.object({
       z.object({
         text: z.string().min(1),
         weight: z.number().int().positive().default(1),
+        /** Die-range coverage (P09, DL-012) for tables like d100 treasure. */
+        range: z
+          .object({
+            min: z.number().int(),
+            max: z.number().int(),
+          })
+          .refine(({ min, max }) => max >= min, {
+            message: "range max must be >= min",
+          })
+          .optional(),
       }),
     )
     .min(1),
@@ -232,6 +323,7 @@ export const ContentEntrySchema = z.discriminatedUnion("kind", [
   BackgroundEntrySchema,
   AdversaryEntrySchema,
   TableEntrySchema,
+  EquipmentEntrySchema,
 ]);
 
 export type ContentEntryKind = z.infer<typeof ContentEntrySchema>["kind"];
@@ -276,3 +368,6 @@ export type Warning = z.infer<typeof WarningSchema>;
 export type EntryBase = z.infer<typeof JournalEntrySchema>;
 export type AdversaryEntry = z.infer<typeof AdversaryEntrySchema>;
 export type TableEntry = z.infer<typeof TableEntrySchema>;
+export type EquipmentEntry = z.infer<typeof EquipmentEntrySchema>;
+export type Link = z.infer<typeof LinkSchema>;
+export type ChoiceSet = z.infer<typeof ChoiceSetSchema>;
