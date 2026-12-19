@@ -10,13 +10,11 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -112,9 +110,12 @@ describe("tomeshare CLI (P10)", () => {
     // Production convention: extraction output lives OUTSIDE the repository
     // (enforced by the CLI). Point TOMESHARE_TEST_TMP at the workspace, or
     // fall back to the OS temp dir.
+    // Output must live outside the repo (the CLI enforces this). Use the
+    // workspace when configured, otherwise a scratch dir inside this
+    // package's gitignored dist/ (never src/, never tracked).
     root =
       process.env.TOMESHARE_TEST_TMP ??
-      mkdtempSync(join(tmpdir(), "tomeshare-cli-test-"));
+      join(import.meta.dirname, "..", "dist", "test-tmp");
     pdf = join(root, "synthetic-book.pdf");
     mkdirSync(root, { recursive: true });
     writeFileSync(pdf, "%PDF-1.4 synthetic test book\n%%EOF\n");
