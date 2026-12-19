@@ -9,7 +9,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -21,7 +20,12 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
-const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "main.js");
+const CLI = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "dist",
+  "main.js",
+);
 const FINGERPRINT = "f".repeat(64);
 
 function block(text: string, kind = "text", size = 10) {
