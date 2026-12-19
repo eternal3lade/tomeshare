@@ -233,9 +233,7 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
   // --library-key pins libraryKey for deterministic replay tests; a value
   // that differs from the derived key is loud, never silent (P10 exit).
   const derivedKey = libraryKey(fingerprint, book, edition);
-  const libKey = opts["library-key"]
-    ? String(opts["library-key"])
-    : derivedKey;
+  const libKey = opts["library-key"] ? String(opts["library-key"]) : derivedKey;
   if (opts["library-key"] && libKey !== derivedKey)
     console.warn(
       `tomeshare: WARNING pinned libraryKey ${libKey} differs from derived ${derivedKey}`,

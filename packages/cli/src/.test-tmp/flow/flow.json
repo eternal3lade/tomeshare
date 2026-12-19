@@ -1,1 +1,62 @@
-{"fingerprint":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff","flow":[{"page":10,"half":1,"width":612,"height":792,"bodySize":10,"blocks":[{"kind":"text","text":"CHAPTER 9: ADVERSARIES","bbox":[72,100,540,690],"size":10,"font":"Serif","lines":[]},{"kind":"text","text":"TOMEshare Synthetic Brute","bbox":[72,100,540,690],"size":10,"font":"Serif","lines":[]},{"kind":"text","text":"STR 14 DEX 8 CON 16 INT 3 WIS 9 CHA 6","bbox":[72,100,540,690],"size":10,"font":"Serif","lines":[]},{"kind":"text","text":"Size: Medium","bbox":[72,100,540,690],"size":10,"font":"Serif","lines":[]},{"kind":"text","text":"Attacks: Slam +4 (1d6+3 damage).","bbox":[72,100,540,690],"size":10,"font":"Serif","lines":[]},{"kind":"text","text":"This synthetic adversary exists only for tests.","bbox":[72,100,540,690],"size":10,"font":"Serif","lines":[]}]}]}
+{
+  "fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "flow": [
+    {
+      "page": 10,
+      "half": 1,
+      "width": 612,
+      "height": 792,
+      "bodySize": 10,
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "CHAPTER 9: ADVERSARIES",
+          "bbox": [72, 100, 540, 690],
+          "size": 10,
+          "font": "Serif",
+          "lines": []
+        },
+        {
+          "kind": "text",
+          "text": "TOMEshare Synthetic Brute",
+          "bbox": [72, 100, 540, 690],
+          "size": 10,
+          "font": "Serif",
+          "lines": []
+        },
+        {
+          "kind": "text",
+          "text": "STR 14 DEX 8 CON 16 INT 3 WIS 9 CHA 6",
+          "bbox": [72, 100, 540, 690],
+          "size": 10,
+          "font": "Serif",
+          "lines": []
+        },
+        {
+          "kind": "text",
+          "text": "Size: Medium",
+          "bbox": [72, 100, 540, 690],
+          "size": 10,
+          "font": "Serif",
+          "lines": []
+        },
+        {
+          "kind": "text",
+          "text": "Attacks: Slam +4 (1d6+3 damage).",
+          "bbox": [72, 100, 540, 690],
+          "size": 10,
+          "font": "Serif",
+          "lines": []
+        },
+        {
+          "kind": "text",
+          "text": "This synthetic adversary exists only for tests.",
+          "bbox": [72, 100, 540, 690],
+          "size": 10,
+          "font": "Serif",
+          "lines": []
+        }
+      ]
+    }
+  ]
+}

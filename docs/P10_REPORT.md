@@ -47,6 +47,7 @@ prints the ready-to-import module directory).
 ## Foundry module (importer)
 
 `apps/foundry-module/src/main.js` (browser-side, zero deps):
+
 - reads the run dir through the Foundry file dialog, re-validates
   manifest+chunk digests client-side, and imports into one compendium pack
   per chunk group; type conflicts against an existing pack are refused
