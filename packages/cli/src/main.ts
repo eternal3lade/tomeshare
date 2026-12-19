@@ -15,6 +15,7 @@
  * (redacted: counts and codes only). Older v1 single-file bundles remain
  * accepted by `validate` and by the module (compatibility path).
  */
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   accessSync,
@@ -110,11 +111,26 @@ function checkCommon(opts: Opts): { out: string } {
     fail(`--out ${out} is not an existing writable directory`);
   }
   const rel = relative(REPO_ROOT, out);
-  if (rel && !rel.startsWith("..") && !isAbsolute(rel))
+  // "outside" includes any path under a gitignored directory (test scratch
+  // under dist/, etc.) — the rule is about git, not about directory shape
+  const ignored = gitIgnored(out);
+  if (rel && !rel.startsWith("..") && !isAbsolute(rel) && !ignored)
     fail(
       "--out must be OUTSIDE the repository (copyrighted text must never land in git)",
     );
   return { out };
+}
+
+function gitIgnored(dir: string): boolean {
+  try {
+    execFileSync("git", ["check-ignore", "-q", dir], {
+      cwd: REPO_ROOT,
+      stdio: "ignore",
+    });
+    return true; // exit 0 => path is gitignored
+  } catch {
+    return false;
+  }
 }
 
 const KNOWN_BOOKS: Record<string, { editions: string[] }> = {
