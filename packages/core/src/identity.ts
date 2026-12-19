@@ -20,6 +20,13 @@ import { normalizeName, stableId } from "./id.js";
 export interface IdentityInput {
   kind: string;
   name: string;
+  /**
+   * The id the profile stamped (stableId over the profile-chosen name form).
+   * When present, collision grouping uses this id instead of (kind,
+   * normalized name) — this keeps parent-qualified profile ids (e.g.
+   * "culture / feature") byte-identical to earlier runs.
+   */
+  id?: string;
   sourceKey?: { version: number; key: string };
 }
 
@@ -55,6 +62,22 @@ export function keyedId(
 const idKeyOf = (r: IdentityInput): string =>
   r.sourceKey ? `${r.sourceKey.version}\u0000${r.sourceKey.key}` : "";
 
+const groupKeyOf = (r: IdentityInput): string =>
+  r.id ? `#id#\u0000${r.id}` : `${r.kind}\u0000${normalizeName(r.name)}`;
+
+/** Keyed id derived from an already-stamped profile id. */
+export function keyedIdFromBase(
+  base: string,
+  sourceKey: { version: number; key: string },
+): string {
+  return createHash("sha256")
+    .update(
+      `${base}\u0000keyed\u0000${sourceKey.version}\u0000${sourceKey.key}`,
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
+
 /**
  * Assign ids to a batch of records under the collision policy above.
  * Output ids are input-order-aligned; the SAME SET of records in any input
@@ -69,7 +92,7 @@ export function assignIds(
   assertFingerprint(bookFingerprint);
   const groups = new Map<string, IdentityInput[]>();
   for (const r of records) {
-    const key = `${r.kind}\u0000${normalizeName(r.name)}`;
+    const key = groupKeyOf(r);
     const list = groups.get(key) ?? [];
     if (!list.includes(r)) list.push(r);
     groups.set(key, list);
@@ -80,32 +103,28 @@ export function assignIds(
   for (const [identityKey, group] of [...groups].sort(([a], [b]) =>
     a < b ? -1 : 1,
   )) {
+    const idBased = identityKey.startsWith("#id#\u0000");
+    const plain = idBased ? identityKey.slice(5) : (group[0]?.id ?? "");
     const [kind, normalizedName] = identityKey.split("\u0000");
+    const label = idBased ? plain! : normalizedName!;
     const distinctKeys = [...new Set(group.map(idKeyOf))].sort();
     if (distinctKeys.length === 1 && group.length === 1) {
       resolved.set(
         `${identityKey}\u0000${distinctKeys[0]}`,
-        stableId(bookFingerprint, kind!, group[0]!.name),
+        idBased ? plain! : stableId(bookFingerprint, kind!, group[0]!.name),
       );
       continue;
     }
     if (distinctKeys.length === 1) {
       if (distinctKeys[0] === "") {
-        collisions.push({
-          kind: kind!,
-          normalizedName: normalizedName!,
-          keys: [""],
-        });
+        collisions.push({ kind: kind!, normalizedName: label, keys: [""] });
         continue; // unkeyed duplicate records: reject
       }
       // all identical keys: shared reference — one id, keyed form
       const [first] = group;
-      const id = keyedId(
-        bookFingerprint,
-        kind!,
-        first!.name,
-        first!.sourceKey!,
-      );
+      const id = idBased
+        ? keyedIdFromBase(plain!, first!.sourceKey!)
+        : keyedId(bookFingerprint, kind!, first!.name, first!.sourceKey!);
       for (const r of group)
         resolved.set(`${identityKey}\u0000${idKeyOf(r)}`, id);
       continue;
@@ -113,7 +132,7 @@ export function assignIds(
     if (distinctKeys.includes("")) {
       collisions.push({
         kind: kind!,
-        normalizedName: normalizedName!,
+        normalizedName: label,
         keys: distinctKeys,
       });
       continue;
@@ -122,17 +141,21 @@ export function assignIds(
     const [firstKey, ...restKeys] = distinctKeys;
     for (const k of [firstKey!, ...restKeys]) {
       const r = group.find((g) => idKeyOf(g) === k)!;
+      const plainId = idBased
+        ? plain!
+        : stableId(bookFingerprint, kind!, r.name);
       const id =
         k === firstKey
-          ? stableId(bookFingerprint, kind!, r.name)
-          : keyedId(bookFingerprint, kind!, r.name, r.sourceKey!);
+          ? plainId
+          : idBased
+            ? keyedIdFromBase(plain!, r.sourceKey!)
+            : keyedId(bookFingerprint, kind!, r.name, r.sourceKey!);
       resolved.set(`${identityKey}\u0000${k}`, id);
     }
   }
 
-  const ids = records.map((r) => {
-    const identityKey = `${r.kind}\u0000${normalizeName(r.name)}`;
-    return resolved.get(`${identityKey}\u0000${idKeyOf(r)}`) ?? null;
-  });
+  const ids = records.map(
+    (r) => resolved.get(`${groupKeyOf(r)}\u0000${idKeyOf(r)}`) ?? null,
+  );
   return { ids, collisions };
 }

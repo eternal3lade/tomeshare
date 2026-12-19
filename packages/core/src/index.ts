@@ -6,7 +6,7 @@ export const PACKAGE_NAME = "@tomeshare/core";
 export const PHASE = "0";
 
 export { bundleId, normalizeName, stableId } from "./id.js";
-export { assignIds, keyedId } from "./identity.js";
+export { assignIds, keyedId, keyedIdFromBase } from "./identity.js";
 export type { CollisionError, IdentityInput } from "./identity.js";
 export { chunkId, libraryKey, planChunks, selectChunks } from "./manifest.js";
 export { parseInventory, reconcile } from "./inventory.js";

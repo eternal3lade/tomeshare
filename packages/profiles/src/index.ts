@@ -18,3 +18,22 @@ export {
   type ExtractedVirtue,
   type ExtractResult,
 } from "./lotr-core/common-virtues.js";
+export {
+  assembleAdversaries,
+  assembleHeroicCultures,
+  assembleVirtues,
+  syntheticTables,
+  type AssembleOpts,
+} from "./lotr-core/assemble.js";
+export {
+  extractHeroicCultures,
+  type CultureExtractResult,
+  type ExtractedCulture,
+  type CultureOpts,
+} from "./lotr-core/heroic-cultures.js";
+export {
+  extractAdversaries,
+  type AdversaryExtractResult,
+  type AdversaryOpts,
+  type ExtractedAdversary,
+} from "./lotr-core/adversaries.js";

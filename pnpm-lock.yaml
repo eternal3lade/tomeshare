@@ -270,6 +270,25 @@ importers:
         specifier: workspace:*
         version: link:../../packages/schema
 
+  packages/cli:
+    dependencies:
+      '@tomeshare/core':
+        specifier: workspace:*
+        version: link:../core
+      '@tomeshare/profiles':
+        specifier: workspace:*
+        version: link:../profiles
+      '@tomeshare/schema':
+        specifier: workspace:*
+        version: link:../schema
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.8
+        version: 22.20.8
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+
   packages/core:
     dependencies:
       '@tomeshare/schema':

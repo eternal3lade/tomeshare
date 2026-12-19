@@ -1,10 +1,23 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/core" },
-    { "path": "packages/pdf" },
-    { "path": "packages/schema" },
-    { "path": "packages/profiles" },
-    { "path": "packages/foundry-adapter" }
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/pdf"
+    },
+    {
+      "path": "packages/schema"
+    },
+    {
+      "path": "packages/profiles"
+    },
+    {
+      "path": "packages/foundry-adapter"
+    },
+    {
+      "path": "packages/cli"
+    }
   ]
 }

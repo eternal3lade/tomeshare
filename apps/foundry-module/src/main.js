@@ -7,7 +7,7 @@
  * (build.mjs); this file only wires Foundry UI + document calls.
  */
 import { bindChildren, digest, snapshot, stamp } from "./revisions.js";
-import { validateBundle } from "@tomeshare/schema";
+import { validateBundle, validateManifest } from "@tomeshare/schema";
 import { escapeHtml, FLAG_KEY, planImport } from "@tomeshare/foundry-adapter";
 
 const BUNDLE_DIR = "modules/tomeshare-import/bundles";
@@ -60,7 +60,7 @@ function openDialog() {
         content: `
         <form>
           <div class="form-group">
-            <label>Content bundle</label>
+            <label>Content bundle or manifest</label>
             <select name="file">${options}</select>
           </div>
           <div class="form-group">
@@ -69,6 +69,18 @@ function openDialog() {
           </div>
         </form>`,
         buttons: {
+          preview: {
+            label: "Preview (dry run)",
+            icon: '<i class="fas fa-eye"></i>',
+            callback: async (html) => {
+              const file = html.find('[name="file"]').val();
+              const packId = (html.find('[name="pack"]').val() || "").trim();
+              if (!file)
+                return notify("TomeShare: choose a bundle file first.", "warn");
+              const r = await runImport(file, packId, { dryRun: true });
+              if (r?.ok) console.info("TomeShare preview", JSON.stringify(r));
+            },
+          },
           import: {
             label: "Import",
             icon: '<i class="fas fa-file-import"></i>',
@@ -91,23 +103,94 @@ function openDialog() {
 }
 
 let importing = false;
-async function runImport(file, packId) {
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return [...new Uint8Array(buf)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Resolve a bundle file OR a transport manifest (P10). For manifests every
+ * chunk is fetched, digest-checked, size-checked and schema-validated HERE —
+ * a bad final chunk therefore aborts before a single document is written.
+ */
+async function resolveInput(file) {
+  // no-store: bundles/manifests are regenerated on disk between imports
+  const raw = await fetch(`/${file}`, { cache: "no-store" }).then((r) =>
+    r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`)),
+  );
+  const doc = JSON.parse(raw);
+  if (doc?.manifestVersion === 1) {
+    const mv = validateManifest(doc);
+    if (!mv.ok) throw new Error(`invalid manifest at ${mv.errors[0]?.path}`);
+    const m = mv.data;
+    const dir = file.replace(/[^/]*$/, "");
+    const seen = new Set();
+    const entries = [];
+    for (const c of m.chunks) {
+      const path = `${dir}chunks/chunk-${c.chunkId}.json`;
+      const text = await fetch(`/${path}`, { cache: "no-store" }).then((r) =>
+        r.ok ? r.text() : Promise.reject(new Error(`chunk missing: ${path}`)),
+      );
+      if (new TextEncoder().encode(text).length !== c.bytes)
+        throw new Error(`chunk ${c.chunkId}: size mismatch`);
+      if ((await sha256Hex(text)) !== c.digest)
+        throw new Error(`chunk ${c.chunkId}: digest mismatch`);
+      const bv = validateBundle(JSON.parse(text));
+      if (!bv.ok)
+        throw new Error(`chunk ${c.chunkId} invalid at ${bv.errors[0]?.path}`);
+      if (bv.data.bundleId !== c.chunkId)
+        throw new Error(`chunk ${c.chunkId}: internal bundleId differs`);
+      const ids = bv.data.entries.map((e) => e.id);
+      if (
+        ids.length !== c.entries.length ||
+        !c.entries.every((id) => ids.includes(id))
+      )
+        throw new Error(`chunk ${c.chunkId}: contents differ from manifest`);
+      for (const id of ids) {
+        if (seen.has(id)) throw new Error(`entry ${id} in more than one chunk`);
+        seen.add(id);
+      }
+      entries.push(...bv.data.entries);
+    }
+    if (seen.size !== m.counts.entries)
+      throw new Error("chunk entry totals differ from manifest counts");
+    return {
+      kind: "manifest",
+      chunks: m.chunks.length,
+      bundle: {
+        schemaVersion: 1,
+        bundleId: m.libraryKey,
+        generatedAt: m.generatedAt,
+        book: m.book,
+        entries,
+      },
+    };
+  }
+  const result = validateBundle(doc);
+  if (!result.ok) throw new Error(`invalid bundle at ${result.errors[0].path}`);
+  return { kind: "bundle", chunks: 1, bundle: result.data };
+}
+
+async function runImport(file, packId, opts = {}) {
+  const dryRun = Boolean(opts.dryRun);
   if (importing) return notify("TomeShare: import already running", "warn");
   importing = true;
+  const t0 = performance.now();
   try {
-    // data-directory paths are served at the app root (modules/, images/, …)
-    const raw = await fetch(`/${file}`).then((r) =>
-      r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`)),
-    );
-    const result = validateBundle(JSON.parse(raw));
-    if (!result.ok)
-      throw new Error(`invalid bundle at ${result.errors[0].path}`);
-    const bundle = result.data;
+    const input = await resolveInput(file);
+    const bundle = input.bundle;
     const slug = packId || `tomeshare-${bundle.bundleId.slice(0, 8)}`;
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug))
       throw new Error(
         "use a lowercase pack id with letters, numbers, hyphens or underscores",
       );
+    const totals = { create: 0, update: 0, unchanged: 0 };
     const groups = new Map();
     const ids = new Set();
     for (const entry of bundle.entries) {
@@ -158,6 +241,32 @@ async function runImport(file, packId) {
         create: plan.create.map((p) => new DocumentClass(p.data)),
       });
     }
+    if (dryRun) {
+      const byKind = {};
+      let create = 0;
+      let update = 0;
+      let unchanged = 0;
+      for (const job of jobs) {
+        create += job.plan.create.length;
+        update += job.plan.update.length;
+        unchanged += job.plan.skip.filter(
+          (s) => s.reason === "unchanged",
+        ).length;
+      }
+      for (const entry of bundle.entries)
+        byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1;
+      return {
+        ok: true,
+        dryRun: true,
+        source: input.kind,
+        chunks: input.chunks,
+        libraryKey: bundle.bundleId,
+        entries: bundle.entries.length,
+        byKind,
+        actions: { create, update, unchanged },
+        elapsedMs: Math.round(performance.now() - t0),
+      };
+    }
     for (const job of jobs) {
       const { name, type, collection, hashes, plan, byId, create } = job;
       const pack = job.pack ?? (await createPack(name, type));
@@ -179,6 +288,7 @@ async function runImport(file, packId) {
         }
         await stamp(saved, doc.flags[FLAG_KEY]);
       }
+      totals.create += create.length;
       let updated = 0;
       for (const update of plan.update) {
         const doc = byId.get(update._id);
@@ -195,6 +305,10 @@ async function runImport(file, packId) {
         await stamp(saved, expected);
         updated++;
       }
+      totals.update += updated;
+      totals.unchanged += plan.skip.filter(
+        (s) => s.reason === "unchanged",
+      ).length;
       const after = await pack.getDocuments();
       const verified = new Set();
       let mismatch = false;
@@ -218,6 +332,19 @@ async function runImport(file, packId) {
           "info",
         );
     }
+    return {
+      ok: true,
+      source: input.kind,
+      chunks: input.chunks,
+      libraryKey: bundle.bundleId,
+      entries: bundle.entries.length,
+      actions: {
+        create: totals.create,
+        update: totals.update,
+        unchanged: totals.unchanged,
+      },
+      elapsedMs: Math.round(performance.now() - t0),
+    };
   } catch (e) {
     console.error("TomeShare import failed", e);
     notify(`TomeShare import failed: ${escapeHtml(e.message)}`, "error");

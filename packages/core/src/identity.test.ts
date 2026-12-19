@@ -106,3 +106,45 @@ describe("identity collision policy (P09, DL-012)", () => {
     expect(collisions.length).toBe(1);
   });
 });
+
+describe("id-based collision grouping (P10 compatibility path)", () => {
+  it("parent-qualified profile ids are preserved byte-for-byte", () => {
+    const idA = stableId(FP, "feature", "Bardings / Starting Virtue");
+    const idB = stableId(FP, "feature", "Bardings / Subculture");
+    const records = [
+      { kind: "feature", name: "Starting Virtue", id: idA },
+      { kind: "feature", name: "Subculture", id: idB },
+    ];
+    const { ids, collisions } = assignIds(FP, records);
+    expect(collisions).toEqual([]);
+    expect(ids).toEqual([idA, idB]);
+  });
+
+  it("identical profile ids without keys still reject; with distinct keys resolve", () => {
+    const dup = stableId(FP, "feature", "Shared");
+    const { ids, collisions } = assignIds(FP, [
+      { kind: "feature", name: "Shared", id: dup },
+      { kind: "feature", name: "Shared", id: dup },
+    ]);
+    expect(ids).toEqual([null, null]);
+    expect(collisions.length).toBe(1);
+    const keyed = assignIds(FP, [
+      {
+        kind: "feature",
+        name: "Shared",
+        id: dup,
+        sourceKey: { version: 1, key: "a" },
+      },
+      {
+        kind: "feature",
+        name: "Shared",
+        id: dup,
+        sourceKey: { version: 1, key: "b" },
+      },
+    ]);
+    expect(keyed.collisions).toEqual([]);
+    expect(keyed.ids[0]).toEqual(dup); // first key keeps the plain id
+    expect(keyed.ids[1]).not.toEqual(dup);
+    expect(String(keyed.ids[1])).toMatch(/^[0-9a-f]{16}$/);
+  });
+});
