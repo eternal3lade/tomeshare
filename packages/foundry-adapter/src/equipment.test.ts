@@ -86,8 +86,9 @@ describe("weapon rows map to native weapon Items", () => {
     ]);
     expect(system.price).toEqual({ value: 5, unit: "sp" });
     expect(system.weight).toBe(1);
-    expect(system.weapon.properties).toEqual(["fin", "lgt", "thr"]);
-    expect(system.weapon.range).toEqual({ normal: 20, long: 60 });
+    expect(system.properties).toEqual(["fin", "lgt", "thr"]);
+    expect(system.range).toEqual({ normal: 20, long: 60 });
+    expect(system.weapon).toBeUndefined();
     expect(flagsOf(data).entryId).toBe("0123456789abcdef");
     expect(flagsOf(data).source).toContain("Fake Rulebook");
   });
@@ -105,8 +106,8 @@ describe("weapon rows map to native weapon Items", () => {
     );
     const data = result.documents[0]!.data as Record<string, unknown>;
     const system = systemOf(data);
-    expect(system.weapon.properties).toEqual(["amm", "hvy"]);
-    expect(system.weapon.range).toEqual({ normal: 150, long: 600 });
+    expect(system.properties).toEqual(["amm", "hvy"]);
+    expect(system.range).toEqual({ normal: 150, long: 600 });
     const structured = flagsOf(data).structured as Record<string, unknown>;
     expect(structured.properties).toEqual([
       "Ammunition (range 150/600)",
@@ -134,8 +135,8 @@ describe("weapon rows map to native weapon Items", () => {
     );
     const data = result.documents[0]!.data as Record<string, unknown>;
     const system = systemOf(data);
-    expect(system.weapon.properties).toEqual(["lgt"]);
-    expect(system.weapon.propertiesRaw).toContain("Fakeproperty");
+    expect(system.properties).toEqual(["lgt"]);
+    expect(system.weapon).toBeUndefined();
   });
 
   it("falls back to a journal reference when the damage formula is unparseable", () => {
@@ -150,7 +151,7 @@ describe("weapon rows map to native weapon Items", () => {
   });
 });
 
-describe("armor rows map to armor Items only with absolute printed AC", () => {
+describe("armor rows map to equipment Items only with absolute printed AC (dnd5e v6 has no armor type)", () => {
   it("maps an absolute AC and keeps the dex cap structured", () => {
     const result = mapEquipmentEntry(
       entry({
@@ -164,9 +165,9 @@ describe("armor rows map to armor Items only with absolute printed AC", () => {
     );
     expect(result.warnings).toEqual([]);
     const data = result.documents[0]!.data as Record<string, unknown>;
-    expect(data.type).toBe("armor");
+    expect(data.type).toBe("equipment");
     const system = systemOf(data);
-    expect(system.armor.ac.value).toBe(12);
+    expect(system.armor.value).toBe(12);
     expect(system.price).toEqual({ value: 20, unit: "gp" });
     expect(system.weight).toBe(12);
     const structured = flagsOf(data).structured as Record<string, unknown>;

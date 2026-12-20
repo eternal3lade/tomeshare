@@ -279,11 +279,8 @@ function mapWeapon(
               value: `${damage[1]}d${damage[2]}${bonus}`,
               parts,
             },
-            weapon: {
-              properties,
-              propertiesRaw: raw,
-              ...(range ? { range } : {}),
-            },
+            ...(properties.length > 0 ? { properties } : {}),
+            ...(range ? { range } : {}),
           },
           flags: buildFlags(entry, bundleId, {
             damagePrinted: damageText,
@@ -340,13 +337,16 @@ function mapArmor(
         documentType: "Item",
         data: {
           name: entry.name,
-          type: "armor",
+          type: "equipment",
           system: {
             description: { value: description.join("") },
             source: { custom: formatCitation(entry.provenance) },
             ...(price.system ? { price: price.system } : {}),
             ...(weight.value !== undefined ? { weight: weight.value } : {}),
-            armor: { ac: { value: Number(ac[1]) } },
+            // dnd5e 6.x has no "armor" Item type and drops unknown nested
+            // shapes; the flat armor.value is the live-verified carrier for
+            // an absolute printed AC (probed against dnd5e 6.1.2).
+            armor: { value: Number(ac[1]) },
           },
           flags: buildFlags(entry, bundleId, {
             acPrinted: acText,
