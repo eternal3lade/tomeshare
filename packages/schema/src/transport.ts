@@ -34,10 +34,10 @@ export const TransportManifestSchema = z
      * with selection, chunking order, or profile patch versions. */
     libraryKey: ContentIdSchema,
     book: BookSourceSchema,
-    profileVersion: z.string().min(1),
+    profileVersion: z.string().regex(/\S/),
     /** Content schema version the chunks were generated against. */
     schemaVersion: z.literal(1),
-    mapperVersion: z.string().min(1),
+    mapperVersion: z.string().regex(/\S/),
     generatedAt: z.iso.datetime(),
     counts: z.object({
       chunks: z.number().int().min(1),
@@ -79,7 +79,19 @@ export const TransportManifestSchema = z
         path: ["counts", "entries"],
         message: "entry count mismatch",
       });
+    const seenEdges = new Set<string>();
     m.edges.forEach((e, i) => {
+      const pair = `${e.from}:${e.to}`;
+      if (e.from === e.to || seenEdges.has(pair))
+        ctx.addIssue({
+          code: "custom",
+          path: ["edges", i],
+          message:
+            e.from === e.to
+              ? "entry depends on itself"
+              : "duplicate dependency edge",
+        });
+      seenEdges.add(pair);
       if (!seenEntry.has(e.from) || !seenEntry.has(e.to))
         ctx.addIssue({
           code: "custom",

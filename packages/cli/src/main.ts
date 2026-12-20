@@ -15,9 +15,10 @@
  * (redacted: counts and codes only). Older v1 single-file bundles remain
  * accepted by `validate` and by the module (compatibility path).
  */
-import { execFileSync } from "node:child_process";
+
 import { createHash } from "node:crypto";
 import {
+  realpathSync,
   accessSync,
   constants,
   createReadStream,
@@ -26,7 +27,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   assignIds,
   bundleId,
@@ -94,7 +95,7 @@ async function sha256File(path: string): Promise<string> {
 function checkCommon(opts: Opts): { out: string } {
   const book = String(opts.book ?? "");
   const edition = String(opts.edition ?? "");
-  if (!KNOWN_BOOKS[book])
+  if (!Object.hasOwn(KNOWN_BOOKS, book))
     fail(
       `unknown --book ${JSON.stringify(book)} (known: ${Object.keys(KNOWN_BOOKS).join(", ")})`,
     );
@@ -102,35 +103,33 @@ function checkCommon(opts: Opts): { out: string } {
     fail(
       `edition ${JSON.stringify(edition)} is not known for ${book} (known: ${KNOWN_BOOKS[book]!.editions.join(", ")})`,
     );
-  const out = resolve(String(opts.out ?? ""));
-  if (!opts.out || !isAbsolute(out))
+  if (typeof opts.out !== "string" || !isAbsolute(opts.out))
     fail("--out must be an absolute directory");
+  let out: string;
   try {
+    out = realpathSync(opts.out);
+    if (!statSync(out).isDirectory()) fail("--out must be a directory");
     accessSync(out, constants.W_OK | constants.X_OK);
   } catch {
-    fail(`--out ${out} is not an existing writable directory`);
+    fail("--out is not an existing writable directory");
   }
-  const rel = relative(REPO_ROOT, out);
-  // "outside" includes any path under a gitignored directory (test scratch
-  // under dist/, etc.) — the rule is about git, not about directory shape
-  const ignored = gitIgnored(out);
-  if (rel && !rel.startsWith("..") && !isAbsolute(rel) && !ignored)
-    fail(
-      "--out must be OUTSIDE the repository (copyrighted text must never land in git)",
-    );
+  const rel = relative(realpathSync(REPO_ROOT), out);
+  if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`))
+    fail("--out must be OUTSIDE the repository");
   return { out };
 }
-
-function gitIgnored(dir: string): boolean {
-  try {
-    execFileSync("git", ["check-ignore", "-q", dir], {
-      cwd: REPO_ROOT,
-      stdio: "ignore",
-    });
-    return true; // exit 0 => path is gitignored
-  } catch {
-    return false;
-  }
+function count(
+  opts: Opts,
+  key: string,
+  fallback: number,
+  min: number,
+  max: number,
+) {
+  const raw = opts[key] ?? String(fallback);
+  const n = Number(raw);
+  if (typeof raw !== "string" || !/^\d+$/.test(raw) || n < min || n > max)
+    fail(`--${key} must be an integer from ${min} to ${max}`);
+  return n;
 }
 
 const KNOWN_BOOKS: Record<string, { editions: string[] }> = {
@@ -139,13 +138,23 @@ const KNOWN_BOOKS: Record<string, { editions: string[] }> = {
 
 /* -------------------------------- inspect --------------------------------- */
 
+function readFlow(path: string, fingerprint: string | null): FlowPage[] {
+  const doc = JSON.parse(readFileSync(path, "utf8"));
+  if (fingerprint && doc.fingerprint !== fingerprint)
+    fail(
+      "flow fingerprint missing or different from PDF; regenerate with layout.mjs --flow",
+    );
+  if (!Array.isArray(doc.flow)) fail("invalid flow");
+  return doc.flow;
+}
+
 async function cmdInspect(positional: string[], opts: Opts): Promise<void> {
   const flowPath = positional[0];
   if (!flowPath)
     fail("usage: tomeshare inspect <flow.json> [--pdf <book.pdf>]");
-  const flow = JSON.parse(readFileSync(flowPath, "utf8")).flow as FlowPage[];
   const pdf = opts.pdf ? String(opts.pdf) : undefined;
   const fingerprint = pdf ? await sha256File(pdf) : null;
+  const flow = readFlow(flowPath, fingerprint);
   const kinds = new Map<string, number>();
   for (const page of flow)
     for (const b of page.blocks ?? [])
@@ -189,7 +198,7 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
         `extract --book ${book} requires --profile-data <json> (book knowledge stays out of the repository)`,
       );
   const fingerprint = await sha256File(pdfPath);
-  const flow = JSON.parse(readFileSync(flowPath, "utf8")).flow as FlowPage[];
+  const flow = readFlow(flowPath, fingerprint);
 
   const o = { fingerprint, bookTitle: pd.bookTitle, edition };
   const virtues = extractCommonVirtues(flow, fingerprint);
@@ -201,7 +210,7 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
     ...assembleVirtues(virtues, o),
     ...assembleHeroicCultures(cultures, o),
     ...assembleAdversaries(adversaries, o),
-    ...syntheticTables(o, Number(opts["synthetic-tables"] ?? 0)),
+    ...syntheticTables(o, count(opts, "synthetic-tables", 0, 0, 2000)),
   ];
   const profileWarnings = [
     ...virtues.warnings,
@@ -233,11 +242,11 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
   }
 
   // Chunking + manifest (P09 transport). Chunk identity = internal bundleId.
-  const chunkSize = Math.max(1, Number(opts["chunk-size"] ?? 24));
+  const chunkSize = count(opts, "chunk-size", 24, 1, 2000);
   const byId = new Map(entries.map((e) => [e.id, e]));
   const sortedIds = [...new Set(entries.map((e) => e.id))].sort();
   const plans = planChunks(
-    "unused-plan-key-" + "0".repeat(7),
+    libraryKey(fingerprint, book, edition),
     sortedIds,
     chunkSize,
   );
@@ -245,7 +254,19 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
     out,
     `${book}-${edition}-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}`,
   );
-  mkdirSync(join(runDir, "chunks"), { recursive: true });
+  if (!/^[0-9a-f]{16}$/.test(String(opts["library-key"] ?? "0".repeat(16))))
+    fail("invalid --library-key");
+  const report = opts.inventory
+    ? coverage(String(opts.inventory), entries)
+    : undefined;
+  try {
+    mkdirSync(runDir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST")
+      fail("run already exists; choose a fresh --out directory");
+    throw e;
+  }
+  mkdirSync(join(runDir, "chunks"));
   // --library-key pins libraryKey for deterministic replay tests; a value
   // that differs from the derived key is loud, never silent (P10 exit).
   const derivedKey = libraryKey(fingerprint, book, edition);
@@ -334,9 +355,7 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
       totalMs: Math.round(performance.now() - t0),
       peakRssMb: Math.round(process.memoryUsage.rss() / 1e6),
     },
-    ...(opts.inventory
-      ? { coverage: coverage(String(opts.inventory), entries) }
-      : {}),
+    coverage: report,
   };
   writeFileSync(join(runDir, "summary.json"), JSON.stringify(summary, null, 2));
   console.log(JSON.stringify({ runDir, ...summary }, null, 2));
@@ -361,6 +380,7 @@ function coverage(inventoryPath: string, entries: ContentEntry[]): unknown {
     produced: produced.length,
     ghosts: produced.filter((p) => p.key.startsWith("ghost:")).length,
     summary: r.summary,
+    families: r.families,
   };
 }
 
@@ -444,6 +464,13 @@ async function validateManifestRun(
       fail(
         `chunk ${c.chunkId} invalid: ${JSON.stringify(r.errors).slice(0, 300)}`,
       );
+    const source = (r.data as Bundle).book;
+    if (
+      source.fingerprint !== m.book.fingerprint ||
+      source.title !== m.book.title ||
+      source.edition !== m.book.edition
+    )
+      fail(`chunk ${c.chunkId}: book mismatch`);
     if ((r.data as Bundle).bundleId !== c.chunkId)
       fail(`chunk ${c.chunkId} internal bundleId differs`);
     for (const id of c.entries) {

@@ -7,6 +7,43 @@ const hex = (n: number, c: string) =>
 const ENTRY = (n: number) => hex(n, "");
 
 describe("transport helpers (P09, DL-012)", () => {
+  it.each([NaN, Infinity, 1.5])("rejects invalid window %s", (size) => {
+    expect(() => planChunks("lib", [ENTRY(1)], size)).toThrow(/maxEntries/);
+  });
+  it("rejects malformed ids and duplicate chunk membership before hashing", () => {
+    expect(() => planChunks("lib", ["bad"], 2)).toThrow();
+    expect(() => chunkId("lib", ["bad"])).toThrow();
+    expect(() => chunkId("lib", [ENTRY(1), ENTRY(1)])).toThrow();
+  });
+  it("rejects ambiguous library separators", () => {
+    expect(() => libraryKey(FP, "a\0b", "c")).toThrow();
+    expect(() => libraryKey(FP, "a", "b\0c")).toThrow();
+  });
+  const chunks = [[1, 2], [3, 4], [5]].map((ids, i) => ({
+    chunkId: ENTRY(i),
+    entries: ids.map(ENTRY),
+    digest: FP,
+    bytes: 1,
+  }));
+  it("closes dependencies of co-shipped entries through cycles", () => {
+    const edges = [
+      [2, 3],
+      [4, 5],
+      [5, 1],
+    ].map(([a, b]) => ({ from: ENTRY(a!), to: ENTRY(b!) }));
+    expect(selectChunks({ chunks, edges }, [ENTRY(1)])).toEqual(chunks);
+  });
+  it("rejects ambiguous ownership instead of selecting the last chunk", () => {
+    expect(() =>
+      selectChunks(
+        {
+          chunks: [...chunks, { ...chunks[0]!, chunkId: ENTRY(9) }],
+          edges: [],
+        },
+        [ENTRY(1)],
+      ),
+    ).toThrow();
+  });
   it("libraryKey is stable across versions and independent of chunking", () => {
     const k1 = libraryKey(FP, "lotr-core", "one");
     expect(k1).toMatch(/^[0-9a-f]{16}$/);

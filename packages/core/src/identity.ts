@@ -50,30 +50,34 @@ export function keyedId(
   name: string,
   sourceKey: { version: number; key: string },
 ): string {
-  const base = stableId(bookFingerprint, kind, name);
-  return createHash("sha256")
-    .update(
-      `${base}\u0000keyed\u0000${sourceKey.version}\u0000${sourceKey.key}`,
-    )
-    .digest("hex")
-    .slice(0, 16);
+  return keyedIdFromBase(stableId(bookFingerprint, kind, name), sourceKey);
 }
 
-const idKeyOf = (r: IdentityInput): string =>
-  r.sourceKey ? `${r.sourceKey.version}\u0000${r.sourceKey.key}` : "";
-
-const groupKeyOf = (r: IdentityInput): string =>
-  r.id ? `#id#\u0000${r.id}` : `${r.kind}\u0000${normalizeName(r.name)}`;
+function assertBase(base: string): void {
+  if (typeof base !== "string" || !/^[0-9a-f]{16}$/.test(base))
+    throw new Error("invalid base id");
+}
+function sourceToken(
+  sourceKey: NonNullable<IdentityInput["sourceKey"]>,
+): string {
+  if (
+    !Number.isSafeInteger(sourceKey?.version) ||
+    sourceKey.version < 1 ||
+    typeof sourceKey.key !== "string" ||
+    !sourceKey.key.trim()
+  )
+    throw new Error("invalid sourceKey");
+  return `${sourceKey.version}\u0000${sourceKey.key}`;
+}
 
 /** Keyed id derived from an already-stamped profile id. */
 export function keyedIdFromBase(
   base: string,
   sourceKey: { version: number; key: string },
 ): string {
+  assertBase(base);
   return createHash("sha256")
-    .update(
-      `${base}\u0000keyed\u0000${sourceKey.version}\u0000${sourceKey.key}`,
-    )
+    .update(`${base}\u0000keyed\u0000${sourceToken(sourceKey)}`)
     .digest("hex")
     .slice(0, 16);
 }
@@ -90,72 +94,38 @@ export function assignIds(
   records: IdentityInput[],
 ): { ids: (string | null)[]; collisions: CollisionError[] } {
   assertFingerprint(bookFingerprint);
-  const groups = new Map<string, IdentityInput[]>();
-  for (const r of records) {
-    const key = groupKeyOf(r);
-    const list = groups.get(key) ?? [];
-    if (!list.includes(r)) list.push(r);
-    groups.set(key, list);
-  }
-
+  // Group by the actual plain id, including when only some records are stamped.
+  const groups = new Map<string, number[]>();
+  const tokens = records.map((r, i) => {
+    const base =
+      r.id === undefined ? stableId(bookFingerprint, r.kind, r.name) : r.id;
+    assertBase(base);
+    const indices = groups.get(base) ?? [];
+    indices.push(i);
+    groups.set(base, indices);
+    return r.sourceKey === undefined ? "" : sourceToken(r.sourceKey);
+  });
+  const ids: (string | null)[] = records.map(() => null);
   const collisions: CollisionError[] = [];
-  const resolved = new Map<string, string>(); // identityKey + idKeyOf -> id
-  for (const [identityKey, group] of [...groups].sort(([a], [b]) =>
-    a < b ? -1 : 1,
-  )) {
-    const idBased = identityKey.startsWith("#id#\u0000");
-    const plain = idBased ? identityKey.slice(5) : (group[0]?.id ?? "");
-    const [kind, normalizedName] = identityKey.split("\u0000");
-    const label = idBased ? plain! : normalizedName!;
-    const distinctKeys = [...new Set(group.map(idKeyOf))].sort();
-    if (distinctKeys.length === 1 && group.length === 1) {
-      resolved.set(
-        `${identityKey}\u0000${distinctKeys[0]}`,
-        idBased ? plain! : stableId(bookFingerprint, kind!, group[0]!.name),
-      );
-      continue;
-    }
-    if (distinctKeys.length === 1) {
-      if (distinctKeys[0] === "") {
-        collisions.push({ kind: kind!, normalizedName: label, keys: [""] });
-        continue; // unkeyed duplicate records: reject
-      }
-      // all identical keys: shared reference — one id, keyed form
-      const [first] = group;
-      const id = idBased
-        ? keyedIdFromBase(plain!, first!.sourceKey!)
-        : keyedId(bookFingerprint, kind!, first!.name, first!.sourceKey!);
-      for (const r of group)
-        resolved.set(`${identityKey}\u0000${idKeyOf(r)}`, id);
-      continue;
-    }
-    if (distinctKeys.includes("")) {
+  for (const base of [...groups.keys()].sort()) {
+    const indices = groups.get(base)!;
+    const keys = [...new Set(indices.map((i) => tokens[i]!))].sort();
+    if (indices.length > 1 && keys[0] === "") {
+      const first = records[indices[0]!]!;
       collisions.push({
-        kind: kind!,
-        normalizedName: label,
-        keys: distinctKeys,
+        kind: first.kind,
+        normalizedName: normalizeName(first.name),
+        keys,
       });
       continue;
     }
-    // distinct keys: lexicographically first keeps the churn-free plain id.
-    const [firstKey, ...restKeys] = distinctKeys;
-    for (const k of [firstKey!, ...restKeys]) {
-      const r = group.find((g) => idKeyOf(g) === k)!;
-      const plainId = idBased
-        ? plain!
-        : stableId(bookFingerprint, kind!, r.name);
-      const id =
-        k === firstKey
-          ? plainId
-          : idBased
-            ? keyedIdFromBase(plain!, r.sourceKey!)
-            : keyedId(bookFingerprint, kind!, r.name, r.sourceKey!);
-      resolved.set(`${identityKey}\u0000${k}`, id);
+    // Repeating a reference never changes which key keeps the plain id.
+    for (const i of indices) {
+      ids[i] =
+        tokens[i] === keys[0]
+          ? base
+          : keyedIdFromBase(base, records[i]!.sourceKey!);
     }
   }
-
-  const ids = records.map(
-    (r) => resolved.get(`${groupKeyOf(r)}\u0000${idKeyOf(r)}`) ?? null,
-  );
   return { ids, collisions };
 }

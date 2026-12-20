@@ -8,10 +8,18 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import {
+  mkdtempSync,
+  rmSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const CLI = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -100,17 +108,13 @@ describe("tomeshare CLI (P10)", () => {
   let out2: string;
   let run1: string;
 
+  afterAll(() => {
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
   beforeAll(() => {
-    // vitest transforms .ts in memory: use the source file's URL for paths
-    // Production convention: extraction output lives OUTSIDE the repository
-    // (enforced by the CLI). Point TOMESHARE_TEST_TMP at the workspace, or
-    // fall back to the OS temp dir.
-    // Output must live outside the repo (the CLI enforces this). Use the
-    // workspace when configured, otherwise a scratch dir inside this
-    // package's gitignored dist/ (never src/, never tracked).
-    root =
-      process.env.TOMESHARE_TEST_TMP ??
-      join(import.meta.dirname, "..", "dist", "test-tmp");
+    const base = process.env.TOMESHARE_TEST_TMP ?? tmpdir();
+    mkdirSync(base, { recursive: true });
+    root = mkdtempSync(join(base, "tomeshare-cli-"));
     pdf = join(root, "synthetic-book.pdf");
     mkdirSync(root, { recursive: true });
     writeFileSync(pdf, "%PDF-1.4 synthetic test book\n%%EOF\n");
@@ -120,7 +124,9 @@ describe("tomeshare CLI (P10)", () => {
     writeFileSync(
       flowPath,
       JSON.stringify({
-        fingerprint: FINGERPRINT,
+        fingerprint: createHash("sha256")
+          .update(readFileSync(pdf))
+          .digest("hex"),
         flow: syntheticFlow(),
       }),
     );
@@ -159,6 +165,72 @@ describe("tomeshare CLI (P10)", () => {
 
   const runDir1 = () => join(out1, run1!);
   const manifest1 = () => readJson(join(runDir1(), "manifest.json"));
+  it("checks absolute canonical destinations, even ignored folders", () => {
+    const inspect = (out: string) =>
+      runCli(
+        [
+          "inspect",
+          flowPath,
+          "--book",
+          "lotr-core",
+          "--edition",
+          "one",
+          "--out",
+          out,
+        ],
+        true,
+      );
+    expect(inspect(".")).toContain("absolute directory");
+    expect(inspect(join(import.meta.dirname, "../../.."))).toContain("OUTSIDE");
+    expect(inspect(dirname(CLI))).toContain("OUTSIDE");
+  });
+  it("never mixes two exports in the same run", () => {
+    expect(runCli([...args(), "--out", out1], true)).toContain(
+      "already exists",
+    );
+  });
+  it("rejects invalid numeric options before writing", () => {
+    expect(runCli([...args(), "--chunk-size", "0"], true)).toContain(
+      "--chunk-size",
+    );
+    expect(runCli([...args(), "--synthetic-tables", "1.5"], true)).toContain(
+      "--synthetic-tables",
+    );
+  });
+  it("checks the manifest book against the actual chunk", () => {
+    const m = manifest1() as { book: { edition: string } };
+    m.book.edition = "other";
+    const file = join(runDir1(), "wrong-book.json");
+    writeFileSync(file, JSON.stringify(m));
+    expect(runCli(["validate", file], true)).toContain("book mismatch");
+  });
+  const args = () => [
+    "extract",
+    "--book",
+    "lotr-core",
+    "--edition",
+    "one",
+    "--pdf",
+    pdf,
+    "--flow",
+    flowPath,
+    "--profile-data",
+    profileData,
+    "--out",
+    root,
+  ];
+  it("rejects unrelated or unbound flows", () => {
+    for (const fingerprint of [FINGERPRINT, undefined]) {
+      const wrong = join(root, "wrong.json");
+      writeFileSync(
+        wrong,
+        JSON.stringify({ flow: syntheticFlow(), fingerprint }),
+      );
+      expect(runCli([...args(), "--flow", wrong], true)).toContain(
+        "flow fingerprint",
+      );
+    }
+  });
 
   it("refuses an unknown edition, book, and missing profile-data", () => {
     expect(

@@ -26,7 +26,78 @@ const inv = (units: Inventory["units"]): Inventory => ({
   units,
 });
 
+it("recognizes frozen P08 family-specific kinds without accepting unrelated kinds", () => {
+  const r = reconcile(
+    inv([
+      unit("a", "adversary", "npc"),
+      unit("b", "culture", "culture"),
+      unit("c", "other", "npc"),
+    ]),
+    {
+      synthetic: true,
+      produced: [
+        { key: "a", kind: "adversary" },
+        { key: "b", kind: "background" },
+        { key: "c", kind: "adversary" },
+      ],
+    },
+  );
+  expect(r.summary).toMatchObject({ matched: 2, wrongKind: 1 });
+});
 describe("parseInventory", () => {
+  it("rejects blank fields, malformed pending families and coerced enums", () => {
+    const r = parseInventory({
+      ...inv([]),
+      book: " ",
+      edition: null,
+      inventoryVersion: "",
+      pendingFamilies: { equipment: 1 },
+      units: [
+        {
+          ...unit("a", "f", "feature"),
+          milestone: ["P12"],
+          fidelity: ["N"],
+          disposition: { state: ["excluded"] },
+        },
+        unit("b", "f", "feature", {
+          disposition: { state: "excluded", reason: " " },
+        }),
+      ],
+    });
+    if (r.ok) throw new Error("accepted invalid fields");
+    expect(r.errors.map((e) => e.path)).toEqual([
+      "book",
+      "edition",
+      "inventoryVersion",
+      "pendingFamilies",
+      "units[0].milestone",
+      "units[0].fidelity",
+      "units[0].disposition",
+      "units[1].disposition.reason",
+    ]);
+  });
+  it("validates parent links independently of unit order and rejects cycles", () => {
+    const child = unit("c", "f", "feature", { parent: "p" });
+    const parent = unit("p", "f", "feature");
+    expect.soft(parseInventory(inv([child, parent])).ok).toBe(true);
+    expect
+      .soft(parseInventory(inv([{ ...parent, parent: "p" }])).ok)
+      .toBe(false);
+    expect(parseInventory(inv([child, { ...parent, parent: "c" }])).ok).toBe(
+      false,
+    );
+  });
+  it("reports pending families as N/A without changing the denominator", () => {
+    const parsed = parseInventory({
+      ...inv([unit("a", "f", "feature")]),
+      synthetic: false,
+      pendingFamilies: { equipment: "Awaiting row detector" },
+    });
+    if (!parsed.ok) throw new Error("invalid inventory");
+    const r = reconcile(parsed.data, { synthetic: false, produced: [] });
+    expect(r.summary.expected).toBe(1);
+    expect(r.families.equipment).toMatchObject({ expected: 0, status: "na" });
+  });
   it("rejects duplicate keys, missing parents and bad milestones", () => {
     const r = parseInventory({
       book: "x",

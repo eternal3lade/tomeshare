@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,9 +38,10 @@ function analyze(lines: [number, number, string, number?][], width = 600) {
       dir,
       "--flow",
     ]);
-    const { flow }: Flow = JSON.parse(
+    const { fingerprint, flow }: Flow & { fingerprint: string } = JSON.parse(
       readFileSync(join(dir, "flow.json"), "utf8"),
     );
+    expect(fingerprint).toBe(createHash("sha256").update(pdf).digest("hex"));
     const { pages } = JSON.parse(
       readFileSync(join(dir, "layout.json"), "utf8"),
     );

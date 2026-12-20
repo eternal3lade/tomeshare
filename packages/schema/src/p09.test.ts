@@ -160,6 +160,33 @@ function manifestBase() {
 }
 
 describe("transport manifest validation (P09)", () => {
+  it("rejects duplicate dependency edges", () => {
+    const m = manifestBase();
+    m.edges.push({ ...m.edges[0]! });
+    expect(validateManifest(m).ok).toBe(false);
+  });
+  it("rejects self dependencies", () => {
+    const m = manifestBase();
+    m.edges[0]!.to = m.edges[0]!.from;
+    expect(validateManifest(m).ok).toBe(false);
+  });
+  it.each(["profileVersion", "mapperVersion"])("rejects blank %s", (field) => {
+    expect(validateManifest({ ...manifestBase(), [field]: " " }).ok).toBe(
+      false,
+    );
+  });
+  it("rejects whitespace-only source keys", () => {
+    const entry = baseEntry("equipment");
+    expect(
+      validateEntry({
+        ...entry,
+        provenance: {
+          ...entry.provenance,
+          sourceKey: { version: 1, key: " " },
+        },
+      }).ok,
+    ).toBe(false);
+  });
   it("accepts a well-formed manifest", () => {
     const r = validateManifest(manifestBase());
     expect(r.ok).toBe(true);

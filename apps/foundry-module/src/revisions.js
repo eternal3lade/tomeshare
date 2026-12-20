@@ -33,11 +33,13 @@ export function bindChildren(doc, delta) {
     const old = prior[key];
     if (!old || old.length !== next.length) return false;
     const seen = new Set();
+    const ids = new Set();
     for (const [i, child] of next.entries()) {
       const identity =
         key === "results" ? JSON.stringify(child.range) : child.name;
       if (
-        !old[i]._id ||
+        !old[i]?._id ||
+        ids.has(old[i]._id) ||
         !identity ||
         seen.has(identity) ||
         identity !==
@@ -45,6 +47,7 @@ export function bindChildren(doc, delta) {
       )
         return false;
       seen.add(identity);
+      ids.add(old[i]._id);
       child._id = old[i]._id;
     }
   }

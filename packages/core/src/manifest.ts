@@ -15,16 +15,34 @@ export function libraryKey(
   book: string,
   edition: string,
 ): string {
-  if (!/^[0-9a-f]{64}$/.test(fingerprint))
+  if (typeof fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(fingerprint))
     throw new Error("fingerprint must be a SHA-256 hex digest");
-  if (!book.trim()) throw new Error("book id must be non-empty");
+  if (typeof book !== "string" || !book.trim())
+    throw new Error("book id must be non-empty");
+  if (
+    typeof edition !== "string" ||
+    book.includes("\0") ||
+    edition.includes("\0")
+  )
+    throw new Error("invalid library identity field");
   return hex16(`library\u0000${fingerprint}\u0000${book}\u0000${edition}`);
+}
+
+function sortedEntries(entryIds: string[]): string[] {
+  if (!Array.isArray(entryIds)) throw new Error("expected entry ids");
+  const ids = [...new Set(entryIds)];
+  for (const id of ids)
+    if (typeof id !== "string" || !/^[0-9a-f]{16}$/.test(id))
+      throw new Error("invalid entry id");
+  return ids.sort();
 }
 
 /** Deterministic chunk id from library key + sorted entry ids. */
 export function chunkId(libKey: string, entryIds: string[]): string {
-  if (!entryIds.length) throw new Error("chunk requires entries");
-  return hex16(`chunk\u0000${libKey}\u0000${[...entryIds].sort().join("\n")}`);
+  const sorted = sortedEntries(entryIds);
+  if (!sorted.length) throw new Error("chunk requires entries");
+  if (sorted.length !== entryIds.length) throw new Error("duplicate entry id");
+  return hex16(`chunk\u0000${libKey}\u0000${sorted.join("\n")}`);
 }
 
 /**
@@ -37,8 +55,9 @@ export function planChunks(
   entryIds: string[],
   maxEntries: number,
 ): string[][] {
-  if (maxEntries < 1) throw new Error("maxEntries must be positive");
-  const sorted = [...new Set(entryIds)].sort();
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1)
+    throw new Error("maxEntries must be positive integer");
+  const sorted = sortedEntries(entryIds);
   const out: string[][] = [];
   for (let i = 0; i < sorted.length; i += maxEntries)
     out.push(sorted.slice(i, i + maxEntries));
@@ -52,29 +71,29 @@ export function selectChunks(
 ): ManifestChunk[] {
   const owner = new Map<string, number>();
   manifest.chunks.forEach((c, i) => {
-    for (const e of c.entries) owner.set(e, i);
+    for (const e of c.entries) {
+      if (owner.has(e)) throw new Error("duplicate entry id in manifest");
+      owner.set(e, i);
+    }
   });
-  const queue = [...new Set(entryIds)];
-  const seen = new Set<string>();
   const adjacency = new Map<string, string[]>();
   for (const e of manifest.edges) {
     const list = adjacency.get(e.from) ?? [];
     list.push(e.to);
     adjacency.set(e.from, list);
   }
-  while (queue.length) {
-    const id = queue.shift()!;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    for (const dep of adjacency.get(id) ?? [])
-      if (!seen.has(dep)) queue.push(dep);
-  }
+  // Each selected chunk ships all of its entries, not just the requested one.
   const chunkIdx = new Set<number>();
-  for (const id of seen) {
+  function include(id: string) {
     const i = owner.get(id);
     if (i === undefined)
       throw new Error(`selected entry ${id} is not in the manifest`);
     chunkIdx.add(i);
   }
+  entryIds.forEach(include);
+  // Set iteration also visits newly added chunks, once each.
+  for (const i of chunkIdx)
+    for (const id of manifest.chunks[i]!.entries)
+      adjacency.get(id)?.forEach(include);
   return [...chunkIdx].sort((a, b) => a - b).map((i) => manifest.chunks[i]!);
 }

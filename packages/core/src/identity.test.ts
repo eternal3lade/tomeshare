@@ -5,6 +5,33 @@ import { stableId } from "./id.js";
 const FP = "f".repeat(64);
 
 describe("identity collision policy (P09, DL-012)", () => {
+  it("keeps a singleton's plain id when a shared reference is repeated", () => {
+    const record = {
+      kind: "feature",
+      name: "Guard",
+      sourceKey: { version: 1, key: "a" },
+    };
+    for (const r of [
+      record,
+      { ...record, id: stableId(FP, "feature", "Parent / Guard") },
+    ]) {
+      const [plain] = assignIds(FP, [r]).ids;
+      expect(assignIds(FP, [r, { ...r }]).ids).toEqual([plain, plain]);
+    }
+  });
+  it("rejects unkeyed duplicates even with mixed stamping or aliased objects", () => {
+    const r = { kind: "feature", name: "Guard" };
+    for (const other of [{ ...r, id: stableId(FP, r.kind, r.name) }, r]) {
+      expect(assignIds(FP, [r, other]).ids).toEqual([null, null]);
+    }
+  });
+  it("rejects malformed stamped ids and blank source keys", () => {
+    const r = { kind: "feature", name: "Guard" };
+    expect(() => assignIds(FP, [{ ...r, id: "bad" }])).toThrow(/id/i);
+    const sourceKey = { version: 1, key: " " };
+    expect(() => assignIds(FP, [{ ...r, sourceKey }])).toThrow(/key/i);
+    expect(() => keyedId(FP, r.kind, r.name, sourceKey)).toThrow(/key/i);
+  });
   it("preserves plain v1 ids for non-colliding records", () => {
     const records = [
       { kind: "feature", name: "Extra Attack" },

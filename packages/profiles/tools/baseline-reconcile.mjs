@@ -34,16 +34,14 @@ for (const bp of bundlePaths) {
   }
 }
 const r = reconcile(parsed.data, { synthetic: true, produced });
-const fams = Object.fromEntries(
-  Object.entries(r.families).filter(([, v]) => v.expected > 0),
-);
+
 console.log(
   JSON.stringify(
     {
       produced: produced.length,
       ghosts: produced.filter((p) => p.key.startsWith("ghost:")).length,
       summary: r.summary,
-      families: fams,
+      families: r.families,
       missingSample: r.details.missing
         .slice(0, 8)
         .map((m) => ({ family: m.family })),

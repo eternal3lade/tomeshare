@@ -55,7 +55,7 @@ export const ProvenanceSchema = z.object({
   sourceKey: z
     .object({
       version: z.number().int().min(1),
-      key: z.string().min(1),
+      key: z.string().regex(/\S/),
     })
     .optional(),
 });

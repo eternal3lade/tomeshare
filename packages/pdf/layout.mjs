@@ -2,7 +2,8 @@
 // node packages/pdf/layout.mjs <pdf> <out-dir> [--pages 1-12,40]
 // Outputs: <out-dir>/layout.json (structured regions) and <out-dir>/overlay-<page>.svg (structural overlay)
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [pdfPath, outDir, ...flags] = process.argv.slice(2);
@@ -32,8 +33,12 @@ const onlyPages = parseRanges(pagesArg);
 const emitFlow = flags.includes("--flow");
 const flow = [];
 
+const data = new Uint8Array(readFileSync(pdfPath));
+const fingerprint = emitFlow
+  ? createHash("sha256").update(data).digest("hex")
+  : undefined;
 const doc = await getDocument({
-  url: pdfPath,
+  data,
   isEvalSupported: false,
   useSystemFonts: true,
 }).promise;
@@ -312,7 +317,10 @@ writeFileSync(
   JSON.stringify({ pages: results, repeatedEdges: repeated }, null, 1),
 );
 if (emitFlow) {
-  writeFileSync(join(outDir, "flow.json"), JSON.stringify({ flow }, null, 1));
+  writeFileSync(
+    join(outDir, "flow.json"),
+    JSON.stringify({ fingerprint, flow }, null, 1),
+  );
 }
 console.log(
   JSON.stringify(

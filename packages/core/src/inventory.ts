@@ -29,19 +29,29 @@ export type InventoryUnit = {
 };
 
 export type Inventory = {
-  synthetic: true;
+  synthetic: boolean;
+  pendingFamilies?: Record<string, string>;
   book: string;
   edition: string;
   inventoryVersion: string;
   units: InventoryUnit[];
 };
 
+// P08 used domain labels for these two families before schema mapping.
+function matchesKind(u: InventoryUnit, actual: string) {
+  return (
+    actual === u.kind ||
+    (u.family === "adversary" && u.kind === "npc" && actual === "adversary") ||
+    (u.family === "culture" && u.kind === "culture" && actual === "background")
+  );
+}
 export type ProducedUnit = { key: string; kind: string };
-export type ProducedRun = { synthetic: true; produced: ProducedUnit[] };
+export type ProducedRun = { synthetic: boolean; produced: ProducedUnit[] };
 
 export type ReconcileError = { path: string; message: string };
 
-const str = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+const str = (v: unknown): v is string =>
+  typeof v === "string" && v.trim().length > 0;
 
 export function parseInventory(
   input: unknown,
@@ -52,10 +62,20 @@ export function parseInventory(
   if (!o || typeof o !== "object")
     return { ok: false, errors: [{ path: "", message: "not an object" }] };
   for (const f of ["book", "edition", "inventoryVersion"] as const)
-    if (!str(o[f]))
-      bad(`$ {f}`.replace(" ", "."), "must be a non-empty string");
+    if (!str(o[f])) bad(f, "must be a non-empty string");
   if (typeof o.synthetic !== "boolean")
     bad("synthetic", "must be a boolean (true for any committed inventory)");
+  const pending = o.pendingFamilies;
+  if (
+    pending !== undefined &&
+    (!pending ||
+      typeof pending !== "object" ||
+      Array.isArray(pending) ||
+      Object.entries(pending).some(
+        ([family, reason]) => !str(family) || !str(reason),
+      ))
+  )
+    bad("pendingFamilies", "expected family names mapped to reasons");
   if (!Array.isArray(o.units)) bad("units", "must be an array");
   const keys = new Set<string>();
   if (Array.isArray(o.units)) {
@@ -70,9 +90,11 @@ export function parseInventory(
       else if (keys.has(u.key)) bad(`units[${i}].key`, "duplicate key");
       else keys.add(u.key as string);
       for (const f of ["family", "kind"] as const) if (!str(u[f])) at(f);
-      if (!/^P(8|9|1[0-9]|20)$/.test(String(u.milestone))) at("milestone");
-      if (!["R", "N", "A"].includes(String(u.fidelity))) at("fidelity");
-      if (u.parent !== undefined && !keys.has(u.parent as string)) at("parent");
+      if (!str(u.milestone) || !/^P(8|9|1[0-9]|20)$/.test(u.milestone))
+        at("milestone");
+      if (!str(u.fidelity) || !["R", "N", "A"].includes(u.fidelity))
+        at("fidelity");
+      if (u.parent !== undefined && !str(u.parent)) at("parent");
       const d = u.disposition as Record<string, unknown>;
       const states = [
         "in-scope",
@@ -80,23 +102,34 @@ export function parseInventory(
         "out-of-scope-confirmed",
         "unreviewed",
       ];
-      if (!d || !states.includes(String(d.state))) at("disposition");
+      if (!d || !str(d.state) || !states.includes(d.state)) at("disposition");
       else if (d.state === "excluded" && !str(d.reason))
         bad(`units[${i}].disposition.reason`, "exclusions need a reason");
     }
   }
-  // Parents may be declared before children above; recheck cross refs now.
-  if (Array.isArray(o.units))
-    for (let i = 0; i < o.units.length; i++) {
-      const u = o.units[i] as Record<string, unknown>;
-      if (
-        u &&
-        typeof u === "object" &&
-        u.parent !== undefined &&
-        !keys.has(u.parent as string)
-      )
+  if (Array.isArray(o.units)) {
+    for (const [i, unit] of o.units.entries()) {
+      if (str(unit?.parent) && !keys.has(unit.parent))
         bad(`units[${i}].parent`, "unknown parent");
     }
+  }
+  if (errors.length) return { ok: false, errors };
+  const inventory = input as Inventory;
+  const parents = new Map(inventory.units.map((u) => [u.key, u.parent]));
+  const checked = new Set<string>();
+  for (const [i, unit] of inventory.units.entries()) {
+    const path = new Set<string>();
+    let key: string | undefined = unit.key;
+    while (key !== undefined && !checked.has(key)) {
+      if (path.has(key)) {
+        bad(`units[${i}].parent`, "cyclic ancestry");
+        break;
+      }
+      path.add(key);
+      key = parents.get(key);
+    }
+    for (const visited of path) checked.add(visited);
+  }
   if (errors.length) return { ok: false, errors };
   return { ok: true, data: input as Inventory };
 }
@@ -174,6 +207,8 @@ export function reconcile(
     if (!f) fam.set(family, (f = { status: "na", ...zero() }));
     return f;
   };
+  for (const family of Object.keys(inventory.pendingFamilies ?? {}))
+    touch(family);
   const d = (u: InventoryUnit): ReconcileDetail => ({
     key: u.key,
     family: u.family,
@@ -208,7 +243,9 @@ export function reconcile(
       summary.duplicate++;
       f.duplicate++;
       detail.duplicate.push(d(u));
-    } else if (run.produced.find((p) => p.key === u.key)!.kind !== u.kind) {
+    } else if (
+      !matchesKind(u, run.produced.find((p) => p.key === u.key)!.kind)
+    ) {
       summary.wrongKind++;
       f.wrongKind++;
       detail.wrongKind.push(d(u));

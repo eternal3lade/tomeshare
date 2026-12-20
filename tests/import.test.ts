@@ -69,14 +69,19 @@ async function setup(data = bundle) {
     item,
     page,
     notifications,
-    run: () =>
+    run: (dryRun = false) =>
       (
         globalThis as typeof globalThis & {
-          __tomeshareImport: (file: string, slug: string) => Promise<void>;
+          __tomeshareImport: (
+            file: string,
+            slug: string,
+            options: { dryRun: boolean },
+          ) => Promise<unknown>;
         }
       ).__tomeshareImport(
         "modules/tomeshare-import/bundles/test.json",
         "audit",
+        { dryRun },
       ),
   };
 }
@@ -175,3 +180,114 @@ it("protects a changed child layout", async () => {
   );
   expect((await page.getDocuments())[0]?.name).toBe(journal.name);
 });
+it("counts protected edits and incompatible layouts equally in preview and import", async () => {
+  const data = structuredClone(bundle);
+  const { item, page, run } = await setup(data);
+  await run();
+  const doc = (await item.getDocuments())[0]!;
+  doc.name = "GM edit";
+  data.entries[0]!.body[0]!.text = "Correction";
+  data.entries[1]!.name = "Different page";
+  const expected = {
+    actions: { create: 0, update: 0, unchanged: 0, protected: 2 },
+  };
+  expect(await run(true)).toMatchObject(expected);
+  expect(await run()).toMatchObject(expected);
+  expect(doc.name).toBe("GM edit");
+  expect((await page.getDocuments())[0]?.name).toBe(journal.name);
+});
+it("does not report success or continue after a lost baseline stamp", async () => {
+  const { item, page, run, notifications } = await setup();
+  const save = item.importDocument.getMockImplementation()!;
+  item.importDocument.mockImplementation(async (doc) =>
+    save(Object.assign(doc, { update: async () => doc })),
+  );
+  expect(await run()).toBeUndefined();
+  expect(notifications.warn).toHaveBeenCalledWith(
+    expect.stringContaining("verification mismatch"),
+  );
+  expect(page.importDocument).not.toHaveBeenCalled();
+});
+it("rejects duplicate embedded IDs even when names are unique", async () => {
+  const { bindChildren } =
+    await import("../apps/foundry-module/src/revisions.js");
+  const items = [{ name: "First" }, { name: "Second" }];
+  const doc = {
+    toObject: () => ({
+      items: items.map((item) => ({ ...item, _id: "same" })),
+    }),
+  };
+  expect(bindChildren(doc, { items })).toBe(false);
+});
+it.each(["fingerprint", "title", "edition", "digest", "valid"])(
+  "preflights final chunk before writes: %s",
+  async (field) => {
+    const { item, page, run, notifications } = await setup();
+    const { createHash } = await import("node:crypto");
+    const files = new Map<string, string>();
+    const chunks = bundle.entries.map((entry, i) => {
+      const chunkId = String(i + 4).repeat(16);
+      const source = {
+        ...book,
+        ...(i && field === "fingerprint"
+          ? { fingerprint: "b".repeat(64) }
+          : {}),
+        ...(i && field === "title" ? { title: "Other" } : {}),
+        ...(i && field === "edition" ? { edition: "2" } : {}),
+      };
+      const text = JSON.stringify({
+        ...bundle,
+        bundleId: chunkId,
+        book: source,
+        entries: [
+          { ...entry, provenance: { ...entry.provenance, book: source } },
+        ],
+      });
+      files.set(
+        `chunk-${chunkId}.json`,
+        i && field === "digest" ? text.replace("Sample", "Broken") : text,
+      );
+      return {
+        chunkId,
+        entries: [entry.id],
+        bytes: Buffer.byteLength(text),
+        digest: createHash("sha256").update(text).digest("hex"),
+      };
+    });
+    files.set(
+      "test.json",
+      JSON.stringify({
+        synthetic: true,
+        manifestVersion: 1,
+        schemaVersion: 1,
+        libraryKey: bundle.bundleId,
+        book,
+        generatedAt: bundle.generatedAt,
+        profileVersion: "1",
+        mapperVersion: "1",
+        counts: { chunks: 2, entries: 2 },
+        chunks,
+      }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      async (url: string) => new Response(files.get(url.split("/").pop()!)),
+    );
+    const result = await run();
+    if (field === "valid") {
+      expect(result).toMatchObject({
+        ok: true,
+        chunks: 2,
+        actions: { create: 2 },
+      });
+      return;
+    }
+    expect(item.importDocument).not.toHaveBeenCalled();
+    expect(page.importDocument).not.toHaveBeenCalled();
+    expect(notifications.error).toHaveBeenCalledWith(
+      expect.stringContaining(
+        field === "digest" ? "digest mismatch" : "book mismatch",
+      ),
+    );
+  },
+);

@@ -144,6 +144,12 @@ async function resolveInput(file) {
       const bv = validateBundle(JSON.parse(text));
       if (!bv.ok)
         throw new Error(`chunk ${c.chunkId} invalid at ${bv.errors[0]?.path}`);
+      if (
+        ["fingerprint", "title", "edition"].some(
+          (key) => bv.data.book[key] !== m.book[key],
+        )
+      )
+        throw new Error(`chunk ${c.chunkId}: book mismatch`);
       if (bv.data.bundleId !== c.chunkId)
         throw new Error(`chunk ${c.chunkId}: internal bundleId differs`);
       const ids = bv.data.entries.map((e) => e.id);
@@ -190,7 +196,7 @@ async function runImport(file, packId, opts = {}) {
       throw new Error(
         "use a lowercase pack id with letters, numbers, hyphens or underscores",
       );
-    const totals = { create: 0, update: 0, unchanged: 0 };
+    const totals = { create: 0, update: 0, unchanged: 0, protected: 0 };
     const groups = new Map();
     const ids = new Set();
     for (const entry of bundle.entries) {
@@ -248,7 +254,9 @@ async function runImport(file, packId, opts = {}) {
       let unchanged = 0;
       for (const job of jobs) {
         create += job.plan.create.length;
-        update += job.plan.update.length;
+        update += job.plan.update.filter((p) =>
+          bindChildren(job.byId.get(p._id), p.data),
+        ).length;
         unchanged += job.plan.skip.filter(
           (s) => s.reason === "unchanged",
         ).length;
@@ -263,7 +271,12 @@ async function runImport(file, packId, opts = {}) {
         libraryKey: bundle.bundleId,
         entries: bundle.entries.length,
         byKind,
-        actions: { create, update, unchanged },
+        actions: {
+          create,
+          update,
+          unchanged,
+          protected: bundle.entries.length - create - update - unchanged,
+        },
         elapsedMs: Math.round(performance.now() - t0),
       };
     }
@@ -306,6 +319,7 @@ async function runImport(file, packId, opts = {}) {
         updated++;
       }
       totals.update += updated;
+      totals.protected += protectedIds.size;
       totals.unchanged += plan.skip.filter(
         (s) => s.reason === "unchanged",
       ).length;
@@ -324,13 +338,14 @@ async function runImport(file, packId, opts = {}) {
           mismatch = true;
         else verified.add(f.entryId);
       }
-      if (mismatch || verified.size + protectedIds.size !== hashes.size)
+      if (mismatch || verified.size + protectedIds.size !== hashes.size) {
         notify(`TomeShare: verification mismatch in ${collection}`, "warn");
-      else
-        notify(
-          `TomeShare: ${collection} → created ${create.length}, updated ${updated}, skipped ${hashes.size - create.length - updated} (verified ${verified.size}, protected ${protectedIds.size})`,
-          "info",
-        );
+        return;
+      }
+      notify(
+        `TomeShare: ${collection} → created ${create.length}, updated ${updated}, skipped ${hashes.size - create.length - updated} (verified ${verified.size}, protected ${protectedIds.size})`,
+        "info",
+      );
     }
     return {
       ok: true,
@@ -338,11 +353,7 @@ async function runImport(file, packId, opts = {}) {
       chunks: input.chunks,
       libraryKey: bundle.bundleId,
       entries: bundle.entries.length,
-      actions: {
-        create: totals.create,
-        update: totals.update,
-        unchanged: totals.unchanged,
-      },
+      actions: totals,
       elapsedMs: Math.round(performance.now() - t0),
     };
   } catch (e) {
