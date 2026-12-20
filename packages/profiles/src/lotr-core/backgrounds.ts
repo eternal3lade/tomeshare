@@ -114,20 +114,6 @@ function isBackgroundPage(page: FlowPage): boolean {
   );
 }
 
-function chapterText(page: FlowPage): string {
-  return page.blocks
-    .filter(
-      (b) =>
-        b.kind !== "subhead" &&
-        b.text.trim() &&
-        !/^[\d.]+$/.test(b.text.trim()) &&
-        !BG_HEADER.test(b.text.trim().toLowerCase()),
-    )
-    .sort((a, b) => a.col - b.col || b.y - a.y)
-    .map((b) => b.text.trim())
-    .join(" ");
-}
-
 function list(s: string | undefined): string[] {
   if (!s) return [];
   // A string containing "or" expresses a choice, not a list of separate

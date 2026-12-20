@@ -8,6 +8,32 @@ const prov = {
   sectionPath: [],
 };
 
+type MappedItem = {
+  type: string;
+  name: string;
+  system: {
+    description: { value: string };
+    advancement: Record<
+      string,
+      {
+        _id: string;
+        type: string;
+        level: number;
+        configuration: {
+          mode: string;
+          allowReplacements: boolean;
+          grants: string[];
+          choices: { count: number; pool: string[] }[];
+        };
+      }
+    >;
+  };
+  flags: { tomeshare: Record<string, string> };
+};
+function itemData(p: NonNullable<ReturnType<typeof mapBackgroundEntry>>) {
+  return p.data as unknown as MappedItem;
+}
+
 describe("mapBackgroundEntry (P12)", () => {
   it("maps a background entry to an Item (background) payload", () => {
     const entry: ContentEntry = {
@@ -29,14 +55,14 @@ describe("mapBackgroundEntry (P12)", () => {
     );
     expect(payload).not.toBeNull();
     expect(payload!.documentType).toBe("Item");
-    expect((payload!.data as any).type).toBe("background");
-    expect((payload!.data as any).name).toBe("Caravan Ward");
-    expect((payload!.data as any).system.description.value).toContain(
+    expect(itemData(payload!).type).toBe("background");
+    expect(itemData(payload!).name).toBe("Caravan Ward");
+    expect(itemData(payload!).system.description.value).toContain(
       "Guarded merchant roads",
     );
     // Printed proficiencies become one mechanical Trait node (origins24
     // shape); dnd5e has no key for "Land vehicles" so it is not granted.
-    expect((payload!.data as any).system.advancement["1"]).toMatchObject({
+    expect(itemData(payload!).system.advancement["1"]).toMatchObject({
       _id: expect.stringMatching(/^[A-Za-z0-9]{16}$/),
       type: "Trait",
       level: 0,
@@ -46,7 +72,7 @@ describe("mapBackgroundEntry (P12)", () => {
         grants: ["skills:ath"],
       },
     });
-    expect((payload!.data as any).flags.tomeshare.entryId).toBe(
+    expect(itemData(payload!).flags.tomeshare.entryId).toBe(
       "1234567890abcdef:background",
     );
   });
@@ -89,7 +115,7 @@ describe("mapBackgroundEntry (P12)", () => {
       "b".repeat(16),
       { tomeshare: {} },
     );
-    const cfg = (payload!.data as any).system.advancement["1"].configuration;
+    const cfg = itemData(payload!).system.advancement["1"].configuration;
     // Explore/Old Lore map to their dnd5e analogues; Riddle has no key and
     // stays prose-only. Choice strings become count-1 pools, never grants.
     expect(cfg.grants).toEqual(["skills:inv", "skills:his"]);
