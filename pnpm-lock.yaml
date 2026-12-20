@@ -307,6 +307,9 @@ importers:
       '@tomeshare/core':
         specifier: workspace:*
         version: link:../core
+      '@tomeshare/profiles':
+        specifier: workspace:*
+        version: link:../profiles
       '@tomeshare/schema':
         specifier: workspace:*
         version: link:../schema

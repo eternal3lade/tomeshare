@@ -133,12 +133,23 @@ describe("auditCoverage claims", () => {
     expect(report.claims.byBlock[key]).toBeUndefined();
   });
 
-  it("flags multi-claimed blocks with both entry ids", () => {
+  it("attributes a two-entry collision to the first claimer (id order)", () => {
     expect(report.multiClaimed).toHaveLength(1);
     expect(report.multiClaimed[0]!.entries).toEqual([
       "entry-alpha",
       "entry-beta",
     ]);
+    expect(report.multiClaimed[0]!.owner).toBe("entry-alpha");
+    // the block itself has exactly one owner in the attribution map
+    const key = blockKey({ page: 10, half: 0, col: 0, y: 600 });
+    expect(report.claims.byBlock[key]).toEqual(["entry-alpha"]);
+  });
+
+  it("reports per-entry coverage", () => {
+    expect(report.perEntry["entry-alpha"].blocks).toBe(2); // exact + fuzzy
+    expect(report.perEntry["entry-beta"].blocks).toBe(0); // lost the collision
+    expect(report.perEntry["entry-gamma"].blocks).toBe(1); // by ref
+    expect(report.perEntry["entry-gamma"].chars).toBeGreaterThan(0);
   });
 
   it("computes per-kind totals and coverage", () => {
@@ -188,13 +199,64 @@ describe("auditCoverage unclaimed clusters", () => {
     expect(g.clusters[0]!.chars).toBeGreaterThan(50);
   });
 
-  it("unclaimed + claimed accounts for every block", () => {
-    expect(report.unclaimed.blocks + report.claims.claimedBlocks).toBe(
-      report.totals.blocks,
-    );
-    expect(report.unclaimed.chars + report.claims.claimedChars).toBe(
-      report.totals.chars,
-    );
+  it("unclaimed + attributed + boilerplate accounts for every block", () => {
+    expect(
+      report.unclaimed.blocks +
+        report.claims.claimedBlocks +
+        report.boilerplate.blocks,
+    ).toBe(report.totals.blocks);
+    expect(
+      report.unclaimed.chars +
+        report.claims.claimedChars +
+        report.boilerplate.chars,
+    ).toBe(report.totals.chars);
+  });
+});
+
+describe("single-owner attribution and shared boilerplate", () => {
+  const foxText = "The quick brown fox jumps over the lazy dog.";
+  const shared: ClaimedEntry[] = [
+    { id: "e-c", texts: [foxText] },
+    { id: "e-a", texts: [foxText] },
+    { id: "e-b", blockRefs: [{ page: 10, half: 0, col: 0, y: 600 }] },
+  ];
+  // input order deliberately differs from the deterministic claim order
+  const report = auditCoverage(flow, shared);
+  const foxKey = blockKey({ page: 10, half: 0, col: 0, y: 600 });
+
+  it("classifies blocks claimed by >=3 entries as boilerplate, not conflicts", () => {
+    expect(report.boilerplate.blocks).toBe(1);
+    expect(report.boilerplate.byFanOut[3]).toBe(1);
+    expect(report.boilerplate.entries[0]!.blockKey).toBe(foxKey);
+    expect(report.multiClaimed).toHaveLength(0);
+    // never attributed to an entry
+    expect(report.claims.byBlock[foxKey]).toBeUndefined();
+    expect(report.claims.claimedBlocks).toBe(0);
+    expect(report.boilerplate.chars).toBe(foxText.length);
+  });
+
+  it("counts boilerplate references per entry without attributing blocks", () => {
+    for (const id of ["e-a", "e-b", "e-c"]) {
+      expect(report.perEntry[id].blocks).toBe(0);
+      expect(report.perEntry[id].boilerplateRefs).toBe(1);
+    }
+  });
+
+  it("is order-independent: shuffled input gives identical attribution", () => {
+    const shuffled = auditCoverage(flow, [...shared].reverse());
+    expect(shuffled).toEqual(report);
+  });
+
+  it("below the boilerplate threshold, first claimer in id order owns the block", () => {
+    const r = auditCoverage(flow, [
+      { id: "z-last", texts: [foxText] },
+      { id: "a-first", texts: [foxText] },
+    ]);
+    expect(r.claims.byBlock[foxKey]).toEqual(["a-first"]);
+    expect(r.multiClaimed).toHaveLength(1);
+    expect(r.multiClaimed[0]!.owner).toBe("a-first");
+    expect(r.perEntry["a-first"].blocks).toBe(1);
+    expect(r.perEntry["z-last"].blocks).toBe(0);
   });
 });
 

@@ -6,6 +6,7 @@ import {
 } from "@tomeshare/schema";
 import {
   FLAG_KEY,
+  MAPPER_VERSION,
   type TomeshareFlags,
   formatCitation,
   mapEntries,
@@ -422,6 +423,7 @@ describe("heroic-culture companion items", () => {
       flags: {
         [FLAG_KEY]: {
           entryId: (p.data as any).flags[FLAG_KEY].entryId,
+          mapperVersion: MAPPER_VERSION,
           bundleId: "b".repeat(16),
           contentHash: "d".repeat(64),
           baselineHash: "d".repeat(64),
@@ -474,7 +476,11 @@ describe("planImport (duplicate-safe)", () => {
   });
 
   const hash = "d".repeat(64);
-  const tracked = (liveHash = hash, contentHash = hash) => [
+  const tracked = (
+    liveHash = hash,
+    contentHash = hash,
+    mapperVersion?: string,
+  ) => [
     {
       _id: "abc123",
       liveHash,
@@ -484,6 +490,9 @@ describe("planImport (duplicate-safe)", () => {
           bundleId: bundle.bundleId,
           contentHash,
           baselineHash: hash,
+          ...(mapperVersion === undefined
+            ? {}
+            : { mapperVersion: mapperVersion || undefined }),
         },
       },
     },
@@ -491,9 +500,21 @@ describe("planImport (duplicate-safe)", () => {
   const source = { ...bundle, hashes: new Map([[feature.id, hash]]) };
   it("skips unchanged content even across bundles", () => {
     expect(
-      planImport({ ...source, bundleId: "c".repeat(16) }, tracked()).skip[0]
-        ?.reason,
+      planImport(
+        { ...source, bundleId: "c".repeat(16) },
+        tracked(hash, hash, MAPPER_VERSION),
+      ).skip[0]?.reason,
     ).toBe("unchanged");
+  });
+  it("re-uploads documents written by an older mapper", () => {
+    // A stale (or absent) mapperVersion means the on-disk payload may
+    // predate current mapping rules: same source, new output must land.
+    expect(planImport(source, tracked(hash, hash, "0.1")).update[0]?._id).toBe(
+      "abc123",
+    );
+    expect(planImport(source, tracked(hash, hash)).update[0]?._id).toBe(
+      "abc123",
+    );
   });
   it("updates corrected content in the same bundle", () => {
     expect(

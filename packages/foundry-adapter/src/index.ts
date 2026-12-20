@@ -9,6 +9,7 @@ export { escapeHtml, sanitizeHtml } from "./html.js";
 export { blocksToHtml } from "./render.js";
 export {
   FLAG_KEY,
+  MAPPER_VERSION,
   planImport,
   planIndex,
   mapEntry,
@@ -21,3 +22,5 @@ export {
 } from "./map.js";
 export { mapCulture, type CultureOptions } from "./culture.js";
 export { mapEquipmentEntry, type EquipmentMapping } from "./equipment.js";
+export { mapBackgroundEntry } from "./backgrounds.js";
+export { mapRewardTable } from "./rewards.js";

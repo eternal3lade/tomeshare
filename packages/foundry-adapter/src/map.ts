@@ -1,3 +1,5 @@
+import { mapBackgroundEntry } from "./backgrounds.js";
+import { mapProgression } from "./progression.js";
 /**
  * Map validated intermediate-schema entries to native Foundry v14 + dnd5e 6.x
  * document payloads. Output is plain JSON — the module app owns every Foundry
@@ -14,10 +16,19 @@ import { blocksToHtml } from "./render.js";
 /** Flag namespace carrying round-trip identity inside Foundry documents. */
 export const FLAG_KEY = "tomeshare" as const;
 
+/**
+ * Bump whenever the mapper's OUTPUT for unchanged source entries can change
+ * (new mappings, table fixes, node shapes). Imported documents stamped with
+ * an older value are refreshed on the next import even when their source
+ * hash is unchanged — otherwise mapper fixes could never land.
+ */
+export const MAPPER_VERSION = "1.6";
+
 export type TomeshareFlags = {
   contentHash?: string;
   baselineHash?: string | null;
   schemaVersion: number;
+  mapperVersion?: string;
   entryId: string;
   bundleId: string;
   provenance: Provenance;
@@ -48,6 +59,7 @@ export function formatCitation(provenance: Provenance): string {
 function commonFlags(entry: ContentEntry, bundleId: string) {
   const flags: TomeshareFlags = {
     schemaVersion: 1,
+    mapperVersion: MAPPER_VERSION,
     entryId: entry.id,
     bundleId,
     provenance: entry.provenance,
@@ -436,7 +448,10 @@ export function mapEntries(
   // Documents may share identity NAMESPACE but never the same flags object:
   // the importer stamps each document independently.
   const docs = [primary];
-  const companion = mapCulture(entry, bundleId);
+  const companion =
+    mapProgression(entry, bundleId) ??
+    mapBackgroundEntry(entry, bundleId, {}) ??
+    mapCulture(entry, bundleId);
   if (companion)
     docs.push(structuredClone(companion) as unknown as DocumentPayload);
   return docs;
@@ -502,6 +517,9 @@ export function planImport(
       ]!;
       flags.contentHash = contentHash;
       flags.baselineHash = null;
+      // Systemic guarantee: every planned document carries the runtime
+      // mapper stamp, whatever bespoke flag builder produced the payload.
+      flags.mapperVersion = MAPPER_VERSION;
       planPayload(payload, contentHash);
     }
   }
@@ -527,8 +545,14 @@ export function planImport(
       plan.skip.push({ entryId, reason: "no_baseline" });
     else if (prior.baselineHash !== prev.liveHash)
       plan.skip.push({ entryId, reason: "local_edit" });
-    else if (prior.contentHash === contentHash)
+    else if (
+      prior.contentHash === contentHash &&
+      prior.mapperVersion === MAPPER_VERSION
+    )
       plan.skip.push({ entryId, reason: "unchanged" });
+    // Same source but a newer mapper: the desired payload changed even
+    // though the entry did not. The baseline check above already proved
+    // the document is unmodified, so refreshing loses nothing.
     else plan.update.push({ ...payload, _id: prev._id });
   }
 }

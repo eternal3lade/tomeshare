@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@tomeshare/core": "workspace:*",
+    "@tomeshare/profiles": "workspace:*",
     "@tomeshare/schema": "workspace:*"
   }
 }

@@ -1,5 +1,5 @@
 import type { ContentEntry } from "@tomeshare/schema";
-import { formatCitation } from "./map.js";
+import { formatCitation, MAPPER_VERSION } from "./map.js";
 import { blocksToHtml } from "./render.js";
 
 type Kind = "skills" | "languages" | "weapon" | "tool";
@@ -224,6 +224,7 @@ export function mapCulture(
         tomeshare: {
           entryId: `${entry.id}:culture`,
           schemaVersion: 1,
+          mapperVersion: MAPPER_VERSION,
           bundleId,
           source,
           provenance: entry.provenance,

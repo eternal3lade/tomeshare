@@ -1,3 +1,4 @@
+import { prepareGrants } from "./advancement-links.js";
 /**
  * TomeShare Import — minimal Phase 0 module UI.
  * Sidebar button → form dialog (bundle file picker + pack id) → duplicate-safe
@@ -251,7 +252,16 @@ async function runImport(file, packId, opts = {}) {
         );
       const existing = pack ? await pack.getDocuments() : [];
       const hashes = new Map(
-        await Promise.all(entries.map(async (e) => [e.id, await digest(e)])),
+        await Promise.all(
+          entries.map(async (e) => [
+            e.id,
+            await digest(
+              e.kind === "equipment" && type === "Item"
+                ? { equipmentMapping: 2, entry: e }
+                : e,
+            ),
+          ]),
+        ),
       );
       const prior = await Promise.all(
         existing
@@ -270,7 +280,10 @@ async function runImport(file, packId, opts = {}) {
         { documentType: type },
       );
       const DocumentClass = await getDocumentClass(type);
+      const grants = prepareGrants(plan, existing, collection);
       jobs.push({
+        grants,
+        DocumentClass,
         name,
         type,
         collection,
@@ -310,7 +323,18 @@ async function runImport(file, packId, opts = {}) {
           create,
           update,
           unchanged,
-          protected: bundle.entries.length - create - update - unchanged,
+          protected:
+            jobs.reduce(
+              (n, j) =>
+                n +
+                j.plan.create.length +
+                j.plan.update.length +
+                j.plan.skip.length,
+              0,
+            ) -
+            create -
+            update -
+            unchanged,
         },
         elapsedMs: Math.round(performance.now() - t0),
       };
@@ -328,13 +352,19 @@ async function runImport(file, packId, opts = {}) {
       }
       for (const { entryId, reason } of plan.skip)
         if (reason !== "unchanged") protect(entryId, reason);
-      for (const doc of create) {
+      for (const [index, preview] of create.entries()) {
+        const payload = plan.create[index].data;
+        job.grants.bind(payload);
+        const doc = payload.system?.advancement
+          ? new job.DocumentClass(payload)
+          : preview;
         const saved = await pack.importDocument(doc);
         if (saved?.flags?.[FLAG_KEY]?.entryId !== doc.flags[FLAG_KEY].entryId) {
           notify(`TomeShare: verification mismatch in ${collection}`, "warn");
           return;
         }
         await stamp(saved, doc.flags[FLAG_KEY]);
+        job.grants.remember(saved);
       }
       totals.create += create.length;
       let updated = 0;
@@ -349,6 +379,7 @@ async function runImport(file, packId, opts = {}) {
           protect(expected.entryId, "embedded_change");
           continue;
         }
+        job.grants.bind(update.data);
         const saved = await doc.update(stripId(update.data));
         await stamp(saved, expected);
         updated++;

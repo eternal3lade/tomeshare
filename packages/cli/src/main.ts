@@ -44,10 +44,11 @@ import {
 import type { Bundle, ContentEntry } from "@tomeshare/schema";
 import {
   assembleAdversaries,
-  assembleCallings,
+  assembleProgression,
   assembleCrafts,
   assembleHeroicCultures,
   assembleVirtues,
+  backgroundEntries,
   equipmentUnitsToEntries,
   extractAdversaries,
   extractCallings,
@@ -231,7 +232,7 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
     const callings = extractCallings(flow, fingerprint, {
       callings: pd.callings,
     });
-    entries.push(...assembleCallings(callings, o));
+    entries.push(...assembleProgression(flow, { ...o, callings: pd.callings }));
     profileWarnings.push(...callings.warnings);
   }
   if (pd.crafts?.length) {
@@ -249,6 +250,13 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
         `${equipment.units.length} units, ` +
         `${equipment.unclaimedRowBlocks} unclaimed row-band blocks`,
     );
+  }
+  // P12: printed backgrounds are found by chapter layout + the printed
+  // proficiencies labels alone (no book knowledge in the repository).
+  if (opts["no-backgrounds"] === undefined) {
+    const bgs = backgroundEntries(flow, fingerprint, o);
+    entries.push(...bgs);
+    console.error(`tomeshare: backgrounds: ${bgs.length} entries`);
   }
 
   // Collision policy (P09): never ship partial identity.

@@ -57,6 +57,7 @@ export {
   extractCallings,
   extractMultipleCallings,
   assembleCallings,
+  assembleProgression,
   type CallingsResult,
   type ExtractCallingsOpts,
   type MultipleCallingsResult,
@@ -68,6 +69,15 @@ export {
   type ExtractCraftsOpts,
 } from "./lotr-core/crafts.js";
 export { detectRewardTables, type RewardTable } from "./lotr-core/rewards.js";
+export {
+  backgroundEntries,
+  extractBackgrounds,
+  extractBackgroundsFromFlow,
+  parseBackgroundLabels,
+  type BackgroundEntriesOptions,
+  type BackgroundSuggestion,
+  type FlowBackground,
+} from "./lotr-core/backgrounds.js";
 export {
   scanEquipmentTables,
   type DetectedTable,

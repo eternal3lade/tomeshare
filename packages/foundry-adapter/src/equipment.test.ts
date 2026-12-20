@@ -85,7 +85,7 @@ describe("weapon rows map to native weapon Items", () => {
       custom: { enabled: false },
       scaling: { number: 1 },
     });
-    expect(system.price).toEqual({ value: 5, unit: "sp" });
+    expect(system.price).toEqual({ value: 5, denomination: "sp" });
     expect(system.weight).toBe(1);
     expect(system.properties).toEqual(["fin", "lgt", "thr"]);
     expect(system.range).toEqual({ value: 20, long: 60, units: "ft" });
@@ -107,7 +107,12 @@ describe("weapon rows map to native weapon Items", () => {
     );
     const data = result.documents[0]!.data as Record<string, unknown>;
     const system = systemOf(data);
-    expect(system.properties).toEqual(["amm", "hvy"]);
+    expect(system.type.value).toBe("simpleR");
+    expect(system.properties).toEqual(["amm", "hvy", "ver", "two"]);
+    expect(system.damage.versatile).toMatchObject({
+      number: 1,
+      denomination: 10,
+    });
     expect(system.range).toEqual({ value: 150, long: 600, units: "ft" });
     const structured = flagsOf(data).structured as Record<string, unknown>;
     expect(structured.properties).toEqual([
@@ -116,9 +121,7 @@ describe("weapon rows map to native weapon Items", () => {
       "versatile (1d10)",
       "two-handed",
     ]);
-    expect(result.warnings.map((w) => w.code)).toContain(
-      "equipment.property-deferred",
-    );
+    expect(result.warnings).toEqual([]);
   });
 
   it("reports unrecognized property text and never drops it", () => {
@@ -168,8 +171,9 @@ describe("armor rows map to equipment Items only with absolute printed AC (dnd5e
     const data = result.documents[0]!.data as Record<string, unknown>;
     expect(data.type).toBe("equipment");
     const system = systemOf(data);
-    expect(system.armor.value).toBe(12);
-    expect(system.price).toEqual({ value: 20, unit: "gp" });
+    expect(system.armor).toMatchObject({ value: 12, dex: 2 });
+    expect(system.type.value).toBe("medium");
+    expect(system.price).toEqual({ value: 20, denomination: "gp" });
     expect(system.weight).toBe(12);
     const structured = flagsOf(data).structured as Record<string, unknown>;
     expect(structured.acPrinted).toBe("12 + Dex mod. (max 2)");

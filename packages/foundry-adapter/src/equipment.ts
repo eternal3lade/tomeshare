@@ -1,5 +1,10 @@
 import type { EquipmentEntry, Warning } from "@tomeshare/schema";
-import { FLAG_KEY, formatCitation, type DocumentPayload } from "./map.js";
+import {
+  FLAG_KEY,
+  formatCitation,
+  MAPPER_VERSION,
+  type DocumentPayload,
+} from "./map.js";
 
 // P14 equipment mapping. Only verified printed column layouts become native
 // dnd5e Items: weapon rows (DAMAGE column schema) and armor rows whose
@@ -21,6 +26,7 @@ const PROPERTY_KEYS: Record<string, string> = {
   finesse: "fin",
   light: "lgt",
   heavy: "hvy",
+  "two-handed": "two",
   reach: "rch",
   loading: "lod",
   thrown: "thr",
@@ -87,14 +93,17 @@ function parseWeight(burden: string | undefined): {
 }
 
 function parsePrice(price: string | undefined): {
-  system?: { value: number; unit: string };
+  system?: { value: number; denomination: string };
   warning?: string;
 } {
   if (price === undefined || NONE_TOKENS.has(price.trim())) return {};
   const m = PRICE_RE.exec(price.trim());
   if (!m) return { warning: "equipment.price-unparsed" };
   return {
-    system: { value: Number(m[1]), unit: COIN_UNITS[m[2]!.toLowerCase()]! },
+    system: {
+      value: Number(m[1]),
+      denomination: COIN_UNITS[m[2]!.toLowerCase()]!,
+    },
   };
 }
 
@@ -147,6 +156,7 @@ function buildFlags(
   return {
     [FLAG_KEY]: {
       schemaVersion: 1,
+      mapperVersion: MAPPER_VERSION,
       entryId: entry.id,
       bundleId,
       provenance: entry.provenance,
@@ -238,7 +248,7 @@ function mapWeapon(
     // Property keys match the base token before any parenthesized detail
     // (e.g. "ammunition" in "Ammunition (range 150/600)").
     const base = token.split("(")[0]!.trim().toLowerCase();
-    const key = PROPERTY_KEYS[base];
+    const key = versatileMatch ? "ver" : PROPERTY_KEYS[base];
     if (key) properties.push(key);
     else
       warn(
@@ -268,7 +278,18 @@ function mapWeapon(
             source: { custom: formatCitation(entry.provenance) },
             ...(price.system ? { price: price.system } : {}),
             ...(weight.value !== undefined ? { weight: weight.value } : {}),
+            // Preserve the default proficiency tier; thrown alone is not ranged.
+            type: { value: properties.includes("amm") ? "simpleR" : "simpleM" },
             damage: {
+              ...(versatile
+                ? {
+                    versatile: {
+                      number: Number(versatile.split("d")[0]),
+                      denomination: Number(versatile.split("d")[1]),
+                      custom: { enabled: false },
+                    },
+                  }
+                : {}),
               // dnd5e 6.x derives attack/damage rolls from damage.base only
               // (live-probed 6.1.2: flat value/parts are accepted but inert).
               base: {
@@ -354,7 +375,14 @@ function mapArmor(
             // dnd5e 6.x has no "armor" Item type and drops unknown nested
             // shapes; the flat armor.value is the live-verified carrier for
             // an absolute printed AC (probed against dnd5e 6.1.2).
-            armor: { value: Number(ac[1]) },
+            // Map the printed Dexterity rule to the corresponding AC calculation.
+            type: {
+              value: ac[2] ? "medium" : /dex/i.test(acText) ? "light" : "heavy",
+            },
+            armor: {
+              value: Number(ac[1]),
+              dex: ac[2] ? Number(ac[2]) : /dex/i.test(acText) ? null : 0,
+            },
           },
           flags: buildFlags(entry, bundleId, {
             acPrinted: acText,

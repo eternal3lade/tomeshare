@@ -39,23 +39,12 @@ drops unknown nested shapes instead of rejecting them.
   printed range as `system.range:{value, long, units:"ft"}` (v6 renamed the
   normal range to `value`; `{normal, long}` silently drops the normal value).
   The legacy nested `system.weapon.*` object is dropped entirely.
-- **Round-trip verified from real bundle payloads** (mapper → `Item.create` →
-  read-back → delete, live dnd5e 6.1.2): melee weapon
-  (`damage.base` 1d4 bludgeoning, `["lgt"]`, price 1 gp, weight 2 lb), ranged
-  weapon (Great Bow `range {150/600 ft}`, `["amm","hvy"]`), armor
-  (`type:"equipment"`, `armor.value 17`, 20 gp, 60 lb) — all fields persist,
-  zero leftovers. Dry-run import of the full p13-p14 bundle: 220 entries →
-  226 planned documents, no errors.
-- **Armor** → `type:"equipment"` with flat `system.armor:{value}`. v6 has **no
-  `armor` item type** (creating one throws "Invalid … type armor"); its
-  `equipment` type survives and the flat `armor.value` persists. Nested
-  `properties.equip.category` is dropped and is therefore not emitted; the
-  printed AC text, Dex cap, and category stay in
-  `flags.tomeshare.structured`.
+- Silver/copper/gold use `price.denomination` rather than `unit`. Ammo bows use a ranged subtype. The simple proficiency tier remains a default, not a verified source classification.
+- Armor uses `equipment`, with light, medium and heavy AC behavior derived from printed Dexterity rules (`armor.dex` null, cap or zero). See the live acceptance notes below.
 - Unproven rows (relative AC, unparseable damage, gear/service/mount) map to
   Journal references with warning codes — never to guessed Items.
 
-Only unambiguous printed property tokens (fin/lgt/hvy/rch/lod/thr/amm) become
+Only unambiguous printed property tokens (fin/lgt/hvy/rch/lod/thr/amm/two/ver) become
 system keys; all other property text is deferred to structured flags with
 `equipment.property-deferred`.
 
@@ -74,13 +63,8 @@ omitted). Determinism: mapping re-verified byte-identical on a second run
   `p13-p14-20261220`: 220 entries total, 143 equipment).
 - Diagnostics (outside repo): `diagnostics/p14-audit/equipment-{rows-v1,mapping-v1}.*`
 
-## Known gaps
+## Live acceptance — December 20, 2026
 
-- Equipment **category** (armor class, burden class beyond weight) has no
-  verified v6 field; preserved printed in structured flags.
-- Gear/service/mount rows intentionally remain references until a native
-  carrier is verified.
-- Item rolls from an actor (attack → damage activity chain) have not been
-  exercised; the mapping persists all fields v6 derives rolls from, but the
-  playability gate (roll onto a fresh character) remains open until the
-  interactive `tomeshare-dev` session.
+Desktop tomeshare-dev, Foundry 14.371 / dnd5e 6.1.2. The initial import created 226 documents. The corrected module migrated 27 native equipment items, leaving 199 unchanged. Real replay and a later preview after reconnect both returned 226 unchanged, zero creates, updates or protections. Preview counts planned documents rather than subtracting companion items from source entries.
+
+Created a disposable character (Dex 16, Str 10), embedded 29 items via the document API, exercised rollAttack and rollDamage separately without chat or dialogs and checked finite totals on all 19 weapons. The 150/600 ft bow used ranged attack and 1d8 + 3 damage. Base AC 13; light AC 14/15, capped AC 14/15/16, fixed AC 15/16/17. Temporary actor deleted. This does not test sheet clicks, ammo consumption or weapon proficiency assignment. Relative AC, gear, services and mounts remain reference-only.

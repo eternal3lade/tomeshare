@@ -205,7 +205,7 @@ for (const c of claimed) {
 const report = auditCoverage(flow, [...byId.values()]);
 const auditDoc = {
   audit: "p11-coverage",
-  schemaVersion: 1,
+  schemaVersion: 2,
   synthetic: false,
   generatedAt: new Date().toISOString(),
   flowFile: resolve(flowPath),
@@ -238,6 +238,9 @@ const top = Object.entries(report.unclaimed.byClass)
       })),
   }))
   .sort((a, b) => b.chars - a.chars);
+const entryCoverage = Object.entries(report.perEntry)
+  .map(([id, e]) => ({ id, ...e }))
+  .sort((a, b) => b.chars - a.chars || a.id.localeCompare(b.id));
 console.log(
   JSON.stringify(
     {
@@ -250,11 +253,23 @@ console.log(
         claimedBlocks: report.claims.claimedBlocks,
         claimedChars: report.claims.claimedChars,
       },
+      boilerplate: {
+        minEntries: report.boilerplate.minEntries,
+        blocks: report.boilerplate.blocks,
+        chars: report.boilerplate.chars,
+        byFanOut: report.boilerplate.byFanOut,
+      },
       unclaimed: {
         blocks: report.unclaimed.blocks,
         chars: report.unclaimed.chars,
       },
-      multiClaimedCount: report.multiClaimed.length,
+      conflicts: report.multiClaimed.length,
+      entryCoverage: {
+        entriesWithClaims: entryCoverage.filter((e) => e.blocks > 0).length,
+        entriesWithZeroClaims: entryCoverage.filter((e) => e.blocks === 0)
+          .length,
+        top: entryCoverage.slice(0, 15),
+      },
       defects: Object.fromEntries(
         Object.entries(report.defects).map(([c, d]) => [c, d.count]),
       ),

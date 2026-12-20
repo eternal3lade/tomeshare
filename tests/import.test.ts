@@ -96,6 +96,9 @@ it("mounts one importer per GM settings render even when the tab appears after r
 it("writes a heroic culture to its journal and its race companion to the item pack", async () => {
   const data = { ...bundle, entries: [culture] };
   const { item, page, run, notifications } = await setup(data);
+  expect(await run(true)).toMatchObject({
+    actions: { create: 2, protected: 0 },
+  });
   const r1 = (await run()) as { actions: Record<string, number> };
   console.log(
     "DOCS",

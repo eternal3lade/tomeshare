@@ -126,7 +126,9 @@ export function matchLead(s: string, maxWords = 4): string | null {
  * single ALL-CAPS word glued directly to text/terminator (never a bare
  * sentence start like "Consider the…"). Labels handled by the caller.
  */
-function matchAllCapsLead(s: string): { lead: string; rest: string } | null {
+export function matchAllCapsLead(
+  s: string,
+): { lead: string; rest: string } | null {
   const m =
     /^([A-Z][A-Z'’\-]*(?:[ \-][A-Z'’\-]+)+)(?=[.:(]|$|(?=[A-Z][a-z]))/.exec(
       s,
@@ -134,7 +136,13 @@ function matchAllCapsLead(s: string): { lead: string; rest: string } | null {
   if (!m) return null;
   const lead = m[1]!.trim();
   if (/^(SKILL|TOOL|DISTINCTIVE)/.test(lead)) return null;
-  return { lead, rest: s.slice(m[0].length).trim() };
+  return {
+    lead,
+    rest: s
+      .slice(m[0].length)
+      .replace(/^[.:]\s*/, "")
+      .trim(),
+  };
 }
 
 /* ------------------------------ item splitting ------------------------------ */

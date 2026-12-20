@@ -4,11 +4,17 @@
  * Given a flow document (src/flow.ts contract) and the set of entries the
  * pipeline actually claims (by text or by explicit block refs), this computes:
  *
- *  a) which flow blocks are claimed (exact / fuzzy / by-ref),
+ *  a) which flow blocks are claimed (exact / fuzzy / by-ref), each block
+ *     attributed to exactly ONE owner entry — the first claimer in the
+ *     deterministic claim order (entry id ascending),
  *  b) which are NOT claimed, grouped into clusters and classified by layout
  *     role (running header/footer, image-page artifacts, sidebars, table
  *     fragments, entry spillover) with page/half ranges and char counts,
- *  c) blocks claimed by more than one entry (multi-claims),
+ *  c) shared boilerplate: blocks claimed by `boilerplateMinEntries` entries
+ *     or more (running headers, folios, repeated captions). These are
+ *     classified separately and EXCLUDED from entry attribution counts —
+ *     shared boilerplate is never an entry-attribution defect. Two-entry
+ *     collisions stay visible as resolved conflicts (owner = first claimer),
  *  d) text-integrity defects inside claimed entry text (glued words, broken
  *     hyphenation leftovers, doubled spaces, ligature artifacts).
  *
@@ -41,6 +47,9 @@ export type CoverageOptions = {
   /** Relative font size below which unclaimed small text counts as sidebar.
    *  Default 0.95 × half bodySize. */
   sidebarSizeRatio?: number;
+  /** Distinct claiming entries at which a block is reclassified as shared
+   *  boilerplate instead of an entry collision. Default 3. */
+  boilerplateMinEntries?: number;
 };
 
 export type ClaimSource = "exact" | "fuzzy" | "ref";
@@ -77,18 +86,40 @@ export type CoverageReport = {
     chars: number;
     byKind: Record<
       string,
-      { blocks: number; chars: number; claimed: number; claimedChars: number }
+      {
+        blocks: number;
+        chars: number;
+        claimed: number;
+        claimedChars: number;
+        boilerplate: number;
+      }
     >;
   };
   claims: {
     exact: number;
     fuzzy: number;
     ref: number;
+    /** attributed (single-owner) claimed blocks; boilerplate excluded */
     claimedBlocks: number;
     claimedChars: number;
-    /** blockKey → claiming entry ids (all sources merged) */
+    /** blockKey → [ownerEntryId] — every block has exactly one owner */
     byBlock: Record<string, string[]>;
   };
+  /** blocks claimed by >= boilerplateMinEntries entries (shared headers,
+   *  folios, repeated captions): measured separately, never attributed. */
+  boilerplate: {
+    minEntries: number;
+    blocks: number;
+    chars: number;
+    /** fan-out histogram: distinct-claimer count → block count */
+    byFanOut: Record<number, number>;
+    entries: Array<BlockRef & { blockKey: string; fanOut: number }>;
+  };
+  /** per-entry attribution after single-owner resolution */
+  perEntry: Record<
+    string,
+    { blocks: number; chars: number; boilerplateRefs: number }
+  >;
   unclaimed: {
     blocks: number;
     chars: number;
@@ -97,7 +128,11 @@ export type CoverageReport = {
       { blocks: number; chars: number; clusters: UnclaimCluster[] }
     >;
   };
-  multiClaimed: Array<BlockRef & { blockKey: string; entries: string[] }>;
+  /** exactly-two-entry collisions, resolved to an owner (first claimer);
+   *  boilerplate-fan-out blocks are NOT conflicts and never appear here */
+  multiClaimed: Array<
+    BlockRef & { blockKey: string; entries: string[]; owner: string }
+  >;
   defects: Record<
     DefectCode,
     {
@@ -225,6 +260,13 @@ export function auditCoverage(
   const minClaimChars = options.minClaimChars ?? 6;
   const edgeBand = options.edgeBand ?? 0.07;
   const sidebarSizeRatio = options.sidebarSizeRatio ?? 0.95;
+  const boilerMin = options.boilerplateMinEntries ?? 3;
+
+  // deterministic claim order: entry id ascending — the first claimer of a
+  // block is its owner, independent of input order.
+  const orderedEntries = [...entries].sort((a, b) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  );
 
   // ---- index every block -------------------------------------------------
   const ordered = readingOrder(flow);
@@ -238,19 +280,21 @@ export function auditCoverage(
     rawLen.set(key, block.text.length);
   }
 
-  // ---- claims ------------------------------------------------------------
-  const claimsByBlock = new Map<string, Set<string>>();
-  const claimSourceByBlock = new Map<string, ClaimSource>();
+  // ---- claims (candidate: blockKey → entryId → best claim source) --------
+  const claimsByBlock = new Map<string, Map<string, ClaimSource>>();
   const bump = (key: string, entryId: string, source: ClaimSource) => {
-    if (!claimsByBlock.has(key)) claimsByBlock.set(key, new Set());
-    claimsByBlock.get(key)!.add(entryId);
-    const prev = claimSourceByBlock.get(key);
+    let byEntry = claimsByBlock.get(key);
+    if (!byEntry) {
+      byEntry = new Map();
+      claimsByBlock.set(key, byEntry);
+    }
     const rank: Record<ClaimSource, number> = { exact: 2, ref: 1, fuzzy: 0 };
+    const prev = byEntry.get(entryId);
     if (prev === undefined || rank[source] > rank[prev])
-      claimSourceByBlock.set(key, source);
+      byEntry.set(entryId, source);
   };
 
-  for (const entry of entries) {
+  for (const entry of orderedEntries) {
     for (const ref of entry.blockRefs ?? [])
       if (canonical.has(blockKey(ref))) bump(blockKey(ref), entry.id, "ref");
     const texts = (entry.texts ?? [])
@@ -273,6 +317,7 @@ export function auditCoverage(
     }
   }
 
+  // ---- attribution: one owner per block, boilerplate excluded -------------
   const claims = {
     exact: 0,
     fuzzy: 0,
@@ -281,13 +326,56 @@ export function auditCoverage(
     claimedChars: 0,
   };
   const byBlock: Record<string, string[]> = {};
-  for (const [key, owners] of [...claimsByBlock].sort()) {
-    const src = claimSourceByBlock.get(key)!;
-    claims[src] += 1;
+  const perEntry: CoverageReport["perEntry"] = {};
+  const boilerplate: CoverageReport["boilerplate"] = {
+    minEntries: boilerMin,
+    blocks: 0,
+    chars: 0,
+    byFanOut: {},
+    entries: [],
+  };
+  const multiClaimed: CoverageReport["multiClaimed"] = [];
+  const attributedKeys = new Set<string>();
+  const boilerKeys = new Set<string>();
+  const touchEntry = (id: string) =>
+    (perEntry[id] ??= { blocks: 0, chars: 0, boilerplateRefs: 0 });
+
+  for (const [key, byEntry] of [...claimsByBlock].sort()) {
+    const claimants = [...byEntry.keys()].sort();
+    const n = rawLen.get(key)!;
+    if (claimants.length >= boilerMin) {
+      // shared boilerplate: measured, never attributed to an entry
+      boilerplate.blocks += 1;
+      boilerplate.chars += n;
+      boilerplate.byFanOut[claimants.length] =
+        (boilerplate.byFanOut[claimants.length] ?? 0) + 1;
+      boilerplate.entries.push({
+        blockKey: key,
+        ...parseBlockKey(key),
+        fanOut: claimants.length,
+      });
+      boilerKeys.add(key);
+      for (const id of claimants) touchEntry(id).boilerplateRefs += 1;
+      continue;
+    }
+    const owner = claimants[0]!;
+    claims[byEntry.get(owner)!] += 1;
     claims.claimedBlocks += 1;
-    claims.claimedChars += rawLen.get(key)!;
-    byBlock[key] = [...owners].sort();
+    claims.claimedChars += n;
+    byBlock[key] = [owner];
+    attributedKeys.add(key);
+    const slot = touchEntry(owner);
+    slot.blocks += 1;
+    slot.chars += n;
+    if (claimants.length > 1)
+      multiClaimed.push({
+        blockKey: key,
+        ...parseBlockKey(key),
+        entries: claimants,
+        owner,
+      });
   }
+  for (const entry of orderedEntries) touchEntry(entry.id);
 
   // ---- totals per kind ---------------------------------------------------
   const byKind: CoverageReport["totals"]["byKind"] = {};
@@ -301,23 +389,17 @@ export function auditCoverage(
       chars: 0,
       claimed: 0,
       claimedChars: 0,
+      boilerplate: 0,
     });
     slot.blocks += 1;
     slot.chars += n;
-    if (claimsByBlock.has(key)) {
+    if (attributedKeys.has(key)) {
       slot.claimed += 1;
       slot.claimedChars += n;
+    } else if (boilerKeys.has(key)) {
+      slot.boilerplate += 1;
     }
   }
-
-  // ---- multi-claims ------------------------------------------------------
-  const multiClaimed = Object.entries(byBlock)
-    .filter(([, owners]) => owners.length > 1)
-    .map(([key, owners]) => ({
-      blockKey: key,
-      ...parseBlockKey(key),
-      entries: owners,
-    }));
 
   // ---- unclaimed clusters in reading order --------------------------------
   const pageClaimed = new Set<string>();
@@ -337,8 +419,8 @@ export function auditCoverage(
 
   for (const block of ordered) {
     const key = blockKey(block);
-    if (claimsByBlock.has(key)) {
-      flush(); // a claimed block always breaks a gap run
+    if (attributedKeys.has(key) || boilerKeys.has(key)) {
+      flush(); // a claimed block (attributed or boilerplate) breaks a gap run
       continue;
     }
     const page = halfPage.get(`${block.page}:${block.half}`)!;
@@ -401,14 +483,14 @@ export function auditCoverage(
       },
     ]),
   ) as CoverageReport["defects"];
-  for (const entry of [...entries].sort((a, b) => a.id.localeCompare(b.id))) {
-    const perEntry = { ...detectTextDefects("") };
+  for (const entry of orderedEntries) {
+    const tally = { ...detectTextDefects("") };
     for (const t of entry.texts ?? []) {
       const d = detectTextDefects(t);
-      for (const code of Object.keys(perEntry) as DefectCode[])
-        perEntry[code] += d[code];
+      for (const code of Object.keys(tally) as DefectCode[])
+        tally[code] += d[code];
     }
-    for (const [code, count] of Object.entries(perEntry) as Array<
+    for (const [code, count] of Object.entries(tally) as Array<
       [DefectCode, number]
     >) {
       if (count === 0) continue;
@@ -429,6 +511,8 @@ export function auditCoverage(
       byKind,
     },
     claims: { ...claims, byBlock },
+    boilerplate,
+    perEntry,
     unclaimed: { blocks: unclaimedBlocks, chars: unclaimedChars, byClass },
     multiClaimed,
     defects,

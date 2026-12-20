@@ -22,7 +22,7 @@
  * never dropped, never auto-granted.
  */
 import { stableId } from "@tomeshare/core";
-import type { Block, ContentEntry, Warning } from "@tomeshare/schema";
+import type { ContentEntry, Warning } from "@tomeshare/schema";
 import type { FlowBlock, FlowPage } from "../flow.js";
 import { splitBulletItems, toDisplayName } from "../text.js";
 
@@ -81,6 +81,7 @@ export type ExtractedCalling = {
   /** Which noun the book uses for this calling's heads ("titles"/"ways"/...). */
   headSectionKind?: string;
   headChoice?: ExtractedChoice;
+  confirmedChooser?: FeatureItem;
   requirements?: {
     abilityMinimum: string;
     proficienciesGained?: string;
@@ -432,7 +433,7 @@ export function extractCallings(
     });
   }
 
-  const reqs = extractMultipleCallings(flow, wanted).requirements;
+  const reqs = extractMultipleCallings(flow, wanted.map(capWords)).requirements;
 
   const callings: ExtractedCalling[] = starts.map((start) => {
     const name =
@@ -535,6 +536,7 @@ export function extractCallings(
     const rightCells: { y: number; page: number; text: string }[] = [];
     let mergedFirstRow: string | undefined;
     let hasCraftSlots = false;
+    let hasSneakAttack = false;
     for (const s of slice) {
       if (s.b.kind !== "small" || s.b.size >= 9) continue;
       const t = s.b.text;
@@ -551,9 +553,12 @@ export function extractCallings(
         continue;
       }
       if (/^LEVEL\b/.test(t)) continue;
-      const feat = t.match(/^FEATURES\b(?:\s+(CRAFT SLOTS))?\s*(.*)$/i);
+      const feat = t.match(
+        /^FEATURES\b(?:\s+(CRAFT SLOTS|SNEAK ATTACK))?\s*(.*)$/i,
+      );
       if (feat) {
-        if (feat[1]) hasCraftSlots = true;
+        if (feat[1] === "CRAFT SLOTS") hasCraftSlots = true;
+        if (feat[1] === "SNEAK ATTACK") hasSneakAttack = true;
         if (feat[2] && feat[2].trim()) mergedFirstRow = feat[2].trim();
         continue;
       }
@@ -585,6 +590,13 @@ export function extractCallings(
           message: `no features cell paired for level ${row.level}`,
           page: row.page,
         });
+      }
+      if (hasSneakAttack) {
+        const damage = cells.features?.match(/^(.*) (\d+d\d+|-)$/);
+        if (damage) {
+          cells.features = damage[1]!;
+          cells["sneak-attack"] = damage[2]!;
+        }
       }
       if (hasCraftSlots && cells["features"]) {
         const slots = cells["features"].match(/\s(\d{1,2})$/);
@@ -636,10 +648,43 @@ export function extractCallings(
 
       if ((b.kind === "small" && b.size < 9) || b.size < 8.2) continue;
 
+      // Two columns sometimes arrive braided line by line. Never attach
+      // someone else's feature to the active subclass or discard it as a quote.
+      if (
+        b.size === 9 &&
+        (/^SHADOW PATH [A-Z-]+ [A-Z-]+:.*\bAt 1st level/.test(t) ||
+          (region === "heads" &&
+            /\b(?:Starting at|By) 7th level/.test(t) &&
+            (/3rd level/.test(t) ||
+              isQuoteish(t) ||
+              /^[a-z].* [A-Z]{3,} [A-Z]{3,} /.test(t))))
+      ) {
+        local.push({
+          code: "progression.mixed_columns",
+          message: "Interleaved feature text retained for manual review",
+          page: s.page,
+        });
+        const clean = t.match(/\. ([A-Z]+ [A-Z]+) (Starting at 3rd level,.+)$/);
+        introParts.push(clean ? t.slice(0, clean.index! + 1) : t);
+        activeItem = undefined;
+        if (clean && activeHead) {
+          activeItem = {
+            name: displayName(clean[1]!),
+            text: clean[2]!,
+            level: 3,
+            page: s.page,
+          };
+          activeHead.items.push(activeItem);
+        }
+        continue;
+      }
       // epigraphs on the heading page print at 9.5–11pt
       if (
         isQuoteish(t) ||
-        (s.page === start.page && b.size >= 9.5 && b.size < 11)
+        (region !== "heads" &&
+          s.page === start.page &&
+          b.size >= 9.5 &&
+          b.size < 11)
       ) {
         quotes.push(t);
         activeItem = undefined;
@@ -673,7 +718,7 @@ export function extractCallings(
             page: s.page,
           };
           const rest = t.slice(lm[1]!.length).trim();
-          if (rest.length > 20) activeHead.description = rest;
+          if (rest.length > 0) activeHead.description = rest;
           heads.push(activeHead);
           activeItem = undefined;
           continue;
@@ -749,6 +794,8 @@ export function extractCallings(
           (activeItem.text.endsWith("-")
             ? activeItem.text.slice(0, -1)
             : activeItem.text + " ") + t;
+      } else if (region === "heads" && activeHead) {
+        activeHead.description = squash(`${activeHead.description ?? ""} ${t}`);
       } else if (lastGrant && !/[.!?]$/.test(lastGrant.text)) {
         lastGrant.text =
           (lastGrant.text.endsWith("-")
@@ -766,9 +813,28 @@ export function extractCallings(
 
     /* -------- head selection from the printed choose sentence -------- */
     let headChoice: ExtractedChoice | undefined;
-    const chooser = features.find((f) =>
-      /choose\s+[A-Z][A-Za-z'’-]+(\s+or\s+[A-Z][A-Za-z'’-]+)+/i.test(f.text),
-    );
+    // Require the alternatives in one printed choice sentence, not just a
+    // lowercase heading or an unrelated pick earlier in the calling.
+    const confirmed =
+      heads.length >= 2 &&
+      new Set(heads.map((h) => norm(h.name))).size === heads.length
+        ? features.find((f) =>
+            f.text.split(/[.!?]/).some((sentence) => {
+              const pick = sentence.match(/\bchoose\s+(.+?\bor\b.+)/i)?.[1];
+              return (
+                pick &&
+                heads.every((h) =>
+                  ` ${norm(pick)} `.includes(` ${norm(h.name)} `),
+                )
+              );
+            }),
+          )
+        : undefined;
+    const chooser =
+      confirmed ??
+      features.find((f) =>
+        /choose\s+[A-Z][A-Za-z'’-]+(\s+or\s+[A-Z][A-Za-z'’-]+)+/i.test(f.text),
+      );
     if (chooser) {
       const m = chooser.text.match(
         /choose\s+((?:[A-Z][A-Za-z'’-]+)(?:\s+or\s+[A-Z][A-Za-z'’-]+)+)/i,
@@ -784,7 +850,7 @@ export function extractCallings(
         kind: "pick",
         min: 1,
         max: 1,
-        options,
+        options: confirmed ? heads.map((h) => h.name) : options,
         page: chooser.page,
       };
     } else if (heads.length) {
@@ -821,6 +887,7 @@ export function extractCallings(
       heads,
       ...(headSectionKind ? { headSectionKind } : {}),
       ...(headChoice ? { headChoice } : {}),
+      ...(confirmed ? { confirmedChooser: confirmed } : {}),
       ...(requirements ? { requirements: { ...requirements } } : {}),
       warnings: local,
     };
@@ -872,153 +939,373 @@ export function assembleCallings(
     sectionPath,
   });
 
-  return res.callings.map(
-    (c) =>
-      ({
-        id: stableId(o.fingerprint, "class", c.name),
-        kind: "class" as const,
-        name: c.name,
-        body: [
-          ...c.quotes.map((text) => ({ type: "quote" as const, text })),
-          ...(c.intro ? [{ type: "paragraph" as const, text: c.intro }] : []),
-          { type: "heading" as const, level: 2 as const, text: "Requirements" },
-          {
-            type: "definition" as const,
-            term: "Ability Score Minimum",
-            text:
-              c.requirements?.abilityMinimum ??
-              "none printed in the multiple-callings table",
-          },
-          ...(c.requirements?.proficienciesGained
-            ? [
-                {
-                  type: "definition" as const,
-                  term: "Proficiencies Gained",
-                  text: c.requirements.proficienciesGained,
-                },
-              ]
-            : []),
-          {
-            type: "heading" as const,
-            level: 2 as const,
-            text: "Starting Grants",
-          },
-          ...c.fixedGrants.map((g) => ({
-            type: "definition" as const,
-            term: g.label,
-            text: g.text,
-          })),
-          ...c.choices
-            .filter((ch) => ch !== c.headChoice)
-            .map((ch) => ({
+  return res.callings.map<ContentEntry>((c) => ({
+    id: stableId(o.fingerprint, "class", c.name),
+    kind: "class" as const,
+    name: c.name,
+    summary: [],
+    automation: { enabled: false, payload: [] },
+    body: [
+      ...c.quotes.map((text) => ({ type: "quote" as const, text })),
+      ...(c.intro ? [{ type: "paragraph" as const, text: c.intro }] : []),
+      { type: "heading" as const, level: 2 as const, text: "Requirements" },
+      {
+        type: "definition" as const,
+        term: "Ability Score Minimum",
+        text:
+          c.requirements?.abilityMinimum ??
+          "none printed in the multiple-callings table",
+      },
+      ...(c.requirements?.proficienciesGained
+        ? [
+            {
               type: "definition" as const,
-              term: `${ch.source} — choice (preserve as reference instruction)`,
-              text:
-                ch.kind === "pick"
-                  ? `Choose ${ch.min === ch.max ? ch.min : `${ch.min}-${ch.max}`} of: ${ch.options.join(" • ")}`
-                  : (ch.reference ?? ch.options.join(" • ")),
-            })),
-          {
-            type: "heading" as const,
-            level: 2 as const,
-            text: "Level Progression",
-          },
-          {
-            type: "table" as const,
-            header: [
-              "Level",
-              "Proficiency Bonus",
-              "Features",
-              ...(c.progression.some((p) => p.cells["craft-slots"])
-                ? ["Craft Slots"]
-                : []),
-            ],
-            rows: c.progression.map((p) => [
-              { text: `${p.level} (${p.ordinal})` },
-              { text: p.cells["proficiency-bonus"] ?? "" },
-              { text: p.cells["features"] ?? "" },
-              ...(c.progression.some((x) => x.cells["craft-slots"])
-                ? [{ text: p.cells["craft-slots"] ?? "" }]
-                : []),
-            ]),
-          },
-          {
-            type: "heading" as const,
-            level: 2 as const,
-            text: "Calling Features",
-          },
-          ...c.features.map((f) => ({
-            type: "definition" as const,
-            term: f.name,
-            text: f.text,
-          })),
-          ...(c.shadowPath
-            ? [
-                {
-                  type: "heading" as const,
-                  level: 2 as const,
-                  text: "Shadow Path",
-                },
-                {
-                  type: "definition" as const,
-                  term: c.shadowPath.name,
-                  text: c.shadowPath.text,
-                },
-              ]
-            : []),
-          ...(c.heads.length
-            ? [
-                {
-                  type: "heading" as const,
-                  level: 2 as const,
-                  text: `Heads (${c.headSectionKind ?? "options"})`,
-                },
-                ...c.heads.map((h) => ({
-                  type: "definition" as const,
-                  term: h.name,
-                  text: h.items.map((i) => `${i.name}. ${i.text}`).join(" "),
-                })),
-              ]
-            : []),
-        ] as Block[],
-        tags: ["calling", "class", "lotr-core"],
-        progression: c.progression.map((p) => ({
-          level: p.level,
-          cells: p.cells,
+              term: "Proficiencies Gained",
+              text: c.requirements.proficienciesGained,
+            },
+          ]
+        : []),
+      {
+        type: "heading" as const,
+        level: 2 as const,
+        text: "Starting Grants",
+      },
+      ...c.fixedGrants.map((g) => ({
+        type: "definition" as const,
+        term: g.label,
+        text: g.text,
+      })),
+      ...c.choices
+        .filter((ch) => ch !== c.headChoice)
+        .map((ch) => ({
+          type: "definition" as const,
+          term: `${ch.source} — choice (preserve as reference instruction)`,
+          text:
+            ch.kind === "pick"
+              ? `Choose ${ch.min === ch.max ? ch.min : `${ch.min}-${ch.max}`} of: ${ch.options.join(" • ")}`
+              : (ch.reference ?? ch.options.join(" • ")),
         })),
-        subclassOptions: [],
-        ...(c.headChoice
-          ? {
-              choices: {
-                min: c.headChoice.min,
-                max: c.headChoice.max,
-                options: c.headChoice.options.map((name) => ({ name })),
-                note: `printed selection from the ${c.name} description; heads are not inventoried as separate subclass entries (P13 scope)`,
-              },
-            }
-          : {}),
-        links: [
-          ...c.heads.map((h) => ({
-            role: "has-subclass-option",
-            name: h.name,
-            note: h.items.map((i) => i.name).join("; "),
-          })),
-          ...c.choices
-            .filter((ch) => ch !== c.headChoice)
-            .map((ch) => ({
-              role: "has-choice",
-              name: ch.source,
-              note:
-                ch.kind === "pick"
-                  ? `choose ${ch.min === ch.max ? ch.min : `${ch.min}-${ch.max}`} of: ${ch.options.join("; ")}`
-                  : (ch.reference ?? ""),
-            })),
-          ...(c.shadowPath
-            ? [{ role: "has-shadow-path", name: c.shadowPath.name }]
+      {
+        type: "heading" as const,
+        level: 2 as const,
+        text: "Level Progression",
+      },
+      {
+        type: "table" as const,
+        header: [
+          "Level",
+          "Proficiency Bonus",
+          "Features",
+          ...(c.progression.some((p) => p.cells["sneak-attack"])
+            ? ["Sneak Attack"]
+            : []),
+          ...(c.progression.some((p) => p.cells["craft-slots"])
+            ? ["Craft Slots"]
             : []),
         ],
-        provenance: prov(c.pages, ["Callings", c.name]),
-        warnings: c.warnings,
-      }) as unknown as ContentEntry,
-  );
+        rows: c.progression.map((p) => [
+          { text: `${p.level} (${p.ordinal})` },
+          { text: p.cells["proficiency-bonus"] ?? "" },
+          { text: p.cells["features"] ?? "" },
+          ...(c.progression.some((x) => x.cells["sneak-attack"])
+            ? [{ text: p.cells["sneak-attack"] ?? "" }]
+            : []),
+          ...(c.progression.some((x) => x.cells["craft-slots"])
+            ? [{ text: p.cells["craft-slots"] ?? "" }]
+            : []),
+        ]),
+      },
+      {
+        type: "heading" as const,
+        level: 2 as const,
+        text: "Calling Features",
+      },
+      ...c.features.map((f) => ({
+        type: "definition" as const,
+        term: f.name,
+        text: f.text,
+      })),
+      ...(c.shadowPath
+        ? [
+            {
+              type: "heading" as const,
+              level: 2 as const,
+              text: "Shadow Path",
+            },
+            {
+              type: "definition" as const,
+              term: c.shadowPath.name,
+              text: c.shadowPath.text,
+            },
+          ]
+        : []),
+      ...(c.heads.length
+        ? [
+            {
+              type: "heading" as const,
+              level: 2 as const,
+              text: `Heads (${c.headSectionKind ?? "options"})`,
+            },
+            ...c.heads.map((h) => ({
+              type: "definition" as const,
+              term: h.name,
+              text: [
+                h.description,
+                ...h.items.map((i) => `${i.name}. ${i.text}`),
+              ]
+                .filter(Boolean)
+                .join(" "),
+            })),
+          ]
+        : []),
+    ],
+    tags: ["calling", "class", "lotr-core"],
+    progression: c.progression.map((p) => ({
+      level: p.level,
+      cells: p.cells,
+    })),
+    subclassOptions: [],
+    ...(c.headChoice
+      ? {
+          choices: {
+            min: c.headChoice.min,
+            max: c.headChoice.max,
+            options: c.headChoice.options.map((name) => ({ name })),
+            note: `printed selection from the ${c.name} description; heads are not inventoried as separate subclass entries (P13 scope)`,
+          },
+        }
+      : {}),
+    links: [
+      ...c.heads.map((h) => ({
+        role: "has-subclass-option",
+        name: h.name,
+        note: h.items.map((i) => i.name).join("; "),
+      })),
+      ...c.choices
+        .filter((ch) => ch !== c.headChoice)
+        .map((ch) => ({
+          role: "has-choice",
+          name: ch.source,
+          note:
+            ch.kind === "pick"
+              ? `choose ${ch.min === ch.max ? ch.min : `${ch.min}-${ch.max}`} of: ${ch.options.join("; ")}`
+              : (ch.reference ?? ""),
+        })),
+      ...(c.shadowPath
+        ? [{ role: "has-shadow-path", name: c.shadowPath.name }]
+        : []),
+    ],
+    provenance: prov(c.pages, ["Callings", c.name]),
+    warnings: c.warnings,
+  }));
+}
+
+export function assembleProgression(
+  flow: FlowPage[],
+  options: {
+    fingerprint: string;
+    bookTitle?: string;
+    edition?: string;
+    callings?: string[];
+  },
+): ContentEntry[] {
+  const { fingerprint } = options;
+  const result = extractCallings(flow, fingerprint, {
+    callings: options.callings ?? [
+      "Captain",
+      "Champion",
+      "Messenger",
+      "Scholar",
+      "Treasure Hunter",
+      "Warden",
+    ],
+  });
+  const journals = assembleCallings(result, {
+    fingerprint,
+    bookTitle: options.bookTitle ?? "Lord of the Rings Roleplaying",
+    edition: options.edition ?? "1st",
+  });
+  const entries: ContentEntry[] = [];
+  for (const [index, c] of result.callings.entries()) {
+    const cls = journals[index];
+    if (cls?.kind !== "class") throw Error("Missing calling journal");
+    entries.push(cls);
+    cls.links = [];
+    delete cls.choices;
+    const hitDie = c.fixedGrants
+      .find((g) => g.label === "Hit Dice")
+      ?.text.match(/^1?(d(?:6|8|10|12))\b/i)?.[1]
+      ?.toLowerCase();
+    const proficiencies: Record<string, string[]> = {};
+    const categories: Record<string, string> = {
+      Armour: "armor",
+      Armor: "armor",
+      Weapons: "weapons",
+      "Saving Throws": "saves",
+      Tools: "tools",
+      Skills: "skills",
+    };
+    const choices = c.choices.filter((ch) => ch !== c.headChoice);
+    for (const g of c.fixedGrants) {
+      const key = categories[g.label];
+      if (!key || /^none\.?$/i.test(g.text)) continue;
+      if (/\b(?:choose|choice|or)\b/i.test(g.text)) {
+        choices.push({
+          source: g.label,
+          kind: "reference",
+          reference: g.text,
+          min: 0,
+          max: 1,
+          options: [],
+          page: g.page,
+        });
+        continue;
+      }
+      proficiencies[key] = g.text
+        .split(/,\s*(?:and )?| and /)
+        .flatMap((x) =>
+          /^all armou?r$/i.test(x) ? ["light", "medium", "heavy"] : [x],
+        );
+    }
+    const printedMaxLevel = c.progression.reduce(
+      (m, p) => (p.level >= 1 && p.level <= 20 ? Math.max(m, p.level) : m),
+      0,
+    );
+    cls.automation = {
+      enabled: !!hitDie,
+      payload: [
+        { key: "hitDie", value: hitDie },
+        { key: "maxLevel", value: printedMaxLevel || null },
+        { key: "proficiencies", value: proficiencies },
+        { key: "choices", value: choices },
+      ],
+    };
+    if (!hitDie)
+      cls.warnings.push({
+        code: "progression.missing_die",
+        message: "No supported hit die",
+        page: c.headingPage,
+      });
+    // A later scaling mention is not a starting level. Match complete table
+    // labels, excluding alternatives and stripping only printed scaling suffixes.
+    function levelFor(f: FeatureItem, sub: boolean) {
+      const printed = f.text.match(
+        /^(?:(?:Also )?(?:at|starting at|beginning at|by)|when you reach|when you choose this \w+ at) (\d+)(?:st|nd|rd|th|d) level\b/i,
+      );
+      const start = printed ? Number(printed[1]) : undefined;
+      const row = sub
+        ? undefined
+        : c.progression.find((p) =>
+            p.cells.features?.split(/,\s*/).some((x) => {
+              const label = norm(x.replace(/\s*\((?:d?\d+)\)$/i, ""));
+              return label === norm(f.name) || label + "s" === norm(f.name);
+            }),
+          );
+      if (start && row && start !== row.level) return;
+      return row?.level ?? start;
+    }
+    const chooser = c.confirmedChooser;
+    const subclassLevel = chooser && levelFor(chooser, false);
+    const proven =
+      !!subclassLevel &&
+      subclassLevel <= 20 &&
+      !!c.headSectionKind &&
+      c.heads.every((h) => h.items.length > 0);
+    if (c.heads.length && !proven)
+      cls.warnings.push({
+        code: "progression.unconfirmed_heads",
+        message: "Subclass selection not confirmed",
+        page: c.headingPage,
+      });
+    function addFeatures(parent: ContentEntry, items: FeatureItem[]) {
+      const seen = new Map<string, number>();
+      for (const f of items) {
+        const sub = parent.kind === "subclass";
+        const level = levelFor(f, sub);
+        const key = norm(f.name);
+        const n = (seen.get(key) ?? 0) + 1;
+        seen.set(key, n);
+        const id = stableId(fingerprint, "feature", `${parent.id} ${key} ${n}`);
+        const feature: ContentEntry = {
+          id,
+          kind: "feature",
+          name: f.name,
+          summary: [],
+          body: [{ type: "paragraph", text: f.text }],
+          tags: ["feature", c.name],
+          links: [],
+          warnings: [],
+          automation: { enabled: false, payload: [] },
+          provenance: {
+            book: parent.provenance.book,
+            pages: [{ start: f.page }],
+            sectionPath: [...parent.provenance.sectionPath, f.name],
+          },
+          featureOf: {
+            classRef: parent.kind === "subclass" ? parent.classRef : parent.id,
+            ...(sub ? { subclassRef: parent.id } : {}),
+          },
+        };
+        entries.push(feature);
+        // A virtue is a pick, not a fixed feat. Keep it as a reference.
+        if (
+          !level ||
+          level > 20 ||
+          (sub && level < (subclassLevel ?? 1)) ||
+          key === "virtue"
+        ) {
+          parent.links.push({ role: "mentions", target: id, name: f.name });
+          parent.warnings.push({
+            code: "progression.manual_feature",
+            message: `Manual selection or uncertain level: ${f.name}`,
+            page: f.page,
+          });
+          continue;
+        }
+        feature.featureOf = { ...feature.featureOf, level };
+        parent.links.push({
+          role: "grants-feature",
+          target: id,
+          name: f.name,
+          note: String(level),
+        });
+      }
+    }
+    addFeatures(cls, c.features);
+    if (!proven) continue;
+    cls.automation.payload.push({ key: "subclassLevel", value: subclassLevel });
+    cls.choices = { min: 1, max: 1, options: [] };
+    for (const h of c.heads) {
+      const id = stableId(fingerprint, "subclass", `${cls.id} ${h.name}`);
+      cls.subclassOptions.push(id);
+      cls.choices.options.push({ name: h.name, target: id });
+      cls.links.push({ role: "has-subclass-option", name: h.name, target: id });
+      const sub: ContentEntry = {
+        kind: "subclass",
+        id,
+        classRef: cls.id,
+        name: h.name,
+        summary: [],
+        body: [],
+        tags: ["subclass", c.name],
+        automation: { enabled: false, payload: [] },
+        links: [],
+        warnings: [],
+        provenance: {
+          book: cls.provenance.book,
+          pages: [...new Set([h.page, ...h.items.map((i) => i.page)])].map(
+            (start) => ({ start }),
+          ),
+          sectionPath: [...cls.provenance.sectionPath, h.name],
+        },
+      };
+      if (h.description)
+        sub.body.push({ type: "paragraph", text: h.description });
+      for (const i of h.items)
+        sub.body.push({ type: "definition", term: i.name, text: i.text });
+      entries.push(sub);
+      addFeatures(sub, h.items);
+    }
+  }
+  return entries;
 }
