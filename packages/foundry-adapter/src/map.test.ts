@@ -6,9 +6,12 @@ import {
 } from "@tomeshare/schema";
 import {
   FLAG_KEY,
+  type TomeshareFlags,
   formatCitation,
+  mapEntries,
   mapEntry,
   planImport,
+  planIndex,
   sanitizeHtml,
 } from "./index.js";
 
@@ -333,6 +336,124 @@ describe("sanitizeHtml allowlist", () => {
     expect(sanitizeHtml("<img src=x onerror=alert(1)>")).toBe(
       "&lt;img src=x onerror=alert(1)&gt;",
     );
+  });
+});
+
+function cultureEntry(extra = {}) {
+  return entry({
+    ...feature,
+    id: "1234567890abcdef",
+    kind: "background",
+    name: "Cloud Folk",
+    tags: ["heroic-culture"],
+    skillProficiencies: ["Arcana"],
+    toolProficiencies: [],
+    body: [
+      { type: "heading", text: "Cultural Traits", level: 2 },
+      { type: "definition", term: "Size", text: "Your size is Small." },
+      {
+        type: "definition",
+        term: "Speed",
+        text: "Your base walking speed is 20 feet.",
+      },
+    ],
+    ...extra,
+  });
+}
+
+describe("heroic-culture companion items", () => {
+  it("plans a race item next to the culture journal", () => {
+    const e = cultureEntry();
+    const plan = planImport(
+      {
+        bundleId: "b".repeat(16),
+        entries: [e],
+        hashes: new Map([[e.id, "d".repeat(64)]]),
+      },
+      [],
+    );
+    expect(plan.create.map((p) => p.documentType).sort()).toEqual([
+      "Item",
+      "JournalEntry",
+    ]);
+    const item = plan.create.find((p) => p.documentType === "Item")!;
+    expect((item.data as any).type).toBe("race");
+    expect((item.data as any).flags[FLAG_KEY].entryId).toBe(`${e.id}:culture`);
+    expect(mapEntry(e, "b".repeat(16))!.documentType).toBe("JournalEntry");
+  });
+  it("keeps companion identity separate from the journal identity", () => {
+    const docs = mapEntries(cultureEntry(), "b".repeat(16));
+    expect(docs).toHaveLength(2);
+    expect(docs[0].data.flags).not.toBe(docs[1].data.flags);
+    const journalFlags = docs[0].data.flags as Record<string, TomeshareFlags>;
+    journalFlags[FLAG_KEY]!.contentHash = "f".repeat(64);
+    expect(
+      (docs[1].data.flags as Record<string, TomeshareFlags>)[FLAG_KEY]
+        .contentHash,
+    ).toBeUndefined();
+  });
+  it("limits a per-pack plan to that document type", () => {
+    const e = cultureEntry();
+    const bundle = {
+      bundleId: "b".repeat(16),
+      entries: [e],
+      hashes: new Map([[e.id, "d".repeat(64)]]),
+    };
+    const items = planImport(bundle, [], { documentType: "Item" });
+    expect(items.create.map((p) => p.documentType)).toEqual(["Item"]);
+    expect(items.skip).toEqual([]);
+  });
+  it("indexes companions under the culture id and updates them in place", () => {
+    const e = cultureEntry();
+    const plan = planImport(
+      {
+        bundleId: "b".repeat(16),
+        entries: [e],
+        hashes: new Map([[e.id, "d".repeat(64)]]),
+      },
+      [],
+    );
+    expect(planIndex(plan.create)).toEqual({
+      [e.id]: [e.id, `${e.id}:culture`],
+    });
+    const existing = plan.create.map((p) => ({
+      _id: p.documentType === "Item" ? "item-id" : "journal-id",
+      liveHash: "d".repeat(64),
+      flags: {
+        [FLAG_KEY]: {
+          entryId: (p.data as any).flags[FLAG_KEY].entryId,
+          bundleId: "b".repeat(16),
+          contentHash: "d".repeat(64),
+          baselineHash: "d".repeat(64),
+        },
+      },
+    }));
+    const again = planImport(
+      {
+        bundleId: "b".repeat(16),
+        entries: [e],
+        hashes: new Map([[e.id, "d".repeat(64)]]),
+      },
+      existing,
+    );
+    expect(again.skip.every((s) => s.reason === "unchanged")).toBe(true);
+    expect(planIndex(again.update)).toEqual({});
+    const changed = {
+      ...e,
+      body: [...e.body, { type: "paragraph", text: "Extra grant." } as never],
+    };
+    const upd = planImport(
+      {
+        bundleId: "b".repeat(16),
+        entries: [changed],
+        hashes: new Map([[changed.id, "e".repeat(64)]]),
+      },
+      existing,
+    );
+    expect(upd.update.map((u) => u._id).sort()).toEqual([
+      "item-id",
+      "journal-id",
+    ]);
   });
 });
 

@@ -14,6 +14,22 @@ export {
   toDisplayName,
 } from "./text.js";
 export {
+  alphaFold,
+  auditCoverage,
+  blockKey,
+  classifyLayout,
+  detectTextDefects,
+  normalizeText,
+  type BlockRef,
+  type ClaimedEntry,
+  type ClaimSource,
+  type CoverageOptions,
+  type CoverageReport,
+  type DefectCode,
+  type LayoutClass,
+  type UnclaimCluster,
+} from "./coverage.js";
+export {
   extractCommonVirtues,
   type ExtractedVirtue,
   type ExtractResult,

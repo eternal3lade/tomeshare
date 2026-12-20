@@ -10,10 +10,13 @@ export { blocksToHtml } from "./render.js";
 export {
   FLAG_KEY,
   planImport,
+  planIndex,
   mapEntry,
+  mapEntries,
   formatCitation,
   type DocumentPayload,
   type ExistingDoc,
   type ImportPlan,
   type TomeshareFlags,
 } from "./map.js";
+export { mapCulture, type CultureOptions } from "./culture.js";

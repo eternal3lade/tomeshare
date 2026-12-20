@@ -8,7 +8,12 @@
  */
 import { bindChildren, digest, snapshot, stamp } from "./revisions.js";
 import { validateBundle, validateManifest } from "@tomeshare/schema";
-import { escapeHtml, FLAG_KEY, planImport } from "@tomeshare/foundry-adapter";
+import {
+  escapeHtml,
+  FLAG_KEY,
+  mapEntries,
+  planImport,
+} from "@tomeshare/foundry-adapter";
 
 const BUNDLE_DIR = "modules/tomeshare-import/bundles";
 
@@ -224,10 +229,14 @@ async function runImport(file, packId, opts = {}) {
     for (const entry of bundle.entries) {
       if (ids.has(entry.id)) throw new Error("duplicate entry id");
       ids.add(entry.id);
-      const type = kindToDocType(entry.kind);
-      if (!type) throw new Error("unsupported entry kind");
-      if (!groups.has(type)) groups.set(type, []);
-      groups.get(type).push(entry);
+      const types = [
+        ...new Set(mapEntries(entry, "").map((p) => p.documentType)),
+      ];
+      if (!types.length) throw new Error("unsupported entry kind");
+      for (const type of types) {
+        if (!groups.has(type)) groups.set(type, []);
+        groups.get(type).push(entry);
+      }
     }
     // Resolve every destination before creating packs or writing documents.
     const packs = game.packs.filter((p) => p.metadata.packageType === "world");
@@ -246,7 +255,9 @@ async function runImport(file, packId, opts = {}) {
       );
       const prior = await Promise.all(
         existing
-          .filter((d) => hashes.has(d.flags?.[FLAG_KEY]?.entryId))
+          .filter((d) =>
+            hashes.has((d.flags?.[FLAG_KEY]?.entryId ?? "").split(":")[0]),
+          )
           .map(async (d) => ({
             _id: d.id,
             flags: d.flags,
@@ -256,6 +267,7 @@ async function runImport(file, packId, opts = {}) {
       const plan = planImport(
         { bundleId: bundle.bundleId, entries, hashes },
         prior,
+        { documentType: type },
       );
       const DocumentClass = await getDocumentClass(type);
       jobs.push({
@@ -351,11 +363,11 @@ async function runImport(file, packId, opts = {}) {
       let mismatch = false;
       for (const doc of after) {
         const f = doc.flags?.[FLAG_KEY];
-        if (!f || protectedIds.has(f.entryId) || !hashes.has(f.entryId))
-          continue;
+        const base = (f?.entryId ?? "").split(":")[0];
+        if (!f || protectedIds.has(f.entryId) || !hashes.has(base)) continue;
         if (
           verified.has(f.entryId) ||
-          f.contentHash !== hashes.get(f.entryId) ||
+          f.contentHash !== hashes.get(base) ||
           f.baselineHash !== (await snapshot(doc))
         )
           mismatch = true;
@@ -398,25 +410,6 @@ function stripId(data) {
   const { _id, ...rest } = data;
   void _id;
   return rest;
-}
-
-function kindToDocType(kind) {
-  switch (kind) {
-    case "feature":
-      return "Item";
-    case "journal":
-    case "species":
-    case "class":
-    case "subclass":
-    case "background":
-      return "JournalEntry";
-    case "table":
-      return "RollTable";
-    case "adversary":
-      return "Actor";
-    default:
-      return null;
-  }
 }
 
 let _classCache = {};

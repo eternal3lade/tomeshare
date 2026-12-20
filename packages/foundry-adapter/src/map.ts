@@ -7,6 +7,7 @@
 import type { Block, ContentEntry, Provenance } from "@tomeshare/schema";
 import { sanitizeHtml } from "./html.js";
 import { adversaryAttackItems } from "./adversary-attacks.js";
+import { mapCulture } from "./culture.js";
 import { blocksToHtml } from "./render.js";
 
 /** Flag namespace carrying round-trip identity inside Foundry documents. */
@@ -412,6 +413,43 @@ export type ImportPlan = {
 };
 
 /**
+ * Every document an entry produces. Heroic cultures keep their journal (P06)
+ * and additionally get a native race companion item (P12 playtest); a
+ * companion is identified by `${entryId}:culture`, so it round-trips with the
+ * same identity, hashing and edit-protection rules as any other document.
+ */
+export function mapEntries(
+  entry: ContentEntry,
+  bundleId: string,
+): DocumentPayload[] {
+  const primary = mapEntry(entry, bundleId);
+  if (!primary) return [];
+  // Documents may share identity NAMESPACE but never the same flags object:
+  // the importer stamps each document independently.
+  const docs = [primary];
+  const companion = mapCulture(entry, bundleId);
+  if (companion)
+    docs.push(structuredClone(companion) as unknown as DocumentPayload);
+  return docs;
+}
+
+/** Entry id → every document id (primary first) planned for that entry. */
+export function planIndex(payloads: { data: Record<string, unknown> }[]) {
+  const index: Record<string, string[]> = {};
+  for (const p of payloads) {
+    const entryId = (
+      (p.data.flags as Record<string, TomeshareFlags>)[
+        FLAG_KEY
+      ] as TomeshareFlags
+    ).entryId.split(":")[0]!;
+    const id = (p.data.flags as Record<string, TomeshareFlags>)[FLAG_KEY]!
+      .entryId;
+    (index[entryId] ??= []).push(id);
+  }
+  return index;
+}
+
+/**
  * Duplicate-safe plan: identity is `flags.tomeshare.entryId` (a stable id,
  * DL-005). Only refresh content against a verified unmodified baseline.
  */
@@ -422,6 +460,7 @@ export function planImport(
     hashes: ReadonlyMap<string, string>;
   },
   existing: ExistingDoc[],
+  options: { documentType?: DocumentPayload["documentType"] } = {},
 ): ImportPlan {
   const ambiguous = new Set<string>();
   const byEntryId = new Map<string, ExistingDoc>();
@@ -438,38 +477,49 @@ export function planImport(
       continue;
     }
     seen.add(entry.id);
-    const payload = mapEntry(entry, bundle.bundleId);
-    if (!payload) {
+    const payloads = mapEntries(entry, bundle.bundleId);
+    if (!payloads.length) {
       plan.skip.push({ entryId: entry.id, reason: "unsupported_kind" });
       continue;
     }
     const contentHash = bundle.hashes.get(entry.id);
     if (!contentHash || !/^[a-f0-9]{64}$/.test(contentHash))
       throw new Error("missing source digest");
-    const flags = (payload.data.flags as Record<string, TomeshareFlags>)[
+    for (const payload of payloads) {
+      if (options.documentType && payload.documentType !== options.documentType)
+        continue;
+      const flags = (payload.data.flags as Record<string, TomeshareFlags>)[
+        FLAG_KEY
+      ]!;
+      flags.contentHash = contentHash;
+      flags.baselineHash = null;
+      planPayload(payload, contentHash);
+    }
+  }
+  return plan;
+
+  function planPayload(payload: DocumentPayload, contentHash: string): void {
+    const entryId = (payload.data.flags as Record<string, TomeshareFlags>)[
       FLAG_KEY
-    ]!;
-    flags.contentHash = contentHash;
-    flags.baselineHash = null;
-    const prev = byEntryId.get(entry.id);
+    ]!.entryId;
+    const prev = byEntryId.get(entryId);
     if (!prev) {
       plan.create.push(payload);
-      continue;
+      return;
     }
     const prior = prev.flags?.[FLAG_KEY];
-    if (ambiguous.has(entry.id))
-      plan.skip.push({ entryId: entry.id, reason: "ambiguous" });
+    if (ambiguous.has(entryId))
+      plan.skip.push({ entryId, reason: "ambiguous" });
     else if (
       !prior?.baselineHash ||
       !prior.contentHash ||
       !/^[a-f0-9]{64}$/.test(prior.contentHash)
     )
-      plan.skip.push({ entryId: entry.id, reason: "no_baseline" });
+      plan.skip.push({ entryId, reason: "no_baseline" });
     else if (prior.baselineHash !== prev.liveHash)
-      plan.skip.push({ entryId: entry.id, reason: "local_edit" });
+      plan.skip.push({ entryId, reason: "local_edit" });
     else if (prior.contentHash === contentHash)
-      plan.skip.push({ entryId: entry.id, reason: "unchanged" });
+      plan.skip.push({ entryId, reason: "unchanged" });
     else plan.update.push({ ...payload, _id: prev._id });
   }
-  return plan;
 }

@@ -8,6 +8,25 @@ const feature = {
   body: [{ type: "paragraph", text: "Sample" }],
 };
 const journal = { ...feature, kind: "journal", id: "2".repeat(16) };
+const culture = {
+  ...feature,
+  kind: "background",
+  id: "4".repeat(16),
+  tags: ["heroic-culture"],
+  skillProficiencies: ["Arcana"],
+  toolProficiencies: [],
+  features: [],
+  relationships: [],
+  body: [
+    { type: "heading", text: "Cultural Traits", level: 2 },
+    { type: "definition", term: "Size", text: "Your size is Small." },
+    {
+      type: "definition",
+      term: "Speed",
+      text: "Your base walking speed is 20 feet.",
+    },
+  ],
+};
 const bundle = {
   synthetic: true,
   schemaVersion: 1,
@@ -73,6 +92,34 @@ it("mounts one importer per GM settings render even when the tab appears after r
   user.isGM = false;
   render();
   expect(buttons).toHaveLength(0);
+});
+it("writes a heroic culture to its journal and its race companion to the item pack", async () => {
+  const data = { ...bundle, entries: [culture] };
+  const { item, page, run, notifications } = await setup(data);
+  const r1 = (await run()) as { actions: Record<string, number> };
+  console.log(
+    "DOCS",
+    JSON.stringify({
+      j: (await page.getDocuments()).map((d) => d.flags?.tomeshare),
+      i: (await item.getDocuments()).map((d) => d.flags?.tomeshare),
+    }),
+  );
+  expect(notifications.warn.mock.calls).toEqual([]);
+  expect(notifications.error.mock.calls).toEqual([]);
+  expect(r1.actions.create).toBe(2);
+  expect(page.importDocument).toHaveBeenCalledTimes(1);
+  expect(item.importDocument).toHaveBeenCalledTimes(1);
+  expect((await item.getDocuments())[0].flags.tomeshare.entryId).toBe(
+    `${culture.id}:culture`,
+  );
+  const r2 = (await run()) as { actions: Record<string, number> };
+  expect(r2.actions).toMatchObject({ create: 0, update: 0, unchanged: 2 });
+  expect(item.importDocument).toHaveBeenCalledTimes(1);
+  expect(
+    notifications.info.mock.calls.some((c) =>
+      String(c[0]).includes("verification mismatch"),
+    ),
+  ).toBe(false);
 });
 it("shows persistent preview results with destinations without writing", async () => {
   const { item, page } = await setup();
