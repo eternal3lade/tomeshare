@@ -224,6 +224,12 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
   });
   const payload = mapEntry(adv, "b".repeat(16))!;
 
+  it("gives attacks stable IDs distinct from traits", () => {
+    const items = payload.data.items as { _id: string }[];
+    expect(items[1]?._id).toMatch(/^[a-zA-Z0-9]{16}$/);
+    expect(items[1]?._id).not.toBe(items[0]?._id);
+    expect(mapEntry(adv, "b".repeat(16))!.data.items).toEqual(items);
+  });
   it("maps ability scores with modifiers", () => {
     expect(payload.documentType).toBe("Actor");
     const sys = (payload.data as any).system;
@@ -398,12 +404,19 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
   }
 
   it("bumps the mapper version so stale payloads re-upload", () => {
-    expect(MAPPER_VERSION).toBe("1.7");
+    expect(MAPPER_VERSION).toBe("1.8");
   });
 
   it("maps damage resistances to native traits.dr with template-valid values only", () => {
     const dr = d().system.traits.dr;
-    expect(dr.value).toEqual(["bludgeoning", "piercing", "slashing"]);
+    expect(dr.value).toEqual([]);
+    expect(
+      npc({ damage_resistances: "fire, cold; piercing and slashing from iron" })
+        .traits.dr.value,
+    ).toEqual(["cold", "fire"]);
+    expect(
+      npc({ condition_immunities: "paralysed, stunned" }).traits.ci.value,
+    ).toEqual(["paralyzed", "stunned"]);
     expect(dr.custom).toBe("");
     expect(dr.bypasses).toEqual([]);
     // Nothing matched for vulnerabilities/immunities → native fields absent.
@@ -427,6 +440,9 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     expect(bio).toContain("Proficiency Bonus.</strong> +2");
   });
 
+  it("maps printed creature size", () => {
+    expect(npc({ creature_type: "Large beast" }).traits.size).toBe("lg");
+  });
   it("reads details.cr from stats.challenge_rating", () => {
     expect(d().system.details.cr).toBe(4);
     expect(

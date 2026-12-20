@@ -50,12 +50,17 @@ export function bindChildren(doc, delta) {
       oldByIdentity.set(identity, child._id);
     }
     const seen = new Set();
+    const reservedIds = new Set(oldIds);
     for (const child of next) {
       const identity = identityOf(child);
       if (!identity || seen.has(identity)) return false;
       seen.add(identity);
       const priorId = oldByIdentity.get(identity);
       if (priorId) child._id = priorId;
+      else if (child._id) {
+        if (reservedIds.has(child._id)) return false;
+        reservedIds.add(child._id);
+      }
     }
     for (const identity of oldByIdentity.keys())
       if (!seen.has(identity)) return false;

@@ -356,6 +356,18 @@ it("binds existing children and accepts purely additive children", async () => {
   expect(next[0]).toMatchObject({ _id: "keep1234" });
   expect(next[1]).not.toHaveProperty("_id");
 });
+it("rejects new children that reuse retained IDs", async () => {
+  const { bindChildren } =
+    await import("../apps/foundry-module/src/revisions.js");
+  const doc = {
+    toObject: () => ({ items: [{ name: "Kept", _id: "existing" }] }),
+  };
+  expect(
+    bindChildren(doc, {
+      items: [{ name: "New", _id: "existing" }, { name: "Kept" }],
+    }),
+  ).toBe(false);
+});
 it("protects a removed child even when others remain", async () => {
   const { bindChildren } =
     await import("../apps/foundry-module/src/revisions.js");

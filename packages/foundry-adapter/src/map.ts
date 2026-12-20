@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.7";
+export const MAPPER_VERSION = "1.8";
 
 export type TomeshareFlags = {
   contentHash?: string;
@@ -312,13 +312,20 @@ const CONDITION_TYPES = new Set([
   "unconscious",
 ]);
 
-/** Extract only config-valid trait keys from a printed immunity/resistance
- * line ("bludgeoning, piercing, and slashing from nonmagical attacks"). */
+/** A trailing restriction can qualify an entire comma list. Only automate
+ * complete, unconditional clauses; keep everything else in the biography. */
 function traitValues(raw: string | undefined, choices: Set<string>): string[] {
   if (!raw) return [];
   const found = new Set<string>();
-  for (const word of raw.toLowerCase().split(/[^a-z]+/))
-    if (choices.has(word)) found.add(word);
+  for (const clause of raw.toLowerCase().split(";")) {
+    const words = clause
+      .trim()
+      .replace(/\.$/, "")
+      .replace(/\bparalysed\b/g, "paralyzed")
+      .split(/\s*,\s*(?:and\s+)?|\s+and\s+/);
+    if (words.every((word) => choices.has(word)))
+      for (const word of words) found.add(word);
+  }
   return [...found].sort();
 }
 
@@ -385,16 +392,26 @@ function mapAdversary(
   // Native dnd5e traits: only config-valid keys enter these fields; the raw
   // printed lines remain in the biography and flags.structured.stats.
   const nativeTraits: Record<string, unknown> = {};
+  const sizes = new Map([
+    ["Small", "sm"],
+    ["Medium", "med"],
+    ["Large", "lg"],
+    ["Huge", "huge"],
+  ]);
+  const size = sizes.get(stats["creature_type"]?.split(/\s+/)[0] ?? "");
+  if (size) nativeTraits.size = size;
   for (const [field, statKey] of [
     ["dr", "damage_resistances"],
     ["di", "damage_immunities"],
     ["dv", "damage_vulnerabilities"],
   ] as const) {
     const value = traitValues(stats[statKey], DAMAGE_TYPES);
-    if (value.length) nativeTraits[field] = { value, custom: "", bypasses: [] };
+    if (stats[statKey])
+      nativeTraits[field] = { value, custom: "", bypasses: [] };
   }
   const ci = traitValues(stats["condition_immunities"], CONDITION_TYPES);
-  if (ci.length) nativeTraits.ci = { value: ci, custom: "" };
+  if (stats["condition_immunities"])
+    nativeTraits.ci = { value: ci, custom: "" };
 
   // biography: full readable stat block (prose + every parsed line)
   const bio: Block[] = [...entry.body];
@@ -472,7 +489,10 @@ function mapAdversary(
       },
       items: [
         ...items,
-        ...entry.attacks.flatMap(adversaryAttackItems),
+        ...entry.attacks.flatMap(adversaryAttackItems).map((item, index) => ({
+          ...item,
+          _id: itemId("attack", index, item.name),
+        })),
         ...entry.reactions.map((r, i) => feat("reaction", i, r)),
       ],
       flags: baseFlags,
