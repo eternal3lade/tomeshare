@@ -270,11 +270,11 @@ function parseStats(t: string): Record<string, string> {
   const skills = grab(t, "SKILLS", STAT_STOPS);
   if (skills) stats["skills"] = skills;
   const vulnerabilities = grab(t, "DAMAGE VULNERABILITIES", STAT_STOPS);
-  if (vulnerabilities) stats["danger_vulnerabilities"] = vulnerabilities;
+  if (vulnerabilities) stats["damage_vulnerabilities"] = vulnerabilities;
   const resistances = grab(t, "DAMAGE RESISTANCES", STAT_STOPS);
-  if (resistances) stats["danger_resistances"] = resistances;
+  if (resistances) stats["damage_resistances"] = resistances;
   const immunities = grab(t, "DAMAGE IMMUNITIES", STAT_STOPS);
-  if (immunities) stats["danger_immunities"] = immunities;
+  if (immunities) stats["damage_immunities"] = immunities;
   const conditionImmunities = grab(t, "CONDITION IMMUNITIES", STAT_STOPS);
   if (conditionImmunities) stats["condition_immunities"] = conditionImmunities;
   const senses = grab(t, "SENSES", STAT_STOPS);

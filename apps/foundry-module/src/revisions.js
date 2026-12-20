@@ -25,31 +25,40 @@ export function snapshot(doc) {
   return digest(data);
 }
 // Foundry appends children without IDs. Never infer a structural merge.
+// Existing children must survive with their IDs (bind by identity); removing
+// or renaming one is ambiguous and protected. Additive children are fine.
 export function bindChildren(doc, delta) {
   const prior = doc.toObject();
   for (const key of ["pages", "items", "results"]) {
     const next = delta[key];
     if (!next) continue;
-    const old = prior[key];
-    if (!old || old.length !== next.length) return false;
-    const seen = new Set();
-    const ids = new Set();
-    for (const [i, child] of next.entries()) {
-      const identity =
-        key === "results" ? JSON.stringify(child.range) : child.name;
+    const old = prior[key] ?? [];
+    const identityOf = (child) =>
+      key === "results" ? JSON.stringify(child.range) : child.name;
+    const oldIds = new Set();
+    const oldByIdentity = new Map();
+    for (const child of old) {
+      const identity = identityOf(child);
       if (
-        !old[i]?._id ||
-        ids.has(old[i]._id) ||
+        !child._id ||
         !identity ||
-        seen.has(identity) ||
-        identity !==
-          (key === "results" ? JSON.stringify(old[i].range) : old[i].name)
+        oldByIdentity.has(identity) ||
+        oldIds.has(child._id)
       )
         return false;
-      seen.add(identity);
-      ids.add(old[i]._id);
-      child._id = old[i]._id;
+      oldIds.add(child._id);
+      oldByIdentity.set(identity, child._id);
     }
+    const seen = new Set();
+    for (const child of next) {
+      const identity = identityOf(child);
+      if (!identity || seen.has(identity)) return false;
+      seen.add(identity);
+      const priorId = oldByIdentity.get(identity);
+      if (priorId) child._id = priorId;
+    }
+    for (const identity of oldByIdentity.keys())
+      if (!seen.has(identity)) return false;
   }
   return true;
 }

@@ -288,7 +288,7 @@ describe("extractAdversaries", () => {
       speed: "40 ft.",
       saving_throws: "Str +8, Con +8",
       skills: "Intimidation +4",
-      danger_resistances:
+      damage_resistances:
         "poison; bludgeoning, piercing, and slashing from non-magical weapons",
       condition_immunities: "poisoned",
       senses: "darkvision 120 ft., passive Perception 9",
@@ -363,8 +363,8 @@ describe("extractAdversaries", () => {
       hit_points: "22 (4d8 + 4)",
       speed: "30 ft.",
       skills: "Intimidation +0, Stealth +4",
-      danger_resistances: "necrotic",
-      danger_immunities: "poison",
+      damage_resistances: "necrotic",
+      damage_immunities: "poison",
       condition_immunities: "charmed, exhaustion, poisoned",
       languages: "Westron",
       challenge: "1/2 (100 XP, proficiency bonus +2)",

@@ -345,6 +345,30 @@ it("rejects duplicate embedded IDs even when names are unique", async () => {
   };
   expect(bindChildren(doc, { items })).toBe(false);
 });
+it("binds existing children and accepts purely additive children", async () => {
+  const { bindChildren } =
+    await import("../apps/foundry-module/src/revisions.js");
+  const doc = {
+    toObject: () => ({ items: [{ name: "Trait", _id: "keep1234" }] }),
+  };
+  const next = [{ name: "Trait" }, { name: "New Attack" }];
+  expect(bindChildren(doc, { items: next })).toBe(true);
+  expect(next[0]).toMatchObject({ _id: "keep1234" });
+  expect(next[1]).not.toHaveProperty("_id");
+});
+it("protects a removed child even when others remain", async () => {
+  const { bindChildren } =
+    await import("../apps/foundry-module/src/revisions.js");
+  const doc = {
+    toObject: () => ({
+      items: [
+        { name: "Trait", _id: "a1" },
+        { name: "Gone", _id: "b2" },
+      ],
+    }),
+  };
+  expect(bindChildren(doc, { items: [{ name: "Trait" }] })).toBe(false);
+});
 it.each(["fingerprint", "title", "edition", "digest", "valid"])(
   "preflights final chunk before writes: %s",
   async (field) => {
