@@ -12,6 +12,7 @@ import { adversaryAttackItems } from "./adversary-attacks.js";
 import { mapCulture } from "./culture.js";
 import { mapEquipmentEntry } from "./equipment.js";
 import { blocksToHtml } from "./render.js";
+import { advancementNodeId } from "./progression.js";
 
 /** Flag namespace carrying round-trip identity inside Foundry documents. */
 export const FLAG_KEY = "tomeshare" as const;
@@ -22,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.6";
+export const MAPPER_VERSION = "1.7";
 
 export type TomeshareFlags = {
   contentHash?: string;
@@ -261,6 +262,66 @@ const label = (key: string): string =>
     .map((w) => w[0]!.toUpperCase() + w.slice(1))
     .join(" ");
 
+// dnd5e 6.1.2 CONFIG.DND5E.damageTypes / CONFIG.DND5E.conditionTypes,
+// verified against the live system (dnd5e.mjs). 6.x has no template.json:
+// TraitsField defines system.traits.{dr,di,dv} = {value,custom,bypasses}
+// and system.traits.ci = {value,custom} (SetFields, serialized as arrays).
+// Only keys in these sets may enter the native fields; anything else stays
+// prose in the biography.
+const DAMAGE_TYPES = new Set([
+  "acid",
+  "bludgeoning",
+  "cold",
+  "fire",
+  "force",
+  "lightning",
+  "necrotic",
+  "piercing",
+  "poison",
+  "psychic",
+  "radiant",
+  "slashing",
+  "thunder",
+]);
+const CONDITION_TYPES = new Set([
+  "bleeding",
+  "blinded",
+  "burning",
+  "charmed",
+  "cursed",
+  "dehydration",
+  "deafened",
+  "diseased",
+  "exhaustion",
+  "falling",
+  "frightened",
+  "grappled",
+  "incapacitated",
+  "invisible",
+  "malnutrition",
+  "paralyzed",
+  "petrified",
+  "poisoned",
+  "prone",
+  "restrained",
+  "silenced",
+  "stunned",
+  "suffocation",
+  "surprised",
+  "transformed",
+  "unconscious",
+]);
+
+/** Extract only config-valid trait keys from a printed immunity/resistance
+ * line ("bludgeoning, piercing, and slashing from nonmagical attacks"). */
+function traitValues(raw: string | undefined, choices: Set<string>): string[] {
+  if (!raw) return [];
+  const found = new Set<string>();
+  for (const word of raw.toLowerCase().split(/[^a-z]+/))
+    if (choices.has(word)) found.add(word);
+  return [...found].sort();
+}
+
 /** dnd5e-style NPC: mechanical attributes from structured scores/stats,
  * traits and rollable attacks embedded as feats; preserve the printed text. */
 function mapAdversary(
@@ -278,6 +339,7 @@ function mapAdversary(
       toHit: a.toHit,
       damage: a.damage,
     })),
+    reactions: entry.reactions.map((r) => ({ name: r.name })),
   };
 
   const abilities: Record<string, { value: number; mod: number }> = {};
@@ -312,7 +374,27 @@ function mapAdversary(
     const pp = /passive\s+Perception\s+(\d+)/i.exec(stats["senses"]);
     if (pp) passive = Number(pp[1]);
   }
-  const cr = leadingNum(stats["challenge"]) ?? 0;
+  // Prefer the dedicated CR field the extractor now emits; fall back to the
+  // raw combined line. Non-numeric values ("See Table 06") map to 0 and stay
+  // visible in the biography via the stats loop below.
+  const cr =
+    leadingNum(stats["challenge_rating"]) ??
+    leadingNum(stats["challenge"]) ??
+    0;
+
+  // Native dnd5e traits: only config-valid keys enter these fields; the raw
+  // printed lines remain in the biography and flags.structured.stats.
+  const nativeTraits: Record<string, unknown> = {};
+  for (const [field, statKey] of [
+    ["dr", "damage_resistances"],
+    ["di", "damage_immunities"],
+    ["dv", "damage_vulnerabilities"],
+  ] as const) {
+    const value = traitValues(stats[statKey], DAMAGE_TYPES);
+    if (value.length) nativeTraits[field] = { value, custom: "", bypasses: [] };
+  }
+  const ci = traitValues(stats["condition_immunities"], CONDITION_TYPES);
+  if (ci.length) nativeTraits.ci = { value: ci, custom: "" };
 
   // biography: full readable stat block (prose + every parsed line)
   const bio: Block[] = [...entry.body];
@@ -346,11 +428,30 @@ function mapAdversary(
     }
   }
 
-  const items = entry.traits.map((t) => ({
-    name: t.name,
+  if (entry.reactions.length) {
+    bio.push({ type: "heading", level: 3, text: "Reactions" });
+    for (const r of entry.reactions)
+      for (const b of r.body)
+        if (b.type === "paragraph")
+          bio.push({ type: "definition", term: r.name, text: b.text });
+        else bio.push(b);
+  }
+
+  // Deterministic 16-char child ids (same derivation as advancement nodes)
+  // so repeated imports produce byte-identical embedded documents.
+  const itemId = (section: string, index: number, name: string) =>
+    advancementNodeId(entry.id, `item:${section}:${index}:${name}`);
+  const feat = (
+    section: string,
+    index: number,
+    x: { name: string; body: Block[] },
+  ) => ({
+    _id: itemId(section, index, x.name),
+    name: x.name,
     type: "feat",
-    system: { description: { value: blocksToHtml(t.body) } },
-  }));
+    system: { description: { value: blocksToHtml(x.body) } },
+  });
+  const items = entry.traits.map((t, i) => feat("trait", i, t));
 
   return {
     documentType: "Actor",
@@ -367,8 +468,13 @@ function mapAdversary(
         },
         details: { cr, biography: { value: blocksToHtml(bio) } },
         skills: mapSkills(entry, cr, passive),
+        ...(Object.keys(nativeTraits).length ? { traits: nativeTraits } : {}),
       },
-      items: [...items, ...entry.attacks.flatMap(adversaryAttackItems)],
+      items: [
+        ...items,
+        ...entry.attacks.flatMap(adversaryAttackItems),
+        ...entry.reactions.map((r, i) => feat("reaction", i, r)),
+      ],
       flags: baseFlags,
     },
   };

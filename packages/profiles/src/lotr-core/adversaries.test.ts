@@ -198,7 +198,10 @@ describe("extractAdversaries", () => {
 
   it("separates traits from attacks and honors embedded section headers", () => {
     const a = r.adversaries[0]!;
-    expect(a.traits.map((t) => t.name)).toEqual(["Multiattack", "Sun Sickness"]);
+    expect(a.traits.map((t) => t.name)).toEqual([
+      "Multiattack",
+      "Sun Sickness",
+    ]);
     // REACTIONS items are reactions, not passive traits.
     expect(a.reactions.map((t) => t.name)).toEqual(["Parry"]);
     expect(a.attacks.map((x) => x.name)).toEqual(["Claw"]);
@@ -378,9 +381,9 @@ describe("extractAdversaries", () => {
     expect(bite.text).not.toMatch(/CHA/);
     expect(bite.text).toContain("one target");
     expect(bite.damage).toContain("5 (1d6 + 2) piercing damage");
-    expect(
-      a.attacks.find((x) => x.name === "Claws")!.damage,
-    ).toContain("4 (1d4 + 2) slashing damage");
+    expect(a.attacks.find((x) => x.name === "Claws")!.damage).toContain(
+      "4 (1d4 + 2) slashing damage",
+    );
   });
 
   it("starts a stat block at a size-13 subhead and keeps chapter titles out (Wild Wolf, p164)", () => {

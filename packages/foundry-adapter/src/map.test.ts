@@ -321,6 +321,173 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
   });
 });
 
+describe("P15: adversary native traits, CR field, reactions, children stability", () => {
+  // Key names/value shapes verified against the live dnd5e 6.1.2 system
+  // (dnd5e.mjs TraitsField → DamageTraitField/SimpleTraitField; CONFIG.DND5E
+  // .damageTypes / conditionTypes). 6.x replaced template.json with these
+  // data-field classes; system.traits.{dr,di,dv} = {value,custom,bypasses},
+  // system.traits.ci = {value,custom}.
+  const chief = entry({
+    id: "7777777777777777",
+    kind: "adversary",
+    name: "Great Orc Chief",
+    body: [
+      {
+        type: "paragraph",
+        text: "A towering warlord of the synthetic mountains.",
+      },
+    ],
+    scores: { str: 20, dex: 12, con: 16, int: 10, wis: 12, cha: 12 },
+    stats: {
+      creature_type: "Medium humanoid (orc)",
+      armor_class: "18 (plate)",
+      hit_points: "93 (11d8 + 33)",
+      speed: "30 ft.",
+      saving_throws: "Con +6, Wis +3",
+      damage_resistances:
+        "bludgeoning, piercing, and slashing from nonmagical attacks",
+      damage_vulnerabilities: "",
+      damage_immunities: "",
+      condition_immunities: "charmed; trapped by fairy bargains",
+      skills: "Intimidation +6, Stealth +3",
+      senses: "darkvision 60 ft., passive Perception 11",
+      languages: "Common, Orc",
+      challenge: "4 (1,100 XP, proficiency bonus +2)",
+      challenge_rating: "4",
+      proficiency_bonus: "+2",
+    },
+    traits: [
+      {
+        name: "Magic Resistance",
+        body: [
+          {
+            type: "paragraph",
+            text: "The chief has advantage on saving throws against spells.",
+          },
+        ],
+      },
+    ],
+    reactions: [
+      {
+        name: "Parry",
+        body: [
+          {
+            type: "paragraph",
+            text: "The chief adds 2 to its AC against one melee attack that would hit it.",
+          },
+        ],
+      },
+      {
+        name: "Redirect Attack",
+        body: [
+          {
+            type: "paragraph",
+            text: "When a creature the chief can see misses it with a melee attack, the chief can use its reaction to make the attack hit another creature within 5 feet.",
+          },
+        ],
+      },
+    ],
+    provenance: prov,
+  });
+  const payload = mapEntry(chief, "b".repeat(16))!;
+  const d = () => payload.data as any;
+
+  function npc(stats: Record<string, string>) {
+    return mapEntry(entry({ ...chief, stats }), "b".repeat(16))!.data
+      .system as Record<string, any>;
+  }
+
+  it("bumps the mapper version so stale payloads re-upload", () => {
+    expect(MAPPER_VERSION).toBe("1.7");
+  });
+
+  it("maps damage resistances to native traits.dr with template-valid values only", () => {
+    const dr = d().system.traits.dr;
+    expect(dr.value).toEqual(["bludgeoning", "piercing", "slashing"]);
+    expect(dr.custom).toBe("");
+    expect(dr.bypasses).toEqual([]);
+    // Nothing matched for vulnerabilities/immunities → native fields absent.
+    expect(d().system.traits.dv).toBeUndefined();
+    expect(d().system.traits.di).toBeUndefined();
+  });
+
+  it("maps condition immunities, ignoring unmatched prose in the native field", () => {
+    const ci = d().system.traits.ci;
+    expect(ci.value).toEqual(["charmed"]);
+    expect(ci.custom).toBe("");
+  });
+
+  it("keeps unmatched strings prose-only in the biography with proper labels", () => {
+    const bio: string = d().system.details.biography.value;
+    expect(bio).toContain("Damage Resistances.</strong> bludgeoning");
+    expect(bio).toContain(
+      "Condition Immunities.</strong> charmed; trapped by fairy bargains",
+    );
+    expect(bio).toContain("Saving Throws.</strong> Con +6, Wis +3");
+    expect(bio).toContain("Proficiency Bonus.</strong> +2");
+  });
+
+  it("reads details.cr from stats.challenge_rating", () => {
+    expect(d().system.details.cr).toBe(4);
+    expect(
+      npc({ challenge_rating: "1/8", challenge: "1/8 (25 XP)" }).details.cr,
+    ).toBe(0.125);
+    expect(
+      npc({ challenge_rating: "1/2", challenge: "4 (x)" }).details.cr,
+    ).toBe(0.5);
+  });
+
+  it("falls back to 0 for non-numeric CR while keeping the raw line in biography", () => {
+    const sys = npc({
+      challenge_rating: "See Table 06",
+      challenge: "See Table 06",
+    });
+    expect(sys.details.cr).toBe(0);
+    expect(sys.details.biography.value).toContain("See Table 06");
+  });
+
+  it("maps reactions to feat items with deterministic ids, like trait items", () => {
+    const items = d().items as any[];
+    const byName = (n: string) => items.find((i) => i.name === n);
+    expect(byName("Parry")?.type).toBe("feat");
+    expect(byName("Parry")?.system.description.value).toContain(
+      "adds 2 to its AC",
+    );
+    expect(byName("Redirect Attack")?.system.description.value).toContain(
+      "another creature within 5 feet",
+    );
+    const trait = byName("Magic Resistance")!;
+    const parry = byName("Parry")!;
+    const redirect = byName("Redirect Attack")!;
+    // 16-char alphanumeric ids, deterministic per (entry, section, name).
+    expect(trait._id).toMatch(/^[a-z0-9]{16}$/);
+    expect(parry._id).toMatch(/^[a-z0-9]{16}$/);
+    expect(new Set([trait._id, parry._id, redirect._id]).size).toBe(3);
+  });
+
+  it("renders a Reactions section in the biography and keeps reactions in flags", () => {
+    const bio: string = d().system.details.biography.value;
+    expect(bio).toContain("<h3>Reactions</h3>");
+    expect(bio).toContain("Parry.</strong>");
+    expect(bio).toContain("Redirect Attack.</strong>");
+    expect(d().flags[FLAG_KEY].structured.reactions).toEqual([
+      { name: "Parry" },
+      { name: "Redirect Attack" },
+    ]);
+  });
+
+  it("produces byte-identical Actor children across repeated mappings", () => {
+    const again = mapEntry(chief, "b".repeat(16))!;
+    const b = again.data as any;
+    const a = payload.data as any;
+    expect(JSON.stringify(b.items)).toBe(JSON.stringify(a.items));
+    expect(JSON.stringify(b.system.traits)).toBe(
+      JSON.stringify(a.system.traits),
+    );
+    expect(JSON.stringify(b)).toBe(JSON.stringify(a));
+  });
+});
+
 describe("sanitizeHtml allowlist", () => {
   it("keeps allowed tags, drops all others and their attributes", () => {
     const out = sanitizeHtml(

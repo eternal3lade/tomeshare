@@ -160,7 +160,10 @@ function findBlocks(flow: FlowPage[]) {
           }
           blocks.push(nb);
           pages.add(pg.page);
-          if (!sawActions && /(?:^|\s)(?:ACTIONS|REACTIONS)(?:\s|$)/.test(nb.text))
+          if (
+            !sawActions &&
+            /(?:^|\s)(?:ACTIONS|REACTIONS)(?:\s|$)/.test(nb.text)
+          )
             sawActions = true;
         }
       }
@@ -307,7 +310,6 @@ function parseItems(rest: string): {
   );
   const traits = new Map<string, AdversaryTrait>();
   const reactions = new Map<string, AdversaryTrait>();
-  const attacks: AdversaryAttack[] = [];
   let section = "passive";
   let cur: { key: string; trait: AdversaryTrait; section: string } | null =
     null;
