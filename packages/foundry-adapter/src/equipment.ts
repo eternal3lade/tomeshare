@@ -1,0 +1,363 @@
+import type { EquipmentEntry, Warning } from "@tomeshare/schema";
+import { FLAG_KEY, formatCitation, type DocumentPayload } from "./map.js";
+
+// P14 equipment mapping. Only verified printed column layouts become native
+// dnd5e Items: weapon rows (DAMAGE column schema) and armor rows whose
+// ARMOUR CLASS column proves an absolute number. Everything else yields a
+// journal reference plus a warning code — never a guessed Item. Damage
+// formulas are carried exactly as printed using the flat-formula approach
+// from adversary-attacks.ts (no invented ability additions).
+
+type EquipmentEntryT = Extract<EquipmentEntry, { kind: "equipment" }>;
+
+export type EquipmentMapping = {
+  documents: DocumentPayload[];
+  warnings: Warning[];
+};
+
+// Property tokens with an unambiguous dnd5e system key. Anything else is
+// deferred: kept verbatim in structured flags, never guessed.
+const PROPERTY_KEYS: Record<string, string> = {
+  finesse: "fin",
+  light: "lgt",
+  heavy: "hvy",
+  reach: "rch",
+  loading: "lod",
+  thrown: "thr",
+  ammunition: "amm",
+};
+
+const COIN_UNITS: Record<string, string> = {
+  g: "gp",
+  s: "sp",
+  c: "cp",
+};
+
+const DAMAGE_RE =
+  /^(\d+)d(\d+)(?:\s*([+-])\s*(\d+))?\s+(acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\b/i;
+const AC_ABSOLUTE_RE =
+  /^(\d+)(?:\s*\+\s*Dex\s*(?:mod(?:\.|ifier)?)?(?:\s*\(max\s*(\d+)\))?)?$/i;
+const PRICE_RE = /^(\d+(?:\.\d+)?)\s*([gsc])$/i;
+const WEIGHT_RE = /^(\d+(?:\.\d+)?|½|¾|\d+\s?\/\s?\d+)\s*(?:lbs?\.?|lb\.)\.?$/i;
+const NONE_TOKENS = new Set(["", "-", "—", "–"]);
+
+function splitTopLevel(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of text) {
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      parts.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current);
+  return parts
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0 && !NONE_TOKENS.has(p));
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function parseWeight(burden: string | undefined): {
+  value?: number;
+  warning?: string;
+} {
+  if (burden === undefined) return {};
+  if (NONE_TOKENS.has(burden.trim())) return { value: 0 };
+  const m = WEIGHT_RE.exec(burden.trim());
+  if (!m) return { warning: "equipment.burden-unparsed" };
+  let amount = m[1]!;
+  amount = amount
+    .replace("½", "0.5")
+    .replace("¾", "0.75")
+    .replace(/\s*\/\s*/, ".");
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return { warning: "equipment.burden-unparsed" };
+  return { value };
+}
+
+function parsePrice(price: string | undefined): {
+  system?: { value: number; unit: string };
+  warning?: string;
+} {
+  if (price === undefined || NONE_TOKENS.has(price.trim())) return {};
+  const m = PRICE_RE.exec(price.trim());
+  if (!m) return { warning: "equipment.price-unparsed" };
+  return {
+    system: { value: Number(m[1]), unit: COIN_UNITS[m[2]!.toLowerCase()]! },
+  };
+}
+
+function printedFields(entry: EquipmentEntryT): string[] {
+  const lines: string[] = [];
+  if (entry.price) lines.push(`Cost: ${entry.price}`);
+  if (entry.burden) lines.push(`Weight: ${entry.burden}`);
+  for (const [column, value] of Object.entries(entry.columns ?? {})) {
+    lines.push(`${column}: ${value}`);
+  }
+  return lines;
+}
+
+function journalReference(
+  entry: EquipmentEntryT,
+  bundleId: string,
+  warn: (code: string, message: string) => void,
+): DocumentPayload {
+  // Reference payloads keep printed text verbatim; parsing warnings are
+  // still reported so the audit can see unproven value columns.
+  const price = parsePrice(entry.price);
+  if (price.warning) warn(price.warning, `price "${entry.price}" not numeric`);
+  const weight = parseWeight(entry.burden);
+  if (weight.warning)
+    warn(weight.warning, `weight "${entry.burden}" not numeric`);
+  const content = printedFields(entry);
+  const html = `<p><em>${escapeHtml(formatCitation(entry.provenance))}</em></p>${content
+    .map((line) => `<p>${escapeHtml(line)}</p>`)
+    .join("")}`;
+  return {
+    documentType: "JournalEntry",
+    data: {
+      name: entry.name,
+      pages: [{ name: entry.name, text: { content: html } }],
+      flags: buildFlags(entry, bundleId, {
+        category: entry.category ?? null,
+        price: entry.price ?? null,
+        burden: entry.burden ?? null,
+        columns: entry.columns,
+      }),
+    },
+  };
+}
+
+function buildFlags(
+  entry: EquipmentEntryT,
+  bundleId: string,
+  structured: Record<string, unknown>,
+) {
+  return {
+    [FLAG_KEY]: {
+      schemaVersion: 1,
+      entryId: entry.id,
+      bundleId,
+      provenance: entry.provenance,
+      source: formatCitation(entry.provenance),
+      sourceKey: entry.provenance.sourceKey ?? null,
+      structured,
+    },
+  };
+}
+
+export function mapEquipmentEntry(
+  entry: EquipmentEntryT,
+  bundleId: string,
+): EquipmentMapping {
+  // Structural entries may legitimately carry no columns object; treat that
+  // as "no printed schema recorded" rather than crashing downstream readers.
+  entry = { ...entry, columns: entry.columns ?? {} };
+  const warnings: Warning[] = [];
+  const warn = (code: string, message: string) =>
+    warnings.push({
+      code,
+      message,
+      page: entry.provenance.pages[0]?.start,
+    });
+
+  const category = entry.category ?? "";
+  if (category === "") {
+    warn("equipment.category-missing", "no printed column schema recorded");
+    return { documents: [journalReference(entry, bundleId, warn)], warnings };
+  }
+
+  if (category !== "weapon" && category !== "armor") {
+    warn(
+      "equipment.category-unmapped",
+      `category "${category}" has no verified dnd5e Item mapping in P14`,
+    );
+    return { documents: [journalReference(entry, bundleId, warn)], warnings };
+  }
+
+  if (category === "weapon") return mapWeapon(entry, bundleId, warnings);
+  return mapArmor(entry, bundleId, warnings);
+}
+
+function mapWeapon(
+  entry: EquipmentEntryT,
+  bundleId: string,
+  warnings: Warning[],
+): EquipmentMapping {
+  const warn = (code: string, message: string) =>
+    warnings.push({
+      code,
+      message,
+      page: entry.provenance.pages[0]?.start,
+    });
+  const damageText = entry.columns["damage"] ?? "";
+  const damage = DAMAGE_RE.exec(damageText.trim());
+  if (!damage) {
+    warn(
+      "equipment.damage-unparsed",
+      `damage column "${damageText}" is not a printed dice formula`,
+    );
+    return { documents: [journalReference(entry, bundleId, warn)], warnings };
+  }
+  const sign = damage[3] === "-" ? "-" : "";
+  const bonus = damage[4] ? `${sign}${damage[4]}` : "";
+  const parts = [
+    {
+      types: [damage[5]!.toLowerCase()],
+      number: Number(damage[1]),
+      denomination: Number(damage[2]),
+      bonus,
+    },
+  ];
+  const price = parsePrice(entry.price);
+  const weight = parseWeight(entry.burden);
+  if (price.warning) warn(price.warning, `price "${entry.price}" not numeric`);
+  if (weight.warning)
+    warn(weight.warning, `weight "${entry.burden}" not numeric`);
+
+  const properties: string[] = [];
+  const raw: string[] = [];
+  let range: { normal: number; long: number } | undefined;
+  let versatile: string | undefined;
+  for (const token of splitTopLevel(entry.columns["properties"] ?? "")) {
+    raw.push(token);
+    const rangeMatch =
+      /^(?:thrown|ammunition)\s*\(range\s*(\d+)\s*\/\s*(\d+)\)/i.exec(token);
+    if (rangeMatch) {
+      range = {
+        normal: Number(rangeMatch[1]),
+        long: Number(rangeMatch[2]),
+      };
+    }
+    const versatileMatch = /^versatile\s*\((\d+d\d+)\)/i.exec(token);
+    if (versatileMatch) versatile = versatileMatch[1]!;
+    // Property keys match the base token before any parenthesized detail
+    // (e.g. "ammunition" in "Ammunition (range 150/600)").
+    const base = token.split("(")[0]!.trim().toLowerCase();
+    const key = PROPERTY_KEYS[base];
+    if (key) properties.push(key);
+    else
+      warn(
+        "equipment.property-deferred",
+        `property "${token}" has no verified system key; kept printed`,
+      );
+  }
+
+  const description = [
+    `<p><em>${escapeHtml(formatCitation(entry.provenance))}</em></p>`,
+    `<p>Damage: ${escapeHtml(damageText)}.</p>`,
+  ];
+  if (entry.columns["properties"])
+    description.push(
+      `<p>Properties: ${escapeHtml(entry.columns["properties"])}.</p>`,
+    );
+
+  return {
+    documents: [
+      {
+        documentType: "Item",
+        data: {
+          name: entry.name,
+          type: "weapon",
+          system: {
+            description: { value: description.join("") },
+            source: { custom: formatCitation(entry.provenance) },
+            ...(price.system ? { price: price.system } : {}),
+            ...(weight.value !== undefined ? { weight: weight.value } : {}),
+            damage: {
+              value: `${damage[1]}d${damage[2]}${bonus}`,
+              parts,
+            },
+            weapon: {
+              properties,
+              propertiesRaw: raw,
+              ...(range ? { range } : {}),
+            },
+          },
+          flags: buildFlags(entry, bundleId, {
+            damagePrinted: damageText,
+            properties: raw,
+            ...(versatile ? { versatile } : {}),
+            price: entry.price ?? null,
+            burden: entry.burden ?? null,
+          }),
+        },
+      },
+    ],
+    warnings,
+  };
+}
+
+function mapArmor(
+  entry: EquipmentEntryT,
+  bundleId: string,
+  warnings: Warning[],
+): EquipmentMapping {
+  const warn = (code: string, message: string) =>
+    warnings.push({
+      code,
+      message,
+      page: entry.provenance.pages[0]?.start,
+    });
+  const acText = (entry.columns["ac"] ?? "").trim();
+  const ac = AC_ABSOLUTE_RE.exec(acText);
+  if (!ac) {
+    warn(
+      "equipment.ac-not-absolute",
+      `AC column "${acText}" is not an absolute printed number`,
+    );
+    return { documents: [journalReference(entry, bundleId, warn)], warnings };
+  }
+  const price = parsePrice(entry.price);
+  const weight = parseWeight(entry.burden);
+  if (price.warning) warn(price.warning, `price "${entry.price}" not numeric`);
+  if (weight.warning)
+    warn(weight.warning, `weight "${entry.burden}" not numeric`);
+
+  const description = [
+    `<p><em>${escapeHtml(formatCitation(entry.provenance))}</em></p>`,
+    `<p>Armour class: ${escapeHtml(acText)}.</p>`,
+  ];
+  if (entry.columns["fatigue"])
+    description.push(
+      `<p>Fatigue: ${escapeHtml(entry.columns["fatigue"])}.</p>`,
+    );
+
+  return {
+    documents: [
+      {
+        documentType: "Item",
+        data: {
+          name: entry.name,
+          type: "armor",
+          system: {
+            description: { value: description.join("") },
+            source: { custom: formatCitation(entry.provenance) },
+            ...(price.system ? { price: price.system } : {}),
+            ...(weight.value !== undefined ? { weight: weight.value } : {}),
+            armor: { ac: { value: Number(ac[1]) } },
+          },
+          flags: buildFlags(entry, bundleId, {
+            acPrinted: acText,
+            ...(ac[2] ? { dexMax: Number(ac[2]) } : {}),
+            fatigue: entry.columns["fatigue"] ?? null,
+            price: entry.price ?? null,
+            burden: entry.burden ?? null,
+          }),
+        },
+      },
+    ],
+    warnings,
+  };
+}

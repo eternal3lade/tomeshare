@@ -29,7 +29,7 @@ node packages/profiles/tools/flow-coverage.mjs \
 
 Claims against the P10 bundle plus live culture/adversary extraction:
 249 claimed blocks / 28,396 chars (144 exact, 105 fuzzy, 0 block-reference).
-Multi-claimed blocks: 248 of 249 — nearly every claim is a *shared* block.
+Multi-claimed blocks: 248 of 249 — nearly every claim is a _shared_ block.
 Fan-out: 149 blocks claimed by exactly 2 entries, but the tail is the
 finding: 30 blocks ×6 entries, 19 ×8, and single blocks claimed by 24, 31
 and 36 entries (a page-104 short line). These are common boilerplate lines

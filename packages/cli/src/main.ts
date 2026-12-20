@@ -44,11 +44,17 @@ import {
 import type { Bundle, ContentEntry } from "@tomeshare/schema";
 import {
   assembleAdversaries,
+  assembleCallings,
+  assembleCrafts,
   assembleHeroicCultures,
   assembleVirtues,
+  equipmentUnitsToEntries,
   extractAdversaries,
+  extractCallings,
   extractCommonVirtues,
+  extractCrafts,
   extractHeroicCultures,
+  scanEquipmentTables,
   syntheticTables,
   type FlowPage,
 } from "@tomeshare/profiles";
@@ -181,6 +187,8 @@ async function cmdInspect(positional: string[], opts: Opts): Promise<void> {
 type ProfileData = {
   bookTitle: string;
   cultures: string[];
+  callings?: string[];
+  crafts?: string[];
 };
 
 async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
@@ -217,6 +225,31 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
     ...cultures.warnings,
     ...adversaries.warnings,
   ];
+  // P13: callings/crafts names are book knowledge and arrive only through
+  // profile-data, like cultures.
+  if (pd.callings?.length) {
+    const callings = extractCallings(flow, fingerprint, {
+      callings: pd.callings,
+    });
+    entries.push(...assembleCallings(callings, o));
+    profileWarnings.push(...callings.warnings);
+  }
+  if (pd.crafts?.length) {
+    const crafts = extractCrafts(flow, fingerprint, { crafts: pd.crafts });
+    entries.push(...assembleCrafts(crafts, o));
+    profileWarnings.push(...crafts.warnings);
+  }
+  // P14: the row detector is layout rules (no names), so it runs whenever
+  // enabled; units become structured equipment entries.
+  if (opts["no-equipment"] === undefined) {
+    const equipment = scanEquipmentTables({ flow }, fingerprint);
+    entries.push(...equipmentUnitsToEntries(fingerprint, equipment.units, {}));
+    console.error(
+      `tomeshare: equipment detector: ${equipment.tables.length} tables, ` +
+        `${equipment.units.length} units, ` +
+        `${equipment.unclaimedRowBlocks} unclaimed row-band blocks`,
+    );
+  }
 
   // Collision policy (P09): never ship partial identity.
   const { ids, collisions } = assignIds(

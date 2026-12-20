@@ -21,6 +21,7 @@ import { normalizeName } from "@tomeshare/core";
 import type { Warning } from "@tomeshare/schema";
 import type { FlowBlock, FlowPage } from "../flow.js";
 import { reglueLines, repairSpacing, toDisplayName } from "../text.js";
+import { nameMatchKey } from "./reconcile.js";
 
 export type CultureTrait = { lead: string; text: string };
 export type CultureFeature = { name: string; text: string };
@@ -241,7 +242,7 @@ function findStarts(flow: FlowPage[], known: Set<string>): StartAnchor[] {
       if (b.kind !== "heading" || b.size < 20) continue;
       const own = new Set<FlowBlock>([b]);
       let text = b.text.trim();
-      let matched = known.has(normalizeName(text)) ? { text, count: 1 } : null;
+      let matched = known.has(nameMatchKey(text)) ? { text, count: 1 } : null;
       for (let bj = bi + 1; bj < blocks.length; bj++) {
         const nb = blocks[bj]!;
         if (nb.kind !== "heading" || Math.abs(nb.size - b.size) > 1) break;
@@ -249,7 +250,7 @@ function findStarts(flow: FlowPage[], known: Set<string>): StartAnchor[] {
         if (nb.y >= b.y || b.y - nb.y > nb.size * 3) break;
         text += " " + nb.text.trim();
         own.add(nb);
-        if (known.has(normalizeName(text))) matched = { text, count: own.size };
+        if (known.has(nameMatchKey(text))) matched = { text, count: own.size };
       }
       if (!matched) continue;
       if (starts.some((s) => s.pageIndex === pi)) continue;
@@ -294,7 +295,7 @@ export function extractHeroicCultures(
 ): CultureExtractResult {
   void fingerprint;
   const warnings: Warning[] = [];
-  const known = new Set(opts.cultures.map((c) => normalizeName(c)));
+  const known = new Set(opts.cultures.map((c) => nameMatchKey(c)));
   const starts = findStarts(flow, known);
   if (starts.length === 0) {
     return {

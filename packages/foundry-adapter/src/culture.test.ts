@@ -114,3 +114,22 @@ it("makes a companion race from base traits only", () => {
     "movement",
   );
 });
+
+it("never maps virtue feature entries into culture documents (P12)", () => {
+  // Reconciliation shows cultural virtues now ship as feature entries with
+  // section tags; they must not surface as culture journals/companions.
+  const feature = {
+    id: "abcdef1234567890",
+    kind: "feature",
+    name: "Invented Virtue",
+    tags: [
+      "virtue",
+      "cultural",
+      "section:virtues of the invented",
+      "lotr-core",
+    ],
+    provenance: { book: { title: "Test" }, pages: [{ start: 1 }] },
+    body: [{ type: "paragraph", text: "Invented benefit." }],
+  } as unknown as ContentEntry;
+  expect(mapCulture(feature, "b")).toBeNull();
+});

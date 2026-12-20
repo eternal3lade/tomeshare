@@ -20,3 +20,4 @@ export {
   type TomeshareFlags,
 } from "./map.js";
 export { mapCulture, type CultureOptions } from "./culture.js";
+export { mapEquipmentEntry, type EquipmentMapping } from "./equipment.js";

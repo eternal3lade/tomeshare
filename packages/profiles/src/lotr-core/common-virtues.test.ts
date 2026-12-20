@@ -213,6 +213,161 @@ describe("extractCommonVirtues (synthetic fixture)", () => {
   });
 });
 
+describe("extractCommonVirtues multiple virtue sections (synthetic)", () => {
+  // Second fixture: a cultural virtues section whose only end boundary is a
+  // chapter-level heading (layout observed for the last culture in a chapter).
+  const multiFlow: FlowPage[] = [
+    {
+      page: 50,
+      half: 0,
+      width: 306,
+      height: 790,
+      bodySize: 8.5,
+      blocks: [
+        {
+          kind: "subhead",
+          col: 0,
+          x: 74,
+          y: 400,
+          size: 12,
+          text: "common virtues",
+        },
+        {
+          kind: "body",
+          col: 0,
+          x: 74,
+          y: 361,
+          size: 9,
+          text: "ALPHA ONEIntro prose for the first synthetic virtue.",
+        },
+        {
+          kind: "body",
+          col: 0,
+          x: 74,
+          y: 330,
+          size: 8.5,
+          text: "♦ Increase your made-up score by 1.",
+        },
+        {
+          kind: "subhead",
+          col: 0,
+          x: 74,
+          y: 260,
+          size: 12,
+          text: "virtues of the dwarves",
+        },
+        {
+          kind: "body",
+          col: 0,
+          x: 74,
+          y: 240,
+          size: 8.5,
+          text: "Intro prose for the cultural section, invented here.",
+        },
+        {
+          kind: "body",
+          col: 0,
+          x: 74,
+          y: 210,
+          size: 9,
+          text: "BETA TWO Cultural virtue prose, fully invented.",
+        },
+        {
+          kind: "body",
+          col: 0,
+          x: 74,
+          y: 180,
+          size: 8.5,
+          text: "♦ Ignore a fictional penalty.",
+        },
+        // Decorative chapter-title repeat, mid-page (not the first block):
+        // must NOT terminate; the entry after it still belongs to the section.
+        {
+          kind: "heading",
+          col: 1,
+          x: 200,
+          y: 659,
+          size: 24,
+          text: "virtues",
+        },
+        {
+          kind: "body",
+          col: 1,
+          x: 200,
+          y: 500,
+          size: 9,
+          text: "DELTA FOUR Still in the culture section, invented.",
+        },
+      ],
+    },
+    {
+      page: 51,
+      half: 0,
+      width: 306,
+      height: 790,
+      bodySize: 8.5,
+      blocks: [
+        // A chapter-level heading at a page start ends every section, even the
+        // last one in a chapter — and real chapter openers put an all-caps
+        // display splash line (large size, no prose) before the title.
+        {
+          kind: "body",
+          col: 0,
+          x: 74,
+          y: 700,
+          size: 14,
+          text: "c h a p t e r nine",
+        },
+        {
+          kind: "heading",
+          col: 0,
+          x: 74,
+          y: 650,
+          size: 25,
+          text: "the next chapter begins",
+        },
+        {
+          kind: "body",
+          col: 0,
+          x: 74,
+          y: 600,
+          size: 9,
+          text: "GAMMA THREE This belongs to a later chapter.",
+        },
+      ],
+    },
+  ];
+  const multi = extractCommonVirtues(multiFlow, FP, {
+    sections: ["common virtues", "virtues of the dwarves"],
+  });
+
+  it("extracts entries from every requested section", () => {
+    expect(multi.stats.sections).toBe(2);
+    expect(multi.virtues.map((v) => v.name)).toEqual([
+      "Alpha One",
+      "Beta Two",
+      "Delta Four",
+    ]);
+  });
+
+  it("records the source section on each entry", () => {
+    expect(multi.virtues.map((v) => v.section)).toEqual([
+      "common virtues",
+      "virtues of the dwarves",
+      "virtues of the dwarves",
+    ]);
+  });
+
+  it("a chapter-level heading at a page start ends the last section", () => {
+    expect(multi.virtues.some((v) => v.name.startsWith("Gamma"))).toBe(false);
+  });
+
+  it("defaults stay single-section (common virtues only)", () => {
+    const dflt = extractCommonVirtues(multiFlow, FP);
+    expect(dflt.virtues.map((v) => v.name)).toEqual(["Alpha One"]);
+  });
+});
+
 describe("text repair helpers", () => {
   it("repairSpacing fixes sentence, bullet, and case-boundary glue", () => {
     // NOTE: lowercase↔lowercase glue ("adventurer'sarsenal") is NOT repairable
@@ -231,5 +386,81 @@ describe("text repair helpers", () => {
   it("toDisplayName title-cases ALL CAPS only", () => {
     expect(toDisplayName("DOUR-HANDED")).toBe("Dour-Handed");
     expect(toDisplayName("Beast-Lore")).toBe("Beast-Lore");
+  });
+
+  it("ALL-CAPS leads with accented capitals keep the full name (Baruk Khazâd)", () => {
+    const flow: FlowPage[] = [
+      {
+        page: 60,
+        half: 0,
+        width: 306,
+        height: 790,
+        bodySize: 8.5,
+        blocks: [
+          {
+            kind: "subhead",
+            col: 0,
+            x: 74,
+            y: 400,
+            size: 12,
+            text: "common virtues",
+          },
+          {
+            kind: "body",
+            col: 0,
+            x: 74,
+            y: 360,
+            size: 9,
+            text: "BARUK KHAZÂD! Invented prose for the synthetic lead.",
+          },
+        ],
+      },
+    ];
+    const res = extractCommonVirtues(flow, FP);
+    expect(res.virtues.map((v) => v.name)).toEqual(["Baruk Khazâd"]);
+  });
+
+  it("display-size body lines (chapter splash) never join an open entry", () => {
+    const flow: FlowPage[] = [
+      {
+        page: 61,
+        half: 0,
+        width: 306,
+        height: 790,
+        bodySize: 8.5,
+        blocks: [
+          {
+            kind: "subhead",
+            col: 0,
+            x: 74,
+            y: 400,
+            size: 12,
+            text: "common virtues",
+          },
+          {
+            kind: "body",
+            col: 0,
+            x: 74,
+            y: 360,
+            size: 9,
+            text: "ALPHA ONE Invented prose. ♦ Gain one thing.",
+          },
+          // Chapter splash (display size) at the top of the next page: the
+          // open entry must end here, and the splash must not be appended.
+          {
+            kind: "body",
+            col: 0,
+            x: 74,
+            y: 700,
+            size: 14,
+            text: "c h a p t e r five",
+          },
+        ],
+      },
+    ];
+    const res = extractCommonVirtues(flow, FP);
+    expect(res.virtues).toHaveLength(1);
+    expect(JSON.stringify(res.virtues[0])).not.toMatch(/c h a p t e r/);
+    expect(res.virtues[0]!.pages).toEqual([61]);
   });
 });

@@ -273,3 +273,56 @@ describe("extractHeroicCultures", () => {
     expect(r.warnings.some((w) => w.code === "section.not_found")).toBe(true);
   });
 });
+
+describe("multi-line splash headings and token-tolerant names (P12)", () => {
+  // Synthetic: chapter name split across two 33pt heading blocks, and the
+  // configured name carries the tokens in a different order.
+  const splashFlow: FlowPage[] = [
+    {
+      page: 40,
+      half: 0,
+      width: 306,
+      height: 790,
+      bodySize: 8,
+      blocks: [
+        b("body", 0, 700, 8, "The Gilded of the Folk dwell in invented halls."),
+        b("subhead", 0, 660, 12, "description"),
+        b("body", 0, 645, 8, "They keep invented traditions of the vales."),
+        b("subhead", 0, 600, 12, "typical names"),
+        b(
+          "body",
+          0,
+          585,
+          8,
+          "Names honor invented ancestors. Sample Female Names: Aella.",
+        ),
+        b("subhead", 0, 550, 12, "cultural traits"),
+        b(
+          "body",
+          0,
+          535,
+          8,
+          "Invented Trait. You have proficiency in the Nature skill.",
+        ),
+        b("heading", 1, 700, 33, "gilded of"),
+        b("heading", 1, 660, 33, "the folk"),
+      ],
+    },
+  ];
+
+  it("joins same-size consecutive heading lines into one culture name", () => {
+    const r = extractHeroicCultures(splashFlow, FP, {
+      cultures: ["gilded of the folk"],
+    });
+    expect(r.cultures).toHaveLength(1);
+    expect(r.cultures[0]!.name).toBe("Gilded of the Folk");
+  });
+
+  it("matches known cultures token-insensitively (inventory seed order)", () => {
+    const r = extractHeroicCultures(splashFlow, FP, {
+      cultures: ["the folk gilded of"],
+    });
+    expect(r.cultures).toHaveLength(1);
+    expect(r.cultures[0]!.name).toBe("Gilded of the Folk");
+  });
+});

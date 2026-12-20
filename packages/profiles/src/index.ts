@@ -53,3 +53,31 @@ export {
   type AdversaryOpts,
   type ExtractedAdversary,
 } from "./lotr-core/adversaries.js";
+export {
+  extractCallings,
+  extractMultipleCallings,
+  assembleCallings,
+  type CallingsResult,
+  type ExtractCallingsOpts,
+  type MultipleCallingsResult,
+} from "./lotr-core/callings.js";
+export {
+  extractCrafts,
+  assembleCrafts,
+  type CraftsResult,
+  type ExtractCraftsOpts,
+} from "./lotr-core/crafts.js";
+export { detectRewardTables, type RewardTable } from "./lotr-core/rewards.js";
+export {
+  scanEquipmentTables,
+  type DetectedTable,
+  type EquipmentCategory,
+  type EquipmentScan,
+  type EquipmentUnit,
+  type TableCategory,
+} from "./equipment/rules.js";
+export {
+  equipmentUnitsToEntries,
+  unitToEntry,
+  type UnitToEntryOptions,
+} from "./equipment/entries.js";

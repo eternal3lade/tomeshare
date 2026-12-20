@@ -1,0 +1,288 @@
+import type { EquipmentEntry } from "@tomeshare/schema";
+import { describe, expect, it } from "vitest";
+import { FLAG_KEY, mapEntries } from "./map.js";
+import { mapEquipmentEntry } from "./equipment.js";
+
+const BUNDLE = "core";
+
+function entry(over: Partial<EquipmentEntry>): EquipmentEntry {
+  return {
+    kind: "equipment",
+    id: "0123456789abcdef",
+    name: "Fakeblade",
+    summary: [],
+    body: [],
+    tags: [],
+    provenance: {
+      book: {
+        fingerprint: "a".repeat(64),
+        title: "Fake Rulebook",
+      },
+      pages: [{ start: 75 }],
+      sectionPath: [],
+      sourceKey: { version: 1, key: "equipment:weapon:fakeblade" },
+    },
+    warnings: [],
+    automation: { enabled: false, payload: [] },
+    links: [],
+    category: "weapon",
+    ...over,
+  } as EquipmentEntry;
+}
+
+const flagsOf = (data: Record<string, unknown>) =>
+  (data.flags as Record<string, Record<string, unknown>>)[FLAG_KEY];
+
+type ItemSystem = {
+  damage?: {
+    value?: string;
+    parts?: {
+      types?: string[];
+      number?: number;
+      denomination?: number;
+      bonus?: string;
+    }[];
+  };
+  price?: { value?: number; unit?: string };
+  weight?: number;
+  weapon?: {
+    properties?: string[];
+    propertiesRaw?: string[];
+    range?: { normal?: number; long?: number };
+  };
+  armor?: { ac?: { value?: number } };
+};
+
+const systemOf = (data: Record<string, unknown>) => data.system as ItemSystem;
+
+describe("weapon rows map to native weapon Items", () => {
+  it("maps printed damage exactly, without invented modifiers", () => {
+    const result = mapEquipmentEntry(
+      entry({
+        price: "5 s",
+        burden: "1 lb.",
+        columns: {
+          damage: "1d6 piercing",
+          properties: "Finesse, light, thrown (range 20/60)",
+        },
+      }),
+      BUNDLE,
+    );
+    expect(result.warnings).toEqual([]);
+    expect(result.documents).toHaveLength(1);
+    const doc = result.documents[0]!;
+    expect(doc.documentType).toBe("Item");
+    const data = doc.data as Record<string, unknown>;
+    expect(data.type).toBe("weapon");
+    const system = systemOf(data);
+    expect(system.damage.value).toBe("1d6");
+    expect(system.damage.parts).toEqual([
+      {
+        types: ["piercing"],
+        number: 1,
+        denomination: 6,
+        bonus: "",
+      },
+    ]);
+    expect(system.price).toEqual({ value: 5, unit: "sp" });
+    expect(system.weight).toBe(1);
+    expect(system.weapon.properties).toEqual(["fin", "lgt", "thr"]);
+    expect(system.weapon.range).toEqual({ normal: 20, long: 60 });
+    expect(flagsOf(data).entryId).toBe("0123456789abcdef");
+    expect(flagsOf(data).source).toContain("Fake Rulebook");
+  });
+
+  it("keeps printed provenance fields structured in flags", () => {
+    const result = mapEquipmentEntry(
+      entry({
+        columns: {
+          damage: "1d8 piercing",
+          properties:
+            "Ammunition (range 150/600), heavy, versatile (1d10), two-handed",
+        },
+      }),
+      BUNDLE,
+    );
+    const data = result.documents[0]!.data as Record<string, unknown>;
+    const system = systemOf(data);
+    expect(system.weapon.properties).toEqual(["amm", "hvy"]);
+    expect(system.weapon.range).toEqual({ normal: 150, long: 600 });
+    const structured = flagsOf(data).structured as Record<string, unknown>;
+    expect(structured.properties).toEqual([
+      "Ammunition (range 150/600)",
+      "heavy",
+      "versatile (1d10)",
+      "two-handed",
+    ]);
+    expect(result.warnings.map((w) => w.code)).toContain(
+      "equipment.property-deferred",
+    );
+  });
+
+  it("reports unrecognized property text and never drops it", () => {
+    const result = mapEquipmentEntry(
+      entry({
+        columns: {
+          damage: "1d4 bludgeoning",
+          properties: "Fakeproperty, light",
+        },
+      }),
+      BUNDLE,
+    );
+    expect(result.warnings.map((w) => w.code)).toContain(
+      "equipment.property-deferred",
+    );
+    const data = result.documents[0]!.data as Record<string, unknown>;
+    const system = systemOf(data);
+    expect(system.weapon.properties).toEqual(["lgt"]);
+    expect(system.weapon.propertiesRaw).toContain("Fakeproperty");
+  });
+
+  it("falls back to a journal reference when the damage formula is unparseable", () => {
+    const result = mapEquipmentEntry(
+      entry({ columns: { damage: "special, see description" } }),
+      BUNDLE,
+    );
+    expect(result.warnings.map((w) => w.code)).toContain(
+      "equipment.damage-unparsed",
+    );
+    expect(result.documents[0]!.documentType).toBe("JournalEntry");
+  });
+});
+
+describe("armor rows map to armor Items only with absolute printed AC", () => {
+  it("maps an absolute AC and keeps the dex cap structured", () => {
+    const result = mapEquipmentEntry(
+      entry({
+        category: "armor",
+        name: "Fake corselet",
+        price: "20 g",
+        burden: "12 lbs",
+        columns: { ac: "12 + Dex mod. (max 2)" },
+      }),
+      BUNDLE,
+    );
+    expect(result.warnings).toEqual([]);
+    const data = result.documents[0]!.data as Record<string, unknown>;
+    expect(data.type).toBe("armor");
+    const system = systemOf(data);
+    expect(system.armor.ac.value).toBe(12);
+    expect(system.price).toEqual({ value: 20, unit: "gp" });
+    expect(system.weight).toBe(12);
+    const structured = flagsOf(data).structured as Record<string, unknown>;
+    expect(structured.acPrinted).toBe("12 + Dex mod. (max 2)");
+    expect(structured.dexMax).toBe(2);
+  });
+
+  it("refuses a relative AC and emits a reference instead", () => {
+    const result = mapEquipmentEntry(
+      entry({
+        category: "armor",
+        name: "Fake ward",
+        price: "10 s",
+        burden: "6 lbs",
+        columns: { ac: "+2" },
+      }),
+      BUNDLE,
+    );
+    expect(result.warnings.map((w) => w.code)).toContain(
+      "equipment.ac-not-absolute",
+    );
+    expect(result.documents[0]!.documentType).toBe("JournalEntry");
+  });
+});
+
+describe("non-item categories and unproven columns yield references, never guessed Items", () => {
+  it("gear stays a journal reference with printed values", () => {
+    const result = mapEquipmentEntry(
+      entry({
+        category: "gear",
+        name: "Fake tool",
+        price: "2 c",
+        burden: "5 lbs",
+      }),
+      BUNDLE,
+    );
+    expect(result.warnings.map((w) => w.code)).toContain(
+      "equipment.category-unmapped",
+    );
+    const data = result.documents[0]!.data as Record<string, unknown>;
+    const content = JSON.stringify(data);
+    expect(content).toContain("2 c");
+    expect(content).toContain("5 lbs");
+  });
+
+  it("missing category is reported, not guessed", () => {
+    const result = mapEquipmentEntry(entry({ category: undefined }), BUNDLE);
+    expect(result.warnings.map((w) => w.code)).toContain(
+      "equipment.category-missing",
+    );
+    expect(result.documents[0]!.documentType).toBe("JournalEntry");
+  });
+
+  it("distinguishes printed-none weight from absent weight on mapped items", () => {
+    const none = mapEquipmentEntry(
+      entry({
+        name: "Fake thing",
+        price: "1 s",
+        burden: "—",
+        columns: { damage: "1d4 bludgeoning" },
+      }),
+      BUNDLE,
+    );
+    const noneSystem = systemOf(
+      none.documents[0]!.data as Record<string, unknown>,
+    );
+    expect(noneSystem.weight).toBe(0);
+    expect(none.warnings.map((w) => w.code)).not.toContain(
+      "equipment.burden-unparsed",
+    );
+    const absent = mapEquipmentEntry(
+      entry({
+        name: "Fake thing",
+        price: "1 s",
+        columns: { damage: "1d4 bludgeoning" },
+      }),
+      BUNDLE,
+    );
+    const absentSystem = systemOf(
+      absent.documents[0]!.data as Record<string, unknown>,
+    );
+    expect("weight" in absentSystem).toBe(false);
+    expect(absent.warnings.map((w) => w.code)).not.toContain(
+      "equipment.burden-unparsed",
+    );
+  });
+
+  it("a price that cannot be parsed keeps printed text and warns", () => {
+    const result = mapEquipmentEntry(
+      entry({ category: "gear", name: "Fake thing", price: "barter only" }),
+      BUNDLE,
+    );
+    const warn = result.warnings.map((w) => w.code);
+    expect(warn).toContain("equipment.price-unparsed");
+    const content = JSON.stringify(result.documents[0]!.data);
+    expect(content).toContain("barter only");
+  });
+});
+
+describe("mapEntries routes equipment through the P14 mapper", () => {
+  it("produces the same documents as mapEquipmentEntry (no journal fallback duplication)", () => {
+    const e = entry({ columns: { damage: "1d8 + 3 piercing" } });
+    const viaEntries = mapEntries(e, BUNDLE);
+    const direct = mapEquipmentEntry(e, BUNDLE).documents;
+    expect(viaEntries.length).toBe(direct.length);
+    expect(viaEntries.map((p) => p.documentType)).toEqual(
+      direct.map((p) => p.documentType),
+    );
+    expect(viaEntries[0]?.documentType).toBe("Item");
+  });
+
+  it("unproven rows route to exactly one journal reference", () => {
+    const docs = mapEntries(
+      entry({ category: "gear", columns: { cost: "2s" } }),
+      BUNDLE,
+    );
+    expect(docs.map((p) => p.documentType)).toEqual(["JournalEntry"]);
+  });
+});

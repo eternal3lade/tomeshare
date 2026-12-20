@@ -8,6 +8,7 @@ import type { Block, ContentEntry, Provenance } from "@tomeshare/schema";
 import { sanitizeHtml } from "./html.js";
 import { adversaryAttackItems } from "./adversary-attacks.js";
 import { mapCulture } from "./culture.js";
+import { mapEquipmentEntry } from "./equipment.js";
 import { blocksToHtml } from "./render.js";
 
 /** Flag namespace carrying round-trip identity inside Foundry documents. */
@@ -422,6 +423,14 @@ export function mapEntries(
   entry: ContentEntry,
   bundleId: string,
 ): DocumentPayload[] {
+  // P14 equipment has its own mapper: only printed column schemas that
+  // prove a dnd5e mapping produce an Item; everything else is an explicit
+  // journal reference with a warning code.
+  if (entry.kind === "equipment")
+    return mapEquipmentEntry(
+      entry as Parameters<typeof mapEquipmentEntry>[0],
+      bundleId,
+    ).documents;
   const primary = mapEntry(entry, bundleId);
   if (!primary) return [];
   // Documents may share identity NAMESPACE but never the same flags object:
