@@ -29,7 +29,15 @@ node packages/profiles/tools/flow-coverage.mjs \
 
 Claims against the P10 bundle plus live culture/adversary extraction:
 249 claimed blocks / 28,396 chars (144 exact, 105 fuzzy, 0 block-reference).
-Multi-claimed blocks: 0.
+Multi-claimed blocks: 248 of 249 — nearly every claim is a *shared* block.
+Fan-out: 149 blocks claimed by exactly 2 entries, but the tail is the
+finding: 30 blocks ×6 entries, 19 ×8, and single blocks claimed by 24, 31
+and 36 entries (a page-104 short line). These are common boilerplate lines
+(stat-line fragments, shared rules headers) that short fuzzy matches pull
+into many entries — entry **contamination**, the sibling failure mode of
+spillover. P11 work item: tighten the claim text a profile accepts (longer,
+entry-unique anchors) and re-run; a high-fan-out block must become zero
+claims, not first-writer claims.
 
 Unclaimed by layout class (blocks / chars / clusters):
 
@@ -57,9 +65,11 @@ sites across 2 entries (page ranges recorded in the JSON report, not here).
 
 ## Next
 
-1. Trace the largest spillover clusters back to flow blocks and fix boundary
+1. Kill high-fan-out claims: require entry-unique anchor text (or block refs)
+   before a block counts as claimed; short generic lines claim nothing.
+2. Trace the largest spillover clusters back to flow blocks and fix boundary
    detection rules with tests before touching inventories (the P10/P11 rule:
    profile boundary changes are the fix, not inventory growth).
-2. Re-run the harness after any boundary change; P11 exit requires the narrow
-   gap classes to trend to zero and zero text-integrity defects in claimed
-   text.
+3. Re-run the harness after any boundary change; P11 exit requires the narrow
+   gap classes to trend to zero, zero multi-claimed blocks, and zero
+   text-integrity defects in claimed text.
