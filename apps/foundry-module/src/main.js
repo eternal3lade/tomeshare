@@ -22,8 +22,15 @@ const notify = (message, type = "info") => {
 Hooks.on("ready", () => {
   if (!game.user.isGM) return;
   globalThis.__tomeshareImport = runImport; // debug/test entry point
-  const mount = document.querySelector("#settings");
-  if (!mount || document.querySelector(".tomeshare-import")) return;
+  mountImporter(ui.settings?.element ?? document.querySelector("#settings"));
+});
+
+Hooks.on("renderSettings", (_app, element) => mountImporter(element));
+
+function mountImporter(root) {
+  if (!game.user?.isGM) return;
+  const mount = root?.querySelector("section.settings");
+  if (!mount || mount.querySelector(".tomeshare-import")) return;
   const btn = document.createElement("button");
   btn.className = "tomeshare-import";
   btn.type = "button";
@@ -31,7 +38,7 @@ Hooks.on("ready", () => {
   btn.innerHTML = '<i class="fas fa-file-import"></i> TomeShare Import';
   btn.addEventListener("click", openDialog);
   mount.appendChild(btn);
-});
+}
 
 async function bundleListing() {
   const browsed = await FilePicker.browse("data", BUNDLE_DIR, {
@@ -44,8 +51,8 @@ async function bundleListing() {
   }));
 }
 
-function openDialog() {
-  bundleListing()
+export function openDialog() {
+  return bundleListing()
     .then((bundles) => {
       const options = bundles.length
         ? bundles
@@ -77,8 +84,23 @@ function openDialog() {
               const packId = (html.find('[name="pack"]').val() || "").trim();
               if (!file)
                 return notify("TomeShare: choose a bundle file first.", "warn");
-              const r = await runImport(file, packId, { dryRun: true });
-              if (r?.ok) console.info("TomeShare preview", JSON.stringify(r));
+              const r = await runImport(file, packId, {
+                dryRun: true,
+                showError: true,
+              });
+              if (!r?.ok) return;
+              const { create, update, unchanged } = r.actions;
+              new Dialog({
+                title: "TomeShare — Dry run",
+                content: `<p><strong>No changes made.</strong> ${r.entries} entries checked.</p>
+                <p>Create: ${create} · Update: ${update}<br>Unchanged: ${unchanged} · Protected: ${r.actions.protected}</p>
+                <h3>Content</h3><ul>${Object.entries(r.byKind)
+                  .map(([kind, n]) => `<li>${escapeHtml(kind)}: ${n}</li>`)
+                  .join("")}</ul>
+                <h3>Target compendiums</h3><ul>${r.targets.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`,
+                buttons: { close: { label: "Close" } },
+                default: "close",
+              }).render(true);
             },
           },
           import: {
@@ -93,7 +115,7 @@ function openDialog() {
             },
           },
         },
-        default: "import",
+        default: "preview",
       }).render(true);
     })
     .catch((e) => {
@@ -271,6 +293,7 @@ async function runImport(file, packId, opts = {}) {
         libraryKey: bundle.bundleId,
         entries: bundle.entries.length,
         byKind,
+        targets: jobs.map((j) => j.collection),
         actions: {
           create,
           update,
@@ -358,7 +381,14 @@ async function runImport(file, packId, opts = {}) {
     };
   } catch (e) {
     console.error("TomeShare import failed", e);
-    notify(`TomeShare import failed: ${escapeHtml(e.message)}`, "error");
+    if (dryRun && opts.showError)
+      new Dialog({
+        title: "TomeShare — Preview failed",
+        content: `<p>No changes made.</p><p>${escapeHtml(String(e.message))}</p>`,
+        buttons: { close: { label: "Close" } },
+        default: "close",
+      }).render(true);
+    else notify(`TomeShare import failed: ${escapeHtml(e.message)}`, "error");
   } finally {
     importing = false;
   }

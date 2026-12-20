@@ -20,6 +20,14 @@ node packages/cli/dist/main.js extract --book lotr-core --edition one --pdf "$pd
 node packages/cli/dist/main.js validate "$runDir" --inventory "$inventory"
 ```
 
+## GM playtest — existing P10 packs
+
+The GM verified canvas placement, a synthetic RollTable draw with results, and the sampled NPCs’ AC, HP, CR, abilities, speed and passive perception. The culture journals displayed correctly. These observations do not certify every entry.
+
+- Dry run closed silently because the successful report went to the console. Require visible destination and action counts without writes.
+- Adversary actions were text only. Require clickable attack and damage rolls with correct totals and damage types, not just a populated biography.
+- Keep culture journals. Require a separate droppable option tested on a fresh character: check movement, size, skills, languages and proficiencies, restrict virtue choices to eligible options and verify no duplicate grants on replay.
+
 ## Evidence and limits
 
 Local full-PDF smoke test with one additional synthetic table: 61 entries, 3 chunks, 27 edges. Transport validation passed. Of 79 frozen units, 29 matched by name and compatible kind, 50 missing; 32 outputs lacked inventory names, including the test table. Five incomplete-score warnings need review. Matching is not proof of text fidelity.

@@ -102,7 +102,7 @@ const SMALL = new Set(["of", "the", "and", "to", "a", "at", "in"]);
  * Rejects ordinary sentence starts ("The holds trade fair…", "You have…")
  * because their word runs do not end on a terminator.
  */
-export function matchLead(s: string): string | null {
+export function matchLead(s: string, maxWords = 4): string | null {
   const m =
     /^([A-Z][A-Za-z'’\-]*(?:[ \-]+(?:[A-Z][A-Za-z'’\-]*|[a-z][A-Za-z'’\-]*))*)(?=\s*[.:]|$)/.exec(
       s,
@@ -111,7 +111,7 @@ export function matchLead(s: string): string | null {
   const lead = m[1]!.trim();
   if (!lead) return null;
   const words = lead.split(/\s+/);
-  if (words.length > 4) return null;
+  if (words.length > maxWords) return null;
   for (let i = 1; i < words.length; i++) {
     const w = words[i]!;
     const ok = /^[A-Z]/.test(w) || SMALL.has(w.toLowerCase());
@@ -149,10 +149,15 @@ export function splitByLeads(text: string): {
   const segments = text.split(/(?<=\.)\s+/);
   const items: CultureTrait[] = [];
   const pre: string[] = [];
-  for (const seg of segments) {
+  for (const [index, seg] of segments.entries()) {
     const s = seg.trim();
     if (!s) continue;
-    const lead = matchLead(s);
+    // A longer heading is safe only at an explicit grant boundary.
+    const lead =
+      matchLead(s) ??
+      (/^You have proficiency (?:with|in) /.test(segments[index + 1] ?? "")
+        ? matchLead(s, 7)
+        : null);
     if (lead !== null) {
       const rest = s
         .slice(lead.length)

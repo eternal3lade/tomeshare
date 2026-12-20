@@ -33,6 +33,82 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+it("mounts one importer per GM settings render even when the tab appears after ready", async () => {
+  vi.resetModules();
+  const hooks: Record<string, (app?: object, el?: object) => void> = {};
+  vi.stubGlobal("Hooks", {
+    on: (name: string, cb: (typeof hooks)[string]) => {
+      hooks[name] = cb;
+    },
+  });
+  const user = { isGM: true };
+  vi.stubGlobal("game", { user });
+  vi.stubGlobal("ui", {});
+  vi.stubGlobal("document", {
+    querySelector: () => null,
+    createElement: () => ({ style: {}, addEventListener: vi.fn() }),
+  });
+  await import("../apps/foundry-module/src/main.js");
+  hooks.ready();
+  const buttons: object[] = [];
+  const section = {
+    querySelector: () => buttons[0],
+    appendChild: (b: object) => buttons.push(b),
+  };
+  const render = () =>
+    hooks.renderSettings?.(
+      {},
+      {
+        querySelector: (s: string) =>
+          s === "section.settings" ? section : null,
+      },
+    );
+  render();
+  render();
+  expect(buttons).toHaveLength(1);
+  buttons.pop();
+  render();
+  expect(buttons).toHaveLength(1);
+  buttons.pop();
+  user.isGM = false;
+  render();
+  expect(buttons).toHaveLength(0);
+});
+it("shows persistent preview results with destinations without writing", async () => {
+  const { item, page } = await setup();
+  const dialogs: {
+    title: string;
+    content: string;
+    buttons: Record<string, { callback: (html: object) => Promise<void> }>;
+    default: string;
+  }[] = [];
+  vi.stubGlobal(
+    "Dialog",
+    class {
+      constructor(d: (typeof dialogs)[number]) {
+        dialogs.push(d);
+      }
+      render() {}
+    },
+  );
+  vi.stubGlobal("FilePicker", {
+    browse: async () => ({ files: ["test.json"] }),
+  });
+  const { openDialog } = await import("../apps/foundry-module/src/main.js");
+  await openDialog();
+  const form = {
+    find: (s: string) => ({
+      val: () => (s.includes("file") ? "test.json" : "audit"),
+    }),
+  };
+  await dialogs[0].buttons.preview.callback(form);
+  expect(dialogs[1]?.content).toContain("No changes made");
+  expect(dialogs[1].content).toContain("world.audit-journalentry");
+  expect(dialogs[1].content).toContain("Create: 2");
+  expect(dialogs[0].default).toBe("preview");
+  expect(item.importDocument).not.toHaveBeenCalled();
+  expect(page.importDocument).not.toHaveBeenCalled();
+});
 async function setup(data = bundle) {
   vi.resetModules();
   const item = pack("world.audit", "Item"),

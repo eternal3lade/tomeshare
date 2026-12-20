@@ -6,6 +6,7 @@
  */
 import type { Block, ContentEntry, Provenance } from "@tomeshare/schema";
 import { sanitizeHtml } from "./html.js";
+import { adversaryAttackItems } from "./adversary-attacks.js";
 import { blocksToHtml } from "./render.js";
 
 /** Flag namespace carrying round-trip identity inside Foundry documents. */
@@ -247,7 +248,7 @@ const label = (key: string): string =>
     .join(" ");
 
 /** dnd5e-style NPC: mechanical attributes from structured scores/stats,
- * traits embedded as feat items, attacks structured in flags + biography. */
+ * traits and rollable attacks embedded as feats; preserve the printed text. */
 function mapAdversary(
   entry: AdversaryEntryT,
   bundleId: string,
@@ -353,7 +354,7 @@ function mapAdversary(
         details: { cr, biography: { value: blocksToHtml(bio) } },
         skills: mapSkills(entry, cr, passive),
       },
-      items,
+      items: [...items, ...entry.attacks.flatMap(adversaryAttackItems)],
       flags: baseFlags,
     },
   };

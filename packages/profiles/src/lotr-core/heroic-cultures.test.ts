@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { FlowBlock, FlowPage } from "../flow.js";
-import { extractHeroicCultures } from "./heroic-cultures.js";
+import { extractHeroicCultures, splitByLeads } from "./heroic-cultures.js";
 
+it("separates long trait headings before proficiency grants", () => {
+  expect(
+    splitByLeads(
+      "Spark. It glows. Light of the Upper Sky. You have proficiency in the Nature skill.",
+    ).items.map((x) => x.lead),
+  ).toEqual(["Spark", "Light of the Upper Sky"]);
+});
 const FP = "c".repeat(64);
 
 /**

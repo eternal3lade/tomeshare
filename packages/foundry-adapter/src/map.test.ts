@@ -283,7 +283,12 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
 
   it("embeds trait items and renders full stat block in biography", () => {
     const d = payload.data as any;
-    expect(d.items).toHaveLength(1);
+    expect(d.items).toHaveLength(2);
+    expect(d.items[1].name).toBe("Claws");
+    expect(d.items[1].system.description.value).toContain("reach 5 ft.");
+    expect(Object.values(d.items[1].system.activities)).toMatchObject([
+      { type: "attack" },
+    ]);
     expect(d.items[0].name).toBe("Burrowing Sense");
     expect(d.items[0].system.description.value).toContain("tremorsense");
     expect(d.system.details.biography.value).toContain("Burrowing Sense");
