@@ -75,19 +75,20 @@ describe("weapon rows map to native weapon Items", () => {
     const data = doc.data as Record<string, unknown>;
     expect(data.type).toBe("weapon");
     const system = systemOf(data);
-    expect(system.damage.value).toBe("1d6");
-    expect(system.damage.parts).toEqual([
-      {
-        types: ["piercing"],
-        number: 1,
-        denomination: 6,
-        bonus: "",
-      },
-    ]);
+    // dnd5e 6.x derives rolls from system.damage.base; flat value/parts are
+    // inert there (live-probed: base round-trips, parts are ignored).
+    expect(system.damage.base).toMatchObject({
+      number: 1,
+      denomination: 6,
+      bonus: "",
+      types: ["piercing"],
+      custom: { enabled: false },
+      scaling: { number: 1 },
+    });
     expect(system.price).toEqual({ value: 5, unit: "sp" });
     expect(system.weight).toBe(1);
     expect(system.properties).toEqual(["fin", "lgt", "thr"]);
-    expect(system.range).toEqual({ normal: 20, long: 60 });
+    expect(system.range).toEqual({ value: 20, long: 60, units: "ft" });
     expect(system.weapon).toBeUndefined();
     expect(flagsOf(data).entryId).toBe("0123456789abcdef");
     expect(flagsOf(data).source).toContain("Fake Rulebook");
@@ -107,7 +108,7 @@ describe("weapon rows map to native weapon Items", () => {
     const data = result.documents[0]!.data as Record<string, unknown>;
     const system = systemOf(data);
     expect(system.properties).toEqual(["amm", "hvy"]);
-    expect(system.range).toEqual({ normal: 150, long: 600 });
+    expect(system.range).toEqual({ value: 150, long: 600, units: "ft" });
     const structured = flagsOf(data).structured as Record<string, unknown>;
     expect(structured.properties).toEqual([
       "Ammunition (range 150/600)",

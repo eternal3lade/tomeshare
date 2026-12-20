@@ -212,14 +212,7 @@ function mapWeapon(
   }
   const sign = damage[3] === "-" ? "-" : "";
   const bonus = damage[4] ? `${sign}${damage[4]}` : "";
-  const parts = [
-    {
-      types: [damage[5]!.toLowerCase()],
-      number: Number(damage[1]),
-      denomination: Number(damage[2]),
-      bonus,
-    },
-  ];
+  const damageType = damage[5]!.toLowerCase();
   const price = parsePrice(entry.price);
   const weight = parseWeight(entry.burden);
   if (price.warning) warn(price.warning, `price "${entry.price}" not numeric`);
@@ -276,11 +269,26 @@ function mapWeapon(
             ...(price.system ? { price: price.system } : {}),
             ...(weight.value !== undefined ? { weight: weight.value } : {}),
             damage: {
-              value: `${damage[1]}d${damage[2]}${bonus}`,
-              parts,
+              // dnd5e 6.x derives attack/damage rolls from damage.base only
+              // (live-probed 6.1.2: flat value/parts are accepted but inert).
+              base: {
+                number: Number(damage[1]),
+                denomination: Number(damage[2]),
+                bonus,
+                types: [damageType],
+                custom: { enabled: false },
+                scaling: { number: 1 },
+              },
             },
             ...(properties.length > 0 ? { properties } : {}),
-            ...(range ? { range } : {}),
+            ...(range
+              ? {
+                  // dnd5e 6.x stores normal range as range.value
+                  // (live-probed: {normal} is dropped; Dagger's own entry
+                  //  uses {value, long, units}).
+                  range: { value: range.normal, long: range.long, units: "ft" },
+                }
+              : {}),
           },
           flags: buildFlags(entry, bundleId, {
             damagePrinted: damageText,

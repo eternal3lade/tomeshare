@@ -32,11 +32,20 @@ Field shapes were determined by creating temporary Items against the running
 system and reading them back — not from documentation — because v6 silently
 drops unknown nested shapes instead of rejecting them.
 
-- **Weapons** → `type:"weapon"`; flat damage
-  `system.damage.{value, parts:[{types, number, denomination, bonus}]}`;
-  property keys and printed range at **top level**
-  (`system.properties:["fin",…]`, `system.range:{normal,long}`).
-  The legacy nested `system.weapon.{properties,range}` object is dropped by v6.
+- **Weapons** → `type:"weapon"`; damage in the compendium's own shape
+  `system.damage.base:{number, denomination, bonus, types, …}` — this is the
+  field v6 derives rolls from; flat `damage.{value, parts}` is accepted but
+  **inert**. Property keys at **top level** (`system.properties:["fin",…]`);
+  printed range as `system.range:{value, long, units:"ft"}` (v6 renamed the
+  normal range to `value`; `{normal, long}` silently drops the normal value).
+  The legacy nested `system.weapon.*` object is dropped entirely.
+- **Round-trip verified from real bundle payloads** (mapper → `Item.create` →
+  read-back → delete, live dnd5e 6.1.2): melee weapon
+  (`damage.base` 1d4 bludgeoning, `["lgt"]`, price 1 gp, weight 2 lb), ranged
+  weapon (Great Bow `range {150/600 ft}`, `["amm","hvy"]`), armor
+  (`type:"equipment"`, `armor.value 17`, 20 gp, 60 lb) — all fields persist,
+  zero leftovers. Dry-run import of the full p13-p14 bundle: 220 entries →
+  226 planned documents, no errors.
 - **Armor** → `type:"equipment"` with flat `system.armor:{value}`. v6 has **no
   `armor` item type** (creating one throws "Invalid … type armor"); its
   `equipment` type survives and the flat `armor.value` persists. Nested
@@ -71,9 +80,7 @@ omitted). Determinism: mapping re-verified byte-identical on a second run
   verified v6 field; preserved printed in structured flags.
 - Gear/service/mount rows intentionally remain references until a native
   carrier is verified.
-- In-game end-to-end import of the new module build has not been re-run in
-  the isolated `tomeshare-dev` client: the scratch headless browser now
-  renders Foundry pages at a 500×320 viewport, below Foundry's minimum, so
-  the live client could not load after a reload. Contract-level payloads are
-  live-probed against dnd5e 6.1.2 (this file, §mapping contract); the full
-  in-app import runs on the next interactive `tomeshare-dev` session.
+- Item rolls from an actor (attack → damage activity chain) have not been
+  exercised; the mapping persists all fields v6 derives rolls from, but the
+  playability gate (roll onto a fresh character) remains open until the
+  interactive `tomeshare-dev` session.

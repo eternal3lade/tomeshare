@@ -447,3 +447,6 @@ async function createPack(slug, documentName) {
   game.packs.get(`world.${slug}`)?.load?.();
   return game.packs.get(`world.${slug}`);
 }
+
+// Test-visible surface: used by in-client verification probes; no runtime effect.
+export { runImport, mapEntries };
