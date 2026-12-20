@@ -277,6 +277,16 @@ export const AdversaryEntrySchema = z.object({
       }),
     )
     .default([]),
+  /** REACTIONS section items (P15): same shape as traits, kept separate. */
+  reactions: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        body: RichTextSchema,
+        warnings: z.array(WarningSchema).default([]),
+      }),
+    )
+    .default([]),
 });
 
 /** Equipment (P09, DL-012): item-like entries. Price/burden kept as source

@@ -189,6 +189,11 @@ export function assembleAdversaries(
           damage: x.damage,
           body: [{ type: "paragraph" as const, text: x.text }],
         })),
+        reactions: a.reactions.map((x) => ({
+          name: x.name,
+          body: [{ type: "paragraph" as const, text: x.text }],
+          warnings: [],
+        })),
         tags: ["adversary", "lotr-core"],
         provenance: prov(o, a.pages, ["Adversaries", a.name]),
         warnings: a.warnings,
