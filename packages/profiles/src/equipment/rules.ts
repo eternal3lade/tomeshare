@@ -25,6 +25,8 @@ export interface DetectedTable {
   rollSuppressed: boolean;
   /** Internal: printed first-column text per row, used for roll-table suppression. */
   firstCells: string[];
+  /** Internal: most recent in-table section band (e.g. "Martial Melee"). */
+  band?: string;
 }
 
 export interface EquipmentUnit {
@@ -628,6 +630,21 @@ function ingestRow(
   const head = parseInlineRow(nameCells.map((c) => c.text).join(" "));
   const nameText = collapseSpaces(nameCells.map((c) => c.text).join(" "));
   if (!head && !valueCells.length) {
+    // In-table section bands (e.g. "Simple Melee Weapons") are the book's
+    // only proficiency classification: a band row carries no cost or value
+    // cells and stamps every following row until the next band or table
+    // header (DetectedTable persists across pages).
+    if (table.category === "weapon") {
+      const band = /^(simple|martial)\s+(melee|ranged)\s+weapons?\.?$/i
+        .exec(nameText);
+      if (band)
+        table.band =
+          band[1]![0]!.toUpperCase() +
+          band[1]!.slice(1).toLowerCase() +
+          " " +
+          band[2]![0]!.toUpperCase() +
+          band[2]!.slice(1).toLowerCase();
+    }
     table.labelRows += 1;
     return;
   }
@@ -636,6 +653,10 @@ function ingestRow(
     table.labelRows += 1;
     return;
   }
+  // In-table section bands (e.g. "Simple Melee Weapons", "Martial Ranged
+  // Weapons") are the book's only proficiency classification: they carry no
+  // cost or value cells and stamp every following row of the table until the
+  // next band or header (tables continue across pages via DetectedTable).
   const unit = makeUnit(table, fingerprint, table.category, name, page);
   if (head) {
     unit.cost = head.cost;
@@ -648,8 +669,12 @@ function ingestRow(
     table.units += 1;
     return;
   }
-  if (table.category === "weapon") parseWeaponValue(valueText, unit);
-  else if (table.category === "armor") parseArmorValue(valueText, unit);
+  if (table.category === "weapon") {
+    parseWeaponValue(valueText, unit);
+    // Proficiency is the band in force when the row was printed (DL: printed
+    // tables carry no per-row column; the band IS the classification).
+    if (table.band) unit.columns.proficiency = table.band;
+  } else if (table.category === "armor") parseArmorValue(valueText, unit);
   else if (table.category === "mount") parseMountValue(valueText, unit);
   upsertUnit(units, unit);
   table.units += 1;

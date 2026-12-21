@@ -188,16 +188,67 @@ export function mapEquipmentEntry(
     return { documents: [journalReference(entry, bundleId, warn)], warnings };
   }
 
-  if (category !== "weapon" && category !== "armor") {
-    warn(
-      "equipment.category-unmapped",
-      `category "${category}" has no verified dnd5e Item mapping in P14`,
-    );
-    return { documents: [journalReference(entry, bundleId, warn)], warnings };
-  }
-
   if (category === "weapon") return mapWeapon(entry, bundleId, warnings);
-  return mapArmor(entry, bundleId, warnings);
+  if (category === "armor") return mapArmor(entry, bundleId, warnings);
+  if (category === "gear") return mapGear(entry, bundleId, warnings);
+  warn(
+    "equipment.category-unmapped",
+    `category "${category}" has no verified dnd5e Item mapping in P18`,
+  );
+  return { documents: [journalReference(entry, bundleId, warn)], warnings };
+}
+
+// Adventuring gear (arrows, backpacks, tools, …) has no richer printed
+// schema than cost/burden, so it maps to a generic equipment Item: the item
+// exists, is draggable, and carries exactly the printed columns — never a
+// guessed armor class or weapon property.
+function mapGear(
+  entry: EquipmentEntryT,
+  bundleId: string,
+  warnings: Warning[],
+): EquipmentMapping {
+  const warn = (code: string, message: string) =>
+    warnings.push({
+      code,
+      message,
+      page: entry.provenance.pages[0]?.start,
+    });
+  const price = parsePrice(entry.price);
+  const weight = parseWeight(entry.burden);
+  if (price.warning) warn(price.warning, `price "${entry.price}" not numeric`);
+  if (weight.warning)
+    warn(weight.warning, `weight "${entry.burden}" not numeric`);
+  const description = [
+    `<p><em>${escapeHtml(formatCitation(entry.provenance))}</em></p>`,
+    ...printedFields(entry)
+      .filter((l) => !/^(cost|weight):/i.test(l))
+      .map((line) => `<p>${escapeHtml(line)}</p>`),
+  ];
+  return {
+    documents: [
+      {
+        documentType: "Item",
+        data: {
+          name: entry.name,
+          type: "equipment",
+          system: {
+            description: { value: description.join("") },
+            source: { custom: formatCitation(entry.provenance) },
+            ...(price.system ? { price: price.system } : {}),
+            ...(weight.value !== undefined ? { weight: weight.value } : {}),
+            properties: [],
+          },
+          flags: buildFlags(entry, bundleId, {
+            category: "gear",
+            columns: entry.columns,
+            price: entry.price ?? null,
+            burden: entry.burden ?? null,
+          }),
+        },
+      },
+    ],
+    warnings,
+  };
 }
 
 function mapWeapon(
@@ -266,6 +317,20 @@ function mapWeapon(
       `<p>Properties: ${escapeHtml(entry.columns["properties"])}.</p>`,
     );
 
+  // Proficiency tier comes from the printed section band captured during
+  // extraction ("Martial Melee" etc.); the book prints no per-row column.
+  // Ammunition proves a ranged weapon (thrown weapons stay melee, matching
+  // the source's own "Melee or Ranged Weapon Attack" wording).
+  const band = (entry.columns["proficiency"] ?? "").trim().toLowerCase();
+  const martial = /^martial\b/.test(band);
+  const ranged = properties.includes("amm");
+  if (band.length === 0)
+    warn(
+      "equipment.proficiency-band-missing",
+      "no section band in scope; defaulted to simple",
+    );
+  const weaponType = `${martial ? "martial" : "simple"}${ranged ? "R" : "M"}`;
+
   return {
     documents: [
       {
@@ -278,8 +343,7 @@ function mapWeapon(
             source: { custom: formatCitation(entry.provenance) },
             ...(price.system ? { price: price.system } : {}),
             ...(weight.value !== undefined ? { weight: weight.value } : {}),
-            // Preserve the default proficiency tier; thrown alone is not ranged.
-            type: { value: properties.includes("amm") ? "simpleR" : "simpleM" },
+            type: { value: weaponType },
             damage: {
               ...(versatile
                 ? {

@@ -120,6 +120,40 @@ function isStrayChaFlavor(b: FlowBlock): boolean {
   return !/[A-Z][A-Z'’\-]{2,}\./.test(s) && !/Weapon Attack/i.test(s);
 }
 
+// Stat blocks print at body size 9 (or 8 for continuation fragments); the
+// narrative prose columns of the book print at 8.5. A 8.5pt paragraph inside
+// an adversary's block range is therefore flavor, and any mechanics marker
+// disqualifies it anyway.
+const FLAVOR_SIZE_MIN = 8.4;
+const FLAVOR_SIZE_MAX = 8.6;
+const MECHANIC_RE =
+  /weapon attack|armou?r class|hit points|challenge\s*\d|str\s+dex|\(\d+d\d+|to hit|\d+ ft\.|saving throw|attack roll|damage|advantage|disadvantage|bonus|proficienc|\bDC\s*\d/i;
+
+function isFlavorBlock(b: FlowBlock): boolean {
+  if (b.kind !== "body") return false;
+  if (b.size < FLAVOR_SIZE_MIN || b.size > FLAVOR_SIZE_MAX) return false;
+  const s = b.text.trim();
+  return (
+    s.length >= 60 && /[.!?]["']?$/.test(s) && !MECHANIC_RE.test(s.toLowerCase())
+  );
+}
+
+/** Trailing non-mechanical prose glued after the last mechanics sentence of
+ * an item ("A Southerner Champion may be a chieftain from Dunland, …") is
+ * flavor printed inside the stat box. Peel it off; keep ≥1 sentence. */
+function peelTrailingFlavor(text: string): { text: string; flavor: string } {
+  const sents = text.split(/(?<=\.)\s+/);
+  const flavor: string[] = [];
+  while (sents.length > 1) {
+    const last = sents[sents.length - 1]!.trim();
+    if (last.length >= 40 && !MECHANIC_RE.test(last.toLowerCase())) {
+      flavor.unshift(last);
+      sents.pop();
+    } else break;
+  }
+  return { text: sents.join(" ").trim(), flavor: flavor.join(" ") };
+}
+
 /** Find stat-block start headings with their block ranges. */
 function findBlocks(flow: FlowPage[]) {
   const found: { name: string; blocks: FlowBlock[]; pages: Set<number> }[] = [];
@@ -413,10 +447,14 @@ export function extractAdversaries(
 
   let adversaries: ExtractedAdversary[] = found.flatMap((f) => {
     const entryWarnings: Warning[] = [];
-    // Scores must be read from the full block set (a stray CHA column can
-    // exist only in blocks dropped as flavor for the item text).
-    const rawAll = f.blocks.map((b) => b.text.trim()).join("\n");
-    const raw = f.blocks
+    // Narrative prose columns (size 8.5, no mechanics markers) inside the
+    // block range are the creature's flavor text, never stat material.
+    const flavorBlocks = f.blocks.filter(isFlavorBlock);
+    const statBlocks = f.blocks.filter((b) => !isFlavorBlock(b));
+    // Scores must be read from the full stat block set (a stray CHA column
+    // can exist only in blocks dropped as flavor for the item text).
+    const rawAll = statBlocks.map((b) => b.text.trim()).join("\n");
+    const raw = statBlocks
       .filter((b) => !isStrayChaFlavor(b))
       .map((b) => b.text.trim())
       .join("\n");
@@ -443,14 +481,30 @@ export function extractAdversaries(
     const cut = ch ?? chDeferred;
     const rest = cut ? clean.slice(cut.index + cut[0].length) : clean;
     const { traits, attacks, reactions } = parseItems(rest);
+    // Trailing non-mechanical prose glued after an item's last mechanics
+    // sentence is flavor printed inside the stat box — peel it into the
+    // biography so item text stays mechanics-only.
+    const peeled: string[] = [];
+    const peel = <T extends { name: string; text: string }>(x: T): T => {
+      const p = peelTrailingFlavor(x.text);
+      if (p.flavor) peeled.push(p.flavor);
+      return { ...x, text: p.text };
+    };
+    const cleanTraits = [...traits.values()].map(peel);
+    const cleanAttacks = attacks.map(peel);
+    const cleanReactions = [...reactions.values()].map(peel);
+    const biography = [
+      ...flavorBlocks.map((b) => b.text.trim()),
+      ...peeled,
+    ].join("\n\n");
     return {
       name: f.name,
       scores,
       stats,
-      traits: [...traits.values()],
-      attacks,
-      reactions: [...reactions.values()],
-      biography: "",
+      traits: cleanTraits,
+      attacks: cleanAttacks,
+      reactions: cleanReactions,
+      biography,
       pages: [...f.pages].sort((a, z) => a - z),
       warnings: entryWarnings,
     };

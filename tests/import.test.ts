@@ -39,10 +39,15 @@ function pack(collection: string, documentName: string) {
   const docs: Record<string, unknown>[] = [];
   return {
     collection,
+    ownership: { PLAYER: "NONE", TRUSTED: "NONE" },
     documentName,
     metadata: { packageType: "world" },
-    getDocuments: async () => [...docs],
+    getIndex: async () =>
+      new Map(docs.map((d) => [d.id, { _id: d.id, flags: d.flags }])),
+    getDocument: async (id: string) => docs.find((d) => d.id === id),
+    getDocuments: vi.fn(async () => [...docs]),
     importDocument: vi.fn(async (doc: object) => {
+      Object.assign(doc, { id: `actual${docs.length}` });
       docs.push(doc as Record<string, unknown>);
       return doc;
     }),
@@ -100,13 +105,6 @@ it("writes a heroic culture to its journal and its race companion to the item pa
     actions: { create: 2, protected: 0 },
   });
   const r1 = (await run()) as { actions: Record<string, number> };
-  console.log(
-    "DOCS",
-    JSON.stringify({
-      j: (await page.getDocuments()).map((d) => d.flags?.tomeshare),
-      i: (await item.getDocuments()).map((d) => d.flags?.tomeshare),
-    }),
-  );
   expect(notifications.warn.mock.calls).toEqual([]);
   expect(notifications.error.mock.calls).toEqual([]);
   expect(r1.actions.create).toBe(2);
@@ -159,14 +157,189 @@ it("shows persistent preview results with destinations without writing", async (
   expect(item.importDocument).not.toHaveBeenCalled();
   expect(page.importDocument).not.toHaveBeenCalled();
 });
-async function setup(data = bundle) {
+const table = {
+  ...feature,
+  kind: "table",
+  results: [{ text: "One", weight: 1 }],
+};
+it("does not baseline a table missing persisted result IDs", async () => {
+  const { tables, run } = await setup({ ...bundle, entries: [table] });
+  expect(await run()).toBeUndefined();
+  expect(await tables.getDocuments()).toMatchObject([
+    { flags: { tomeshare: { baselineHash: null } } },
+  ]);
+});
+const ref = (target: string, role = "reference") => ({
+  role,
+  target,
+  name: "Target",
+});
+it("preflights partial dependencies before any write", async () => {
+  const { run, item } = await setup({
+    ...bundle,
+    entries: [feature, { ...journal, links: [ref(culture.id)] }],
+  });
+  expect(await run(true)).toBeUndefined();
+  expect(await run()).toBeUndefined();
+  expect(item.importDocument).not.toHaveBeenCalled();
+});
+it("rejects player-readable journals even without links", async () => {
+  const { page, run, item } = await setup();
+  page.ownership.TRUSTED = "LIMITED";
+  expect(await run()).toBeUndefined();
+  expect(item.importDocument).not.toHaveBeenCalled();
+});
+it("resolves cycles once and revises links to unchanged documents", async () => {
+  const first = {
+    ...journal,
+    links: [ref(culture.id), ref(feature.id, "optional")],
+  };
+  const second = { ...journal, id: culture.id, links: [ref(journal.id)] };
+  const { page, run, notifications } = await setup({
+    ...bundle,
+    entries: [first, second],
+  });
+  expect(await run()).toMatchObject({ ok: true });
+  expect(notifications.warn).toHaveBeenCalledWith(
+    expect.stringContaining("optional"),
+  );
+  const pages = await page.getDocuments();
+  expect(JSON.stringify(pages[0]?.pages)).toContain(
+    "@UUID[Compendium.world.audit-journalentry.JournalEntry.actual1]",
+  );
+  expect(await run()).toMatchObject({ actions: { unchanged: 2 } });
+  first.links = [ref(journal.id)];
+  expect(await run()).toMatchObject({ actions: { update: 1 } });
+  expect(JSON.stringify(pages[0]?.pages)).not.toContain("actual1");
+});
+it("uses the section folder and preserves page order", async () => {
+  const { page, run } = await setup();
+  Object.assign(page, { folders: new Map() });
+  const create = vi.fn(async (data: object) => ({ ...data, id: "folder1" }));
+  vi.stubGlobal("Folder", { create });
+  expect(await run()).toMatchObject({ ok: true });
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "Demo", sort: 100000, sorting: "m" }),
+    { pack: page.collection },
+  );
+  expect(await page.getDocuments()).toMatchObject([
+    { folder: "folder1", sort: 100000 },
+  ]);
+});
+it("allows Foundry page timestamps to change when linking without losing replay stability", async () => {
+  const { run, page } = await setup({
+    ...bundle,
+    entries: [{ ...journal, links: [ref(journal.id)] }],
+  });
+  const save = page.importDocument.getMockImplementation()!;
+  page.importDocument.mockImplementation(async (d) =>
+    save(
+      Object.assign(d, {
+        toObject: () => JSON.parse(JSON.stringify(d)),
+        update: async (delta: { pages?: object[] }) => {
+          if (delta.pages)
+            Object.assign(delta.pages[0]!, { _stats: { modifiedTime: 123 } });
+          Object.assign(d, delta);
+          return d;
+        },
+      }),
+    ),
+  );
+  expect(await run()).toMatchObject({ ok: true });
+  expect(await run()).toMatchObject({ actions: { unchanged: 1 } });
+});
+it("fails closed if a page update is lost", async () => {
+  const { page, run } = await setup({
+    ...bundle,
+    entries: [{ ...journal, links: [ref(journal.id)] }],
+  });
+  const save = page.importDocument.getMockImplementation()!;
+  page.importDocument.mockImplementation(async (doc) =>
+    save(
+      Object.assign(doc, {
+        update: async (delta: object) => {
+          if (!("pages" in delta)) Object.assign(doc, delta);
+          return doc;
+        },
+      }),
+    ),
+  );
+  expect(await run()).toBeUndefined();
+  expect(await page.getDocuments()).toMatchObject([
+    { flags: { tomeshare: { baselineHash: null } } },
+  ]);
+});
+it("checks persisted table revisions before stamping", async () => {
+  const row = { text: "Old", weight: 1 };
+  const { tables, run } = await setup({
+    ...bundle,
+    entries: [{ ...table, results: [row] }],
+  });
+  const save = tables.importDocument.getMockImplementation()!;
+  tables.importDocument.mockImplementation(async (doc) => {
+    (doc as { results: { _id: string }[] }).results[0]!._id = "stored";
+    return save(doc);
+  });
+  expect(await run()).toMatchObject({ ok: true });
+  row.text = "New";
+  expect(await run()).toMatchObject({ actions: { update: 1 } });
+  expect(await tables.getDocuments()).toMatchObject([
+    { results: [{ _id: "stored", name: "New" }] },
+  ]);
+  row.text = "Lost";
+  const doc = (await tables.getDocuments())[0]!;
+  doc.update = async (delta: object) => {
+    Object.assign(doc, delta);
+    if ("results" in delta)
+      (doc.results as { weight: number }[])[0]!.weight = 9;
+    return doc;
+  };
+  expect(await run()).toBeUndefined();
+});
+it("binds the canonical culture journal rather than the companion item", async () => {
+  const { page, run } = await setup({
+    ...bundle,
+    entries: [{ ...journal, links: [ref(culture.id)] }, culture],
+  });
+  expect(await run()).toMatchObject({ ok: true });
+  expect(JSON.stringify((await page.getDocuments())[0]?.pages)).toContain(
+    "@UUID[Compendium.world.audit-journalentry.JournalEntry.actual1]",
+  );
+});
+it("blocks a tagged restricted item in a shared pack", async () => {
+  const { item, run } = await setup({
+    ...bundle,
+    entries: [{ ...feature, tags: ["gm-only"] }],
+  });
+  item.ownership.PLAYER = "OBSERVER";
+  expect(await run()).toBeUndefined();
+});
+it("resolves a second clean destination without cached UUIDs", async () => {
+  const { page, item } = await setup({
+    ...bundle,
+    entries: [{ ...journal, links: [ref(feature.id)] }, feature],
+  });
+  page.collection = "world.fresh-journalentry";
+  item.collection = "world.fresh";
+  const save = item.importDocument.getMockImplementation()!;
+  item.importDocument.mockImplementation(async (doc) =>
+    Object.assign(await save(doc), { id: "freshItem" }),
+  );
+  const { runImport } = await import("../apps/foundry-module/src/main.js");
+  expect(await runImport("test.json", "fresh")).toMatchObject({ ok: true });
+  expect(JSON.stringify((await page.getDocuments())[0]?.pages)).toContain(
+    "@UUID[Compendium.world.fresh.Item.freshItem]",
+  );
+});
+async function setup(data: object = bundle) {
   vi.resetModules();
   const item = pack("world.audit", "Item"),
     page = pack("world.audit-journalentry", "JournalEntry");
   const notifications = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubGlobal("ui", { notifications });
-  vi.stubGlobal("game", { user: { isGM: true }, packs: [item, page] });
+  const tables = pack("world.audit-rolltable", "RollTable");
+  vi.stubGlobal("game", { user: { isGM: true }, packs: [item, page, tables] });
   const config = {
     documentClass: class {
       id = "synthetic";
@@ -184,7 +357,11 @@ async function setup(data = bundle) {
       }
     },
   };
-  vi.stubGlobal("CONFIG", { Item: config, JournalEntry: config });
+  vi.stubGlobal("CONFIG", {
+    Item: config,
+    JournalEntry: config,
+    RollTable: config,
+  });
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify(data)));
   vi.stubGlobal("document", { querySelector: () => null });
   vi.stubGlobal("Hooks", {
@@ -194,6 +371,7 @@ async function setup(data = bundle) {
   return {
     item,
     page,
+    tables,
     notifications,
     run: (dryRun = false) =>
       (
@@ -453,3 +631,67 @@ it.each(["fingerprint", "title", "edition", "digest", "valid"])(
     );
   },
 );
+it("uses indexed reads and resumes after cancellation without duplicating writes", async () => {
+  const { item, page, run } = await setup();
+  const { runImport } = await import("../apps/foundry-module/src/main.js");
+  const ctl = new AbortController();
+  const save = item.importDocument.getMockImplementation()!;
+  item.importDocument.mockImplementation(async (d) => {
+    const saved = await save(d);
+    ctl.abort();
+    return saved;
+  });
+  expect(
+    await runImport("test.json", "audit", { signal: ctl.signal }),
+  ).toMatchObject({ cancelled: true });
+  expect(page.importDocument).not.toHaveBeenCalled();
+  expect(await run()).toMatchObject({ actions: { unchanged: 1, create: 1 } });
+  expect(item.getDocuments).not.toHaveBeenCalled();
+  expect(item.importDocument).toHaveBeenCalledTimes(1);
+});
+it("quarantines a lost create acknowledgement rather than stamping or duplicating it", async () => {
+  const { item, run } = await setup({ ...bundle, entries: [feature] });
+  const save = item.importDocument.getMockImplementation()!;
+  item.importDocument.mockImplementationOnce(async (d) => {
+    await save(d);
+    throw Error("lost");
+  });
+  expect(await run()).toBeUndefined();
+  expect(await run()).toMatchObject({ actions: { protected: 1, create: 0 } });
+  expect(item.importDocument).toHaveBeenCalledTimes(1);
+});
+it("preserves the P16 source-only hash for journal equipment", async () => {
+  const entry = { ...feature, kind: "equipment", columns: {} };
+  const data = { ...bundle, entries: [entry] };
+  const { page, run } = await setup(data);
+  const { validateBundle } = await import("@tomeshare/schema");
+  const parsed = validateBundle(data);
+  if (!parsed.ok) throw Error("bad fixture");
+  const { digest } = await import("../apps/foundry-module/src/revisions.js");
+  await run();
+  const [doc] = await page.getDocuments();
+  expect(doc?.flags).toMatchObject({
+    tomeshare: {
+      contentHash: await digest((parsed.data as typeof data).entries[0]),
+    },
+  });
+});
+it("reports monotonic percentages including link and replay, with 100 only after verification", async () => {
+  await setup({
+    ...bundle,
+    entries: [culture, { ...journal, links: [ref(journal.id)] }],
+  });
+  const { runImport } = await import("../apps/foundry-module/src/main.js");
+  for (const replay of [false, true]) {
+    const seen: number[] = [];
+    const r = await runImport("test.json", "audit", {
+      onProgress: ({ percent }: { percent: number }) => seen.push(percent),
+    });
+    expect(r?.ok).toBe(true);
+    expect(seen[0]).toBe(0);
+    expect(seen.at(-1)).toBe(100);
+    expect(seen.filter((v) => v === 100)).toHaveLength(1);
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
+    if (!replay) expect(seen.some((v) => v > 25 && v < 99)).toBe(true);
+  }
+});

@@ -23,9 +23,10 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.8";
+export const MAPPER_VERSION = "1.11";
 
 export type TomeshareFlags = {
+  references?: ContentEntry["links"];
   contentHash?: string;
   baselineHash?: string | null;
   schemaVersion: number;
@@ -77,7 +78,8 @@ export function mapEntry(
   const flags = commonFlags(entry, bundleId);
   const html = blocksToHtml(entry.body);
   switch (entry.kind) {
-    case "feature":
+    case "feature": {
+      const advancement = featureAdvancements(entry.body, entry.id);
       return {
         documentType: "Item",
         data: {
@@ -88,11 +90,35 @@ export function mapEntry(
             requirements: "",
             source: { custom: formatCitation(entry.provenance) },
             type: { value: "general" },
+            ...(advancement.length ? { advancement } : {}),
           },
           flags,
         },
       };
-    case "journal":
+    }
+    case "journal": {
+      const page = entry.provenance.pages[0]!.start;
+      flags[FLAG_KEY].references = entry.links.filter(
+        (l) => l.role === "reference" || l.role === "optional",
+      );
+      return {
+        documentType: "JournalEntry",
+        data: {
+          name: entry.name,
+          sort: page * 100000,
+          pages: [
+            {
+              _id: entry.id,
+              name: entry.name,
+              text: {
+                content: `<h2 id="page-${page}">Page ${page}</h2>${html}`,
+              },
+            },
+          ],
+          flags,
+        },
+      };
+    }
     case "species":
     case "class":
     case "subclass":
@@ -116,6 +142,92 @@ export function mapEntry(
 }
 
 /* ----------------------------- P06 complex kinds ---------------------------- */
+
+const ASI_ABILITIES: Record<string, string> = {
+  strength: "str",
+  dexterity: "dex",
+  constitution: "con",
+  intelligence: "int",
+  wisdom: "wis",
+  charisma: "cha",
+};
+
+/** Deterministic alphanumeric advancement _id (Foundry id alphabet). */
+function advancementId(...parts: string[]): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5;
+  for (const s of parts)
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ (c + 0x9e37), 0x01000193) >>> 0;
+    }
+  let out = "";
+  for (const seed of [h1, h2, (h1 ^ h2) >>> 0, (h1 + h2) >>> 0]) {
+    let v = seed >>> 0;
+    for (let i = 0; i < 8; i++) {
+      out += "0123456789abcdef"[v & 0xf];
+      v >>>= 4;
+    }
+  }
+  return out;
+}
+
+/**
+ * dnd5e 6.x ability-score-increase advancements parsed from printed effect
+ * bullets ("Increase your Wisdom score by 1, to a maximum of 20."). A single
+ * named ability becomes a deterministic `fixed` increase; an "A or B" choice
+ * becomes `points` with every other ability `locked` — the same encoding the
+ * official 2024 backgrounds use. Anything unrecognised yields no advancement;
+ * the printed text always remains in the description either way.
+ */
+function featureAdvancements(body: Block[], entryId: string): unknown[] {
+  const out: unknown[] = [];
+  for (const block of body) {
+    if (block.type !== "list") continue;
+    for (const item of block.items ?? []) {
+      const m = /^Increase your ([A-Za-z ]+?) score by (\d+)/.exec(
+        item.text.trim(),
+      );
+      if (!m) continue;
+      const names = m[1]!.toLowerCase().split(/\s+or\s+/);
+      const keys = [...new Set(names.map((n) => ASI_ABILITIES[n]))];
+      const points = Number(m[2]);
+      if (
+        !points ||
+        keys.some((k): k is undefined => !k) ||
+        keys.length === 6 ||
+        !/maximum of 20/.test(item.text)
+      )
+        continue;
+      const fixed = Object.fromEntries(
+        Object.values(ASI_ABILITIES).map((k) => [
+          k,
+          keys.length === 1 && keys[0] === k ? points : 0,
+        ]),
+      );
+      const locked = Object.values(ASI_ABILITIES).filter(
+        (k) => !(keys as string[]).includes(k),
+      );
+      const single = keys.length === 1;
+      out.push({
+        _id: advancementId(entryId, item.text),
+        type: "AbilityScoreImprovement",
+        level: 0,
+        configuration: {
+          points: single ? 0 : points,
+          cap: points,
+          fixed,
+          locked: single ? [] : locked,
+        },
+        value: {},
+        name: "",
+        hint: "",
+      });
+    }
+  }
+  return out;
+}
 
 type BackgroundEntryT = Extract<ContentEntry, { kind: "background" }>;
 type AdversaryEntryT = Extract<ContentEntry, { kind: "adversary" }>;
@@ -413,46 +525,43 @@ function mapAdversary(
   if (stats["condition_immunities"])
     nativeTraits.ci = { value: ci, custom: "" };
 
-  // biography: full readable stat block (prose + every parsed line)
-  const bio: Block[] = [...entry.body];
-  for (const [key, text] of Object.entries(stats))
-    if (text) bio.push({ type: "definition", term: label(key) || key, text });
-  if (entry.traits.length) {
-    bio.push({ type: "heading", level: 2, text: "Traits" });
-    for (const t of entry.traits)
-      for (const b of t.body)
-        if (b.type === "paragraph")
-          bio.push({ type: "definition", term: t.name, text: b.text });
-        else bio.push(b);
-  }
-  if (entry.attacks.length) {
-    bio.push({ type: "heading", level: 2, text: "Actions" });
-    for (const a of entry.attacks) {
-      const summary = [
-        a.toHit ? `To Hit: ${a.toHit}` : "",
-        a.damage ? `Damage: ${a.damage}` : "",
-      ]
-        .filter(Boolean)
-        .join(" — ");
-      bio.push(
-        {
-          type: "definition",
-          term: a.name,
-          text: summary || (a.body.length ? "" : "See stat block."),
-        },
-        ...a.body,
-      );
-    }
-  }
+  // Languages: names with a direct dnd5e equivalent use the config key so
+  // the sheet renders them natively; the rest (Dunlendish, Adûnaic, …) stay
+  // verbatim in `custom`, which the sheet prints in the traits block. The
+  // printed line also remains in flags.structured.stats.
+  const LANGUAGE_KEYS: Record<string, string> = {
+    common: "common",
+    westron: "common",
+    dwarvish: "dwarvish",
+    khuzdul: "dwarvish",
+    orcish: "orc",
+  };
+  const languages: { value: string[]; custom: string } | undefined = stats[
+    "languages"
+  ]
+    ? (() => {
+        const names = (stats["languages"] ?? "")
+          .replace(/^languages\s*[:\-]?\s*/i, "")
+          .split(/[,;]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const value: string[] = [];
+        const custom: string[] = [];
+        for (const name of names) {
+          const key = LANGUAGE_KEYS[name.toLowerCase()];
+          if (key && !value.includes(key)) value.push(key);
+          else if (!custom.includes(name)) custom.push(name);
+        }
+        return { value, custom: custom.join(", ") };
+      })()
+    : undefined;
 
-  if (entry.reactions.length) {
-    bio.push({ type: "heading", level: 3, text: "Reactions" });
-    for (const r of entry.reactions)
-      for (const b of r.body)
-        if (b.type === "paragraph")
-          bio.push({ type: "definition", term: r.name, text: b.text });
-        else bio.push(b);
-  }
+  // biography: flavor prose ONLY. Mechanics (ability scores, traits, attacks)
+  // live natively on the sheet — the NPC sheet renders scores/AC/HP, and
+  // traits/attacks/reactions are embedded items — so duplicating them in the
+  // Details tab would restate what the sheet already shows. The full printed
+  // stat block remains available in flags.structured.
+  const bio: Block[] = [...entry.body];
 
   // Deterministic 16-char child ids (same derivation as advancement nodes)
   // so repeated imports produce byte-identical embedded documents.
@@ -483,7 +592,11 @@ function mapAdversary(
           movement: { speeds },
           senses: { ranges: senseRanges },
         },
-        details: { cr, biography: { value: blocksToHtml(bio) } },
+        details: {
+          cr,
+          biography: { value: blocksToHtml(bio) },
+          ...(languages ? { languages } : {}),
+        },
         skills: mapSkills(entry, cr, passive),
         ...(Object.keys(nativeTraits).length ? { traits: nativeTraits } : {}),
       },
@@ -505,22 +618,40 @@ function mapTable(
   bundleId: string,
   flags: Record<string, unknown>,
 ): DocumentPayload {
+  const explicit = entry.results.some((r) => r.range);
   let acc = 0;
   const results = entry.results.map((r) => {
-    const from = acc + 1;
-    acc += r.weight;
+    if (explicit && !r.range)
+      throw new Error("Mixed explicit and implicit table ranges");
+    const from = r.range?.min ?? acc + 1;
+    const to = r.range?.max ?? acc + r.weight;
+    acc = Math.max(acc, to);
+    // v13+ TableResult schema: `name` renders as the single results-list
+    // line; the deprecated `text` shim lands in `description`, which the
+    // sheet then renders a second time under the name. No description.
     return {
-      description: sanitizeHtml(r.text),
-      range: [from, acc] as [number, number],
+      name: r.text,
+      range: [from, to],
       weight: r.weight,
       type: "text",
     };
   });
+  const formula = entry.formula ?? `1d${acc}`;
+  const [count = 0, faces = 0] = formula.split("d").map(Number);
+  if (
+    faces > 9999 ||
+    results.some(({ range }) => range[0]! < count || range[1]! > count * faces)
+  )
+    throw new Error("Table range outside dice domain");
   return {
     documentType: "RollTable",
     data: {
       name: entry.name,
-      formula: `1d${acc || 1}`,
+      formula,
+      // The printed grid is the results list (rendered once per row by the
+      // sheet); restating it in the description duplicated every entry.
+      // Only genuine preamble prose stays in the description.
+      description: blocksToHtml(entry.body.filter((b) => b.type !== "table")),
       results,
       flags,
     },

@@ -55,6 +55,9 @@ import {
   extractCommonVirtues,
   extractCrafts,
   extractHeroicCultures,
+  extractReferenceJournals,
+  extractReferenceTables,
+  LOTR_VIRTUE_SECTIONS,
   scanEquipmentTables,
   syntheticTables,
   type FlowPage,
@@ -210,7 +213,9 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
   const flow = readFlow(flowPath, fingerprint);
 
   const o = { fingerprint, bookTitle: pd.bookTitle, edition };
-  const virtues = extractCommonVirtues(flow, fingerprint);
+  const virtues = extractCommonVirtues(flow, fingerprint, {
+    sections: LOTR_VIRTUE_SECTIONS,
+  });
   const cultures = extractHeroicCultures(flow, fingerprint, {
     cultures: pd.cultures,
   });
@@ -274,6 +279,11 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
       `unresolved identity collisions (add provenance.sourceKey in the profile): ${JSON.stringify(collisions).slice(0, 500)}`,
     );
   entries.forEach((e, i) => (e.id = ids[i]!));
+  // Canonical links require final, collision-resolved IDs.
+  entries.push(...extractReferenceTables({ flow }, o));
+  entries.push(...extractReferenceJournals(flow, o, entries));
+  if (new Set(entries.map((e) => e.id)).size !== entries.length)
+    fail("reference identity collision");
   for (const e of entries) {
     const v = validateEntry(e);
     if (!v.ok)
@@ -327,7 +337,7 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
     for (const f of (e as unknown as { features?: string[] }).features ?? [])
       if (byId.has(f)) edges.push({ from: e.id, to: f });
     for (const l of e.links ?? [])
-      if (l.target && byId.has(l.target))
+      if (l.role !== "optional" && l.target && byId.has(l.target))
         edges.push({ from: e.id, to: l.target });
     for (const r of (e as unknown as { relationships?: { entryId?: string }[] })
       .relationships ?? [])

@@ -1,21 +1,8 @@
-import { prepareGrants } from "./advancement-links.js";
-/**
- * TomeShare Import — minimal Phase 0 module UI.
- * Sidebar button → form dialog (bundle file picker + pack id) → duplicate-safe
- * import into a world compendium → verified summary notification.
- *
- * All mapping/planning logic is bundled from @tomeshare/foundry-adapter
- * (build.mjs); this file only wires Foundry UI + document calls.
- */
-import { bindChildren, digest, snapshot, stamp } from "./revisions.js";
-import { validateBundle, validateManifest } from "@tomeshare/schema";
-import {
-  escapeHtml,
-  FLAG_KEY,
-  mapEntries,
-  planImport,
-} from "@tomeshare/foundry-adapter";
-
+import { privateOwnership } from "./references.js";
+import { streamImport } from "./stream.js";
+import { openInput } from "./input.js";
+import { withWriter } from "./checkpoint.js";
+import { escapeHtml, mapEntries } from "@tomeshare/foundry-adapter";
 const BUNDLE_DIR = "modules/tomeshare-import/bundles";
 
 const notify = (message, type = "info") => {
@@ -46,25 +33,47 @@ function mountImporter(root) {
   mount.appendChild(btn);
 }
 
-async function bundleListing() {
-  const browsed = await FilePicker.browse("data", BUNDLE_DIR, {
-    extensions: [".json"],
-    wildcard: false,
-  });
-  return (browsed.files || []).map((f) => ({
-    path: typeof f === "string" ? f : f.path,
-    size: f.size ?? 0,
-  }));
+import { bundleLabel, bundleListing, selectDefaultBundle } from "./bundles.js";
+
+async function lastUsed() {
+  try {
+    return {
+      bundle: String(
+        (await game.settings.get("tomeshare-import", "lastBundle")) || "",
+      ),
+      destination: String(
+        (await game.settings.get("tomeshare-import", "lastDestination")) || "",
+      ),
+    };
+  } catch {
+    return { bundle: "", destination: "" };
+  }
+}
+
+async function remember(file, destination) {
+  try {
+    await game.settings.set("tomeshare-import", "lastBundle", file);
+    if (destination)
+      await game.settings.set(
+        "tomeshare-import",
+        "lastDestination",
+        destination,
+      );
+  } catch {
+    /* preference persistence is best-effort */
+  }
 }
 
 export function openDialog() {
   return bundleListing()
-    .then((bundles) => {
+    .then(async (bundles) => {
+      const last = await lastUsed();
+      const selected = selectDefaultBundle(bundles, last.bundle);
       const options = bundles.length
         ? bundles
             .map(
               (b) =>
-                `<option value="${escapeHtml(b.path).replaceAll('"', "&quot;")}">${escapeHtml(b.path)} (${Math.round(b.size / 1024)} KB)</option>`,
+                `<option value="${escapeHtml(b.path).replaceAll('"', "&quot;")}"${b.path === selected ? " selected" : ""}>${escapeHtml(bundleLabel(b))}</option>`,
             )
             .join("")
         : `<option value="">(no bundles found in ${BUNDLE_DIR})</option>`;
@@ -78,7 +87,7 @@ export function openDialog() {
           </div>
           <div class="form-group">
             <label>Target world compendium</label>
-            <input type="text" name="pack" placeholder="derived from bundle id"/>
+            <input type="text" name="pack" placeholder="derived from bundle id" value="${escapeHtml(last.destination)}"/>
           </div>
         </form>`,
         buttons: {
@@ -117,7 +126,7 @@ export function openDialog() {
               const packId = (html.find('[name="pack"]').val() || "").trim();
               if (!file)
                 return notify("TomeShare: choose a bundle file first.", "warn");
-              await runImport(file, packId);
+              await importWithProgress(file, packId);
             },
           },
         },
@@ -130,86 +139,63 @@ export function openDialog() {
     });
 }
 
-let importing = false;
-
-async function sha256Hex(text) {
-  const buf = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(text),
-  );
-  return [...new Uint8Array(buf)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/**
- * Resolve a bundle file OR a transport manifest (P10). For manifests every
- * chunk is fetched, digest-checked, size-checked and schema-validated HERE —
- * a bad final chunk therefore aborts before a single document is written.
- */
-async function resolveInput(file) {
-  // no-store: bundles/manifests are regenerated on disk between imports
-  const raw = await fetch(`/${file}`, { cache: "no-store" }).then((r) =>
-    r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`)),
-  );
-  const doc = JSON.parse(raw);
-  if (doc?.manifestVersion === 1) {
-    const mv = validateManifest(doc);
-    if (!mv.ok) throw new Error(`invalid manifest at ${mv.errors[0]?.path}`);
-    const m = mv.data;
-    const dir = file.replace(/[^/]*$/, "");
-    const seen = new Set();
-    const entries = [];
-    for (const c of m.chunks) {
-      const path = `${dir}chunks/chunk-${c.chunkId}.json`;
-      const text = await fetch(`/${path}`, { cache: "no-store" }).then((r) =>
-        r.ok ? r.text() : Promise.reject(new Error(`chunk missing: ${path}`)),
-      );
-      if (new TextEncoder().encode(text).length !== c.bytes)
-        throw new Error(`chunk ${c.chunkId}: size mismatch`);
-      if ((await sha256Hex(text)) !== c.digest)
-        throw new Error(`chunk ${c.chunkId}: digest mismatch`);
-      const bv = validateBundle(JSON.parse(text));
-      if (!bv.ok)
-        throw new Error(`chunk ${c.chunkId} invalid at ${bv.errors[0]?.path}`);
-      if (
-        ["fingerprint", "title", "edition"].some(
-          (key) => bv.data.book[key] !== m.book[key],
-        )
-      )
-        throw new Error(`chunk ${c.chunkId}: book mismatch`);
-      if (bv.data.bundleId !== c.chunkId)
-        throw new Error(`chunk ${c.chunkId}: internal bundleId differs`);
-      const ids = bv.data.entries.map((e) => e.id);
-      if (
-        ids.length !== c.entries.length ||
-        !c.entries.every((id) => ids.includes(id))
-      )
-        throw new Error(`chunk ${c.chunkId}: contents differ from manifest`);
-      for (const id of ids) {
-        if (seen.has(id)) throw new Error(`entry ${id} in more than one chunk`);
-        seen.add(id);
-      }
-      entries.push(...bv.data.entries);
-    }
-    if (seen.size !== m.counts.entries)
-      throw new Error("chunk entry totals differ from manifest counts");
-    return {
-      kind: "manifest",
-      chunks: m.chunks.length,
-      bundle: {
-        schemaVersion: 1,
-        bundleId: m.libraryKey,
-        generatedAt: m.generatedAt,
-        book: m.book,
-        entries,
+// Keep the meter outside the sidebar: Foundry can redraw settings during pack creation.
+export async function importWithProgress(file, packId) {
+  const ctl = new AbortController();
+  const panel = document.createElement("section");
+  panel.className = "tomeshare-progress";
+  panel.style.cssText =
+    "position:fixed;bottom:4rem;left:50%;transform:translateX(-50%);width:min(26rem,90vw);z-index:100000;pointer-events:auto;padding:1rem;background:#181c26;color:#fff;border:1px solid #ad935d;border-radius:8px;box-shadow:0 6px 24px #0008";
+  const status = document.createElement("strong");
+  status.setAttribute("role", "status");
+  status.textContent = "TomeShare · Opening file · 0%";
+  const meter = document.createElement("progress");
+  meter.max = 100;
+  meter.value = 0;
+  meter.setAttribute("aria-label", "TomeShare import progress");
+  meter.style.cssText = "width:100%;accent-color:#71dab8;margin:8px 0";
+  const pause = document.createElement("button");
+  pause.type = "button";
+  pause.textContent = "Pause import";
+  pause.style.color = "white";
+  pause.onclick = () => {
+    pause.disabled = true;
+    pause.textContent = "Pausing after current operation…";
+    ctl.abort();
+  };
+  panel.append(status, meter, pause);
+  document.body.append(panel);
+  const labels = {
+    validate: "Validating",
+    features: "Importing features",
+    write: "Writing documents",
+    link: "Linking journals",
+    verify: "Verifying",
+    done: "Finished",
+  };
+  try {
+    const result = await runImport(file, packId, {
+      signal: ctl.signal,
+      onProgress: ({ phase, percent }) => {
+        meter.value = percent;
+        const label = `TomeShare · ${labels[phase]} · ${percent}%`;
+        if (label !== status.textContent) status.textContent = label;
+        if (percent === 100) pause.disabled = true;
       },
-    };
+    });
+    if (result?.ok) {
+      if (!result.dryRun) await remember(file, packId);
+      pause.remove();
+      setTimeout(() => panel.remove(), 1200);
+    } else panel.remove();
+    return result;
+  } catch (error) {
+    panel.remove();
+    throw error;
   }
-  const result = validateBundle(doc);
-  if (!result.ok) throw new Error(`invalid bundle at ${result.errors[0].path}`);
-  return { kind: "bundle", chunks: 1, bundle: result.data };
 }
+
+let importing = false;
 
 async function runImport(file, packId, opts = {}) {
   const dryRun = Boolean(opts.dryRun);
@@ -217,212 +203,30 @@ async function runImport(file, packId, opts = {}) {
   importing = true;
   const t0 = performance.now();
   try {
-    const input = await resolveInput(file);
-    const bundle = input.bundle;
-    const slug = packId || `tomeshare-${bundle.bundleId.slice(0, 8)}`;
+    if (!game.user?.isGM) throw new Error("GM only");
+    const input = await openInput(file, opts.signal);
+
+    const slug = packId || `tomeshare-${input.libraryKey.slice(0, 8)}`;
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug))
       throw new Error(
         "use a lowercase pack id with letters, numbers, hyphens or underscores",
       );
-    const totals = { create: 0, update: 0, unchanged: 0, protected: 0 };
-    const groups = new Map();
-    const ids = new Set();
-    for (const entry of bundle.entries) {
-      if (ids.has(entry.id)) throw new Error("duplicate entry id");
-      ids.add(entry.id);
-      const types = [
-        ...new Set(mapEntries(entry, "").map((p) => p.documentType)),
-      ];
-      if (!types.length) throw new Error("unsupported entry kind");
-      for (const type of types) {
-        if (!groups.has(type)) groups.set(type, []);
-        groups.get(type).push(entry);
-      }
-    }
-    // Resolve every destination before creating packs or writing documents.
-    const packs = game.packs.filter((p) => p.metadata.packageType === "world");
-    const jobs = [];
-    for (const [type, entries] of groups) {
-      const name = type === "Item" ? slug : `${slug}-${type.toLowerCase()}`;
-      const collection = `world.${name}`;
-      const pack = packs.find((p) => p.collection === collection);
-      if (pack && (pack.documentName !== type || pack.locked))
-        throw new Error(
-          `${collection} is locked or has the wrong document type`,
-        );
-      const existing = pack ? await pack.getDocuments() : [];
-      const hashes = new Map(
-        await Promise.all(
-          entries.map(async (e) => [
-            e.id,
-            await digest(
-              e.kind === "equipment" && type === "Item"
-                ? { equipmentMapping: 2, entry: e }
-                : e,
-            ),
-          ]),
-        ),
-      );
-      const prior = await Promise.all(
-        existing
-          .filter((d) =>
-            hashes.has((d.flags?.[FLAG_KEY]?.entryId ?? "").split(":")[0]),
-          )
-          .map(async (d) => ({
-            _id: d.id,
-            flags: d.flags,
-            liveHash: await snapshot(d),
-          })),
-      );
-      const plan = planImport(
-        { bundleId: bundle.bundleId, entries, hashes },
-        prior,
-        { documentType: type },
-      );
-      const DocumentClass = await getDocumentClass(type);
-      const grants = prepareGrants(plan, existing, collection);
-      jobs.push({
-        grants,
-        DocumentClass,
-        name,
-        type,
-        collection,
-        pack,
-        hashes,
-        plan,
-        byId: new Map(existing.map((d) => [d.id, d])),
-        create: plan.create.map((p) => new DocumentClass(p.data)),
-      });
-    }
-    if (dryRun) {
-      const byKind = {};
-      let create = 0;
-      let update = 0;
-      let unchanged = 0;
-      for (const job of jobs) {
-        create += job.plan.create.length;
-        update += job.plan.update.filter((p) =>
-          bindChildren(job.byId.get(p._id), p.data),
-        ).length;
-        unchanged += job.plan.skip.filter(
-          (s) => s.reason === "unchanged",
-        ).length;
-      }
-      for (const entry of bundle.entries)
-        byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1;
-      return {
-        ok: true,
-        dryRun: true,
-        source: input.kind,
-        chunks: input.chunks,
-        libraryKey: bundle.bundleId,
-        entries: bundle.entries.length,
-        byKind,
-        targets: jobs.map((j) => j.collection),
-        actions: {
-          create,
-          update,
-          unchanged,
-          protected:
-            jobs.reduce(
-              (n, j) =>
-                n +
-                j.plan.create.length +
-                j.plan.update.length +
-                j.plan.skip.length,
-              0,
-            ) -
-            create -
-            update -
-            unchanged,
-        },
-        elapsedMs: Math.round(performance.now() - t0),
-      };
-    }
-    for (const job of jobs) {
-      const { name, type, collection, hashes, plan, byId, create } = job;
-      const pack = job.pack ?? (await createPack(name, type));
-      const protectedIds = new Set();
-      function protect(entryId, reason) {
-        protectedIds.add(entryId);
-        notify(
-          `TomeShare: ${collection} preserved ${entryId} (${reason})`,
-          "warn",
-        );
-      }
-      for (const { entryId, reason } of plan.skip)
-        if (reason !== "unchanged") protect(entryId, reason);
-      for (const [index, preview] of create.entries()) {
-        const payload = plan.create[index].data;
-        job.grants.bind(payload);
-        const doc = payload.system?.advancement
-          ? new job.DocumentClass(payload)
-          : preview;
-        const saved = await pack.importDocument(doc);
-        if (saved?.flags?.[FLAG_KEY]?.entryId !== doc.flags[FLAG_KEY].entryId) {
-          notify(`TomeShare: verification mismatch in ${collection}`, "warn");
-          return;
-        }
-        await stamp(saved, doc.flags[FLAG_KEY]);
-        job.grants.remember(saved);
-      }
-      totals.create += create.length;
-      let updated = 0;
-      for (const update of plan.update) {
-        const doc = byId.get(update._id);
-        const expected = update.data.flags[FLAG_KEY];
-        if ((await snapshot(doc)) !== doc.flags[FLAG_KEY].baselineHash) {
-          protect(expected.entryId, "local_edit");
-          continue;
-        }
-        if (!bindChildren(doc, update.data)) {
-          protect(expected.entryId, "embedded_change");
-          continue;
-        }
-        job.grants.bind(update.data);
-        const saved = await doc.update(stripId(update.data));
-        await stamp(saved, expected);
-        updated++;
-      }
-      totals.update += updated;
-      totals.protected += protectedIds.size;
-      totals.unchanged += plan.skip.filter(
-        (s) => s.reason === "unchanged",
-      ).length;
-      const after = await pack.getDocuments();
-      const verified = new Set();
-      let mismatch = false;
-      for (const doc of after) {
-        const f = doc.flags?.[FLAG_KEY];
-        const base = (f?.entryId ?? "").split(":")[0];
-        if (!f || protectedIds.has(f.entryId) || !hashes.has(base)) continue;
-        if (
-          verified.has(f.entryId) ||
-          f.contentHash !== hashes.get(base) ||
-          f.baselineHash !== (await snapshot(doc))
-        )
-          mismatch = true;
-        else verified.add(f.entryId);
-      }
-      if (mismatch || verified.size + protectedIds.size !== hashes.size) {
-        notify(`TomeShare: verification mismatch in ${collection}`, "warn");
-        return;
-      }
-      notify(
-        `TomeShare: ${collection} → created ${create.length}, updated ${updated}, skipped ${hashes.size - create.length - updated} (verified ${verified.size}, protected ${protectedIds.size})`,
-        "info",
-      );
-    }
-    return {
-      ok: true,
-      source: input.kind,
-      chunks: input.chunks,
-      libraryKey: bundle.bundleId,
-      entries: bundle.entries.length,
-      actions: totals,
-      elapsedMs: Math.round(performance.now() - t0),
-    };
+    const execute = () =>
+      streamImport(input, slug, opts, { notify, getDocumentClass, createPack });
+    const result = dryRun
+      ? await execute()
+      : await withWriter(game.world?.id ?? "test", execute);
+    return { ...result, elapsedMs: Math.round(performance.now() - t0) };
   } catch (e) {
+    if (opts.signal?.aborted && e === opts.signal.reason) {
+      notify(
+        "TomeShare paused. Import the same file and destination to resume.",
+        "warn",
+      );
+      return { ok: false, cancelled: true };
+    }
+    if (e.message?.includes("verification mismatch"))
+      notify("TomeShare: verification mismatch", "warn");
     console.error("TomeShare import failed", e);
     if (dryRun && opts.showError)
       new Dialog({
@@ -435,12 +239,6 @@ async function runImport(file, packId, opts = {}) {
   } finally {
     importing = false;
   }
-}
-
-function stripId(data) {
-  const { _id, ...rest } = data;
-  void _id;
-  return rest;
 }
 
 let _classCache = {};
@@ -465,14 +263,14 @@ async function getDocumentClass(docName) {
   return Cls;
 }
 
-async function createPack(slug, documentName) {
+async function createPack(slug, documentName, restricted) {
   const title = `TomeShare (${slug})`;
   await CompendiumCollection.createCompendium({
     type: documentName,
     label: title,
     name: slug,
     path: `world/${slug}`,
-    ownership: { PLAYER: "OBSERVER" },
+    ownership: restricted ? privateOwnership : { PLAYER: "OBSERVER" },
     config: { scope: "world" },
   });
   game.packs.get(`world.${slug}`)?.load?.();

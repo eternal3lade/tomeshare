@@ -175,7 +175,9 @@ export function assembleAdversaries(
         id: stableId(o.fingerprint, "adversary", a.name),
         kind: "adversary" as const,
         name: a.name,
-        body: [],
+        body: a.biography
+          ? [{ type: "paragraph" as const, text: a.biography }]
+          : [],
         scores: a.scores,
         stats: a.stats,
         traits: a.traits.map((t) => ({

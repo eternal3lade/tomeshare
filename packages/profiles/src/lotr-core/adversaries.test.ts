@@ -571,3 +571,72 @@ describe("extractAdversaries", () => {
     expect(a.attacks).toEqual([]);
   });
 });
+
+describe("extractAdversaries biography separation", () => {
+  const mkFlow = (extraFlavor: boolean): FlowPage[] => [
+    {
+      page: 150,
+      half: 0,
+      width: 306,
+      height: 790,
+      bodySize: 8,
+      blocks: [
+        b("heading", 0, 700, 13, "Fen Raider"),
+        b("small", 0, 686, 8, "Medium humanoid (synthetic folk)"),
+        b(
+          "body",
+          0,
+          672,
+          9,
+          "STR DEX CON INT WIS CHA 14 (+2) 11 (+0) 12 (+1) 9 (-1) 11 (+0) 9 (-1)ARMOUR CLASS 14 (hide armour, shield)HIT POINTS 16 (3d8 + 3)SPEED 30 ft.LANGUAGES Synthetic, CommonCHALLENGE 1/4 (50 XP, proficiency bonus +2)RECKLESS HATRED. At the start of its turn, the Fen Raider can gain advantage on all melee weapon attack rolls during that turn.",
+        ),
+        b(
+          "body",
+          0,
+          650,
+          9,
+          "ACTIONSSPEAR. Melee or Ranged Weapon Attack : +4 to hit, reach 5 ft. or range 20/60 ft., one target. Hit: 5 (1d6 + 2) piercing damage, or 6 (1d8 + 2) piercing damage if used with two hands to make a melee attack." +
+            (extraFlavor
+              ? " A Fen Raider may be a riverland outlaw, a reaver-lord uniting fractious hamlets, or just a particularly vicious brigand."
+              : ""),
+        ),
+        ...(extraFlavor
+          ? [
+              b(
+                "body",
+                0,
+                420,
+                8.5,
+                "When a particularly bitter spring has passed, folk from the fens may assemble war parties and look for some isolated homestead to plunder, before retreating just as quickly back into the mists.",
+              ),
+            ]
+          : []),
+        b("subhead", 0, 380, 12, "other folk"),
+      ],
+    },
+  ];
+
+  it("captures a printed flavor paragraph as biography, not item text", () => {
+    const res = extractAdversaries(mkFlow(false), FP, {});
+    const a = res.adversaries.find((x) => x.name === "Fen Raider")!;
+    expect(a.biography).toBe("");
+    expect(a.attacks[0]!.text).not.toContain("riverland outlaw");
+  });
+
+  it("splits glued trailing flavor out of the last attack into biography", () => {
+    const res = extractAdversaries(mkFlow(true), FP, {});
+    const a = res.adversaries.find((x) => x.name === "Fen Raider")!;
+    expect(a.attacks[0]!.text).toContain("two hands to make a melee attack.");
+    expect(a.attacks[0]!.text).not.toContain("riverland outlaw");
+    expect(a.biography).toContain("riverland outlaw");
+  });
+
+  it("merges block-level flavor and peeled glue into the biography", () => {
+    const res = extractAdversaries(mkFlow(true), FP, {});
+    const a = res.adversaries.find((x) => x.name === "Fen Raider")!;
+    expect(a.biography).toContain("bitter spring");
+    expect(a.biography).toContain("riverland outlaw");
+    expect(a.stats["languages"]).toBe("Synthetic, Common");
+  });
+});
+

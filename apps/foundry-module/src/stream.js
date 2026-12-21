@@ -1,0 +1,379 @@
+import {
+  checkAccess,
+  organize,
+  linked,
+  verify,
+  verifyTable,
+} from "./references.js";
+import { visit } from "./advancement-links.js";
+import { digest, snapshot, stamp, bindChildren } from "./revisions.js";
+import {
+  mapEntries,
+  planImport,
+  MAPPER_VERSION,
+} from "@tomeshare/foundry-adapter";
+import { openCheckpoint } from "./checkpoint.js";
+
+const flags = (d) => d?.flags?.tomeshare;
+// Link projection only. Preserve existing baseline semantics on replay.
+function linkProjection(raw) {
+  const obj = structuredClone(raw);
+  const stats = obj.pages[0]._stats;
+  if (stats) {
+    delete stats.modifiedTime;
+    if (!Object.keys(stats).length) delete obj.pages[0]._stats;
+  }
+  return snapshot({ toObject: () => obj });
+}
+const counts = () => ({ create: 0, update: 0, unchanged: 0, protected: 0 });
+async function indexPack(pack) {
+  const ids = new Map();
+  if (!pack) return ids;
+  const rows = await pack.getIndex({ fields: ["flags.tomeshare.entryId"] });
+  for (const row of rows.values()) {
+    const key = flags(row)?.entryId;
+    if (!key) continue;
+    if (ids.has(key)) throw Error("Ambiguous pack identity " + key);
+    ids.set(key, row._id);
+  }
+  return ids;
+}
+async function original(entry, libraryKey) {
+  const hash = await digest(
+    entry.kind === "equipment" &&
+      mapEntries(entry, libraryKey)[0]?.documentType === "Item"
+      ? { equipmentMapping: 2, entry }
+      : entry,
+  );
+  return {
+    bundleId: libraryKey,
+    entries: [entry],
+    hashes: new Map([[entry.id, hash]]),
+  };
+}
+// Retain only identities, hashes and edges between passes, never source bodies.
+export async function streamImport(
+  input,
+  slug,
+  opts,
+  { notify, getDocumentClass, createPack },
+) {
+  const { libraryKey, manifestDigest, chunks, entries } = input;
+  const dryRun = Boolean(opts.dryRun);
+  const checkpoint = dryRun
+    ? null
+    : openCheckpoint({
+        world: game.world?.id ?? "test",
+        library: libraryKey,
+        destination: slug,
+        manifestDigest,
+        mapper: MAPPER_VERSION,
+      });
+  const jobs = new Map(),
+    records = new Map(),
+    byKind = {},
+    actions = counts();
+  const packs = game.packs.filter((p) => p.metadata.packageType === "world");
+  const phases = new Map();
+  // Validation counts source entries. Writes count mapped documents plus link passes.
+  let completed = 0,
+    validated = 0,
+    units = 0,
+    done = 0;
+  function progress(phase, chunk) {
+    const percent =
+      phase === "validate"
+        ? Math.floor((25 * validated) / Math.max(1, entries))
+        : phase === "verify"
+          ? 99
+          : 25 + Math.floor((73 * done) / Math.max(1, units));
+    opts.onProgress?.({ phase, chunk, completed, entries, chunks, percent });
+    opts.signal?.throwIfAborted();
+  }
+  async function destination(type, entry) {
+    if (!jobs.has(type)) {
+      const name = type === "Item" ? slug : `${slug}-${type.toLowerCase()}`,
+        collection = `world.${name}`;
+      const pack = packs.find((p) => p.collection === collection);
+      if (pack && (pack.documentName !== type || pack.locked))
+        throw Error(`${collection} is locked or has the wrong document type`);
+      jobs.set(type, {
+        name,
+        collection,
+        type,
+        pack,
+        ids: await indexPack(pack),
+        DocumentClass: await getDocumentClass(type),
+        totals: counts(),
+        restricted: ["JournalEntry", "RollTable"].includes(type),
+      });
+    }
+    const job = jobs.get(type);
+    job.restricted ||= entry.tags.includes("gm-only");
+    if (job.pack && job.restricted) checkAccess(job.pack);
+    return job;
+  }
+  for (let i = 0; i < chunks; i++) {
+    progress("validate", i);
+    const chunk = await input.read(i);
+    for (const entry of chunk.entries) {
+      progress("validate", i);
+      validated++;
+      byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1;
+      const source = await original(entry, libraryKey);
+      const payloads = planImport(source, []).create;
+      if (!payloads.length) throw Error("unsupported entry kind");
+      for (const { documentType: type, data } of payloads) {
+        const job = await destination(type, entry),
+          key = flags(data).entryId,
+          id = job.ids.get(key);
+        if (records.has(key)) throw Error("duplicate entry id");
+        const doc = id ? await job.pack.getDocument(id) : null;
+        if (id) verify(flags(doc)?.entryId === key);
+        const live = doc ? await snapshot(doc) : null;
+        const prior = doc
+          ? [{ _id: id, flags: doc.flags, liveHash: live }]
+          : [];
+        const plan = planImport(source, prior, { documentType: type });
+        const skip = plan.skip.find((s) => s.entryId === key);
+        const state = checkpoint?.get(key);
+        const rec = {
+          key,
+          job,
+          i,
+          id,
+          live,
+          feat: type === "Item" && data.type === "feat",
+          refs: flags(data).references,
+          targets: [],
+          grants: [],
+          action: id ? "update" : "create",
+        };
+        if (skip?.reason === "unchanged") rec.action = "unchanged";
+        else if (skip) {
+          if (
+            skip.reason === "no_baseline" &&
+            state?.id === id &&
+            ((state?.hash === live &&
+              ["written", "linked", "linking"].includes(state.phase)) ||
+              (rec.refs &&
+                state?.phase === "linking" &&
+                state.expectedHash ===
+                  (await linkProjection(doc.toObject())))) &&
+            flags(doc).contentHash === flags(data).contentHash
+          ) {
+            rec.resume = state.phase;
+          } else rec.reason = skip.reason;
+        }
+        if (doc && rec.action === "update" && !bindChildren(doc, data))
+          rec.reason = "embedded_change";
+        if (rec.reason) rec.action = "protected";
+        if (rec.action === "create")
+          new job.DocumentClass(structuredClone(data));
+        if (rec.refs && rec.action === "unchanged") {
+          const saved = doc.toObject().pages[0].text.content,
+            base = linked(data, []);
+          rec.suffix = saved.startsWith(base)
+            ? await digest(saved.slice(base.length))
+            : null;
+        }
+        visit(data, (k) => {
+          rec.grants.push(k);
+        });
+        records.set(key, rec);
+      }
+    }
+  }
+  for (const r of records.values()) {
+    if (!r.reason) {
+      for (const key of r.grants) {
+        const target = records.get(key);
+        if (!target?.feat || target.reason || target.job !== r.job)
+          throw Error("Unresolved advancement target: " + key);
+        if (!target.id && r.action === "unchanged") r.action = "update";
+      }
+      for (const ref of r.refs ?? []) {
+        const target = records.get(ref.target);
+        if (target && !target.reason) r.targets.push(target);
+        else if (ref.role === "optional")
+          notify("TomeShare: missing optional reference from " + r.key, "warn");
+        else throw Error("Missing required reference from " + r.key);
+      }
+      if (
+        r.refs &&
+        r.action === "unchanged" &&
+        (r.targets.some((t) => !t.id) ||
+          r.suffix !==
+            (await digest(
+              linked({ pages: [{ text: { content: "" } }] }, r.targets),
+            )))
+      )
+        r.action = "update";
+    }
+    actions[r.action]++;
+    r.job.totals[r.action]++;
+    if (r.reason && !dryRun)
+      notify(
+        `TomeShare: ${r.job.collection} preserved ${r.key} (${r.reason})`,
+        "warn",
+      );
+    if (["unchanged", "protected"].includes(r.action)) continue;
+    for (const phase of [
+      r.feat ? "features" : "write",
+      ...(r.refs ? ["link"] : []),
+    ]) {
+      units++;
+      if (!phases.has(phase)) phases.set(phase, new Set());
+      phases.get(phase).add(r.i);
+    }
+  }
+  const result = {
+    ok: true,
+    dryRun,
+    source: input.kind,
+    chunks,
+    libraryKey,
+    entries,
+    byKind,
+    targets: [...jobs.values()].map((j) => j.collection),
+    actions,
+  };
+  if (dryRun) return result;
+  async function persist(r, data, phase) {
+    const { job, key } = r;
+    job.pack ??= await createPack(job.name, job.type, job.restricted);
+    const pack = job.pack;
+    if (job.restricted) checkAccess(pack);
+    let doc = r.id ? await pack.getDocument(r.id) : null;
+    if (r.id)
+      verify(flags(doc)?.entryId === key && (await snapshot(doc)) === r.live);
+    function mark(phase) {
+      checkpoint.set(key, { phase, id: r.id, hash: r.live });
+    }
+    if (phase !== "link" && !r.resume) {
+      if (doc) verify(bindChildren(doc, data));
+      visit(data, (k) => {
+        const target = records.get(k);
+        verify(target.id);
+        return `Compendium.${job.collection}.Item.${target.id}`;
+      });
+      mark("planned");
+      await organize(pack, {
+        type: job.type,
+        collection: job.collection,
+        plan: { create: [{ data }], update: [] },
+      });
+      const saved = doc
+        ? await doc.update(structuredClone(data))
+        : await pack.importDocument(
+            new job.DocumentClass(structuredClone(data)),
+            { clearSort: false, clearFolder: false },
+          );
+      verify(
+        saved?.id &&
+          (!r.id || r.id === saved.id) &&
+          flags(saved)?.entryId === key,
+      );
+      r.id = saved.id;
+      doc = await pack.getDocument(r.id);
+      verify(
+        flags(doc)?.entryId === key &&
+          flags(doc).contentHash === flags(data).contentHash &&
+          flags(doc).baselineHash == null &&
+          (await snapshot(doc)) === (await snapshot(saved)),
+      );
+      r.live = await snapshot(doc);
+      mark("written");
+      if (r.refs) {
+        const saved = doc.toObject();
+        verify(
+          saved.sort === data.sort &&
+            (!data.folder || saved.folder === data.folder),
+        );
+      }
+    }
+    if (r.refs && phase !== "link") return;
+    if (data.results) {
+      verify(bindChildren(doc, data));
+      verifyTable(doc, data);
+    }
+    if (r.refs) {
+      const saved = structuredClone(doc.toObject()),
+        page = saved.pages[0];
+      verify(page._id && r.targets.every((t) => t.id));
+      const expected = linked(data, r.targets);
+      if (r.resume !== "linked" && page.text.content !== expected) {
+        verify(page.text.content === linked(data, []));
+        page.text.content = expected;
+        const expectedHash = await linkProjection(saved);
+        checkpoint.set(key, {
+          phase: "linking",
+          id: r.id,
+          hash: r.live,
+          expectedHash,
+        });
+        await doc.update({ pages: saved.pages });
+        doc = await pack.getDocument(r.id);
+        verify((await linkProjection(doc.toObject())) === expectedHash);
+      }
+      const after = doc.toObject();
+      verify(
+        after.pages[0]._id === page._id &&
+          after.pages[0].text.content === expected &&
+          (await digest(flags(after).references)) ===
+            (await digest(flags(data).references)),
+      );
+    }
+    r.live = await snapshot(doc);
+    mark("linked");
+    await stamp(doc, flags(data));
+    mark("baseline-stamped");
+    const final = await pack.getDocument(r.id);
+    verify(
+      flags(final)?.baselineHash === r.live &&
+        (await snapshot(final)) === r.live,
+    );
+    mark("verified");
+    completed++;
+  }
+  for (const phase of ["features", "write", "link"])
+    for (const i of phases.get(phase) ?? []) {
+      progress(phase, i);
+      const chunk = await input.read(i);
+      for (const entry of chunk.entries) {
+        const source = await original(entry, libraryKey);
+        for (const { data } of planImport(source, []).create) {
+          const r = records.get(flags(data).entryId);
+          if (
+            r.reason ||
+            r.action === "unchanged" ||
+            (phase === "link" ? !r.refs : r.feat !== (phase === "features"))
+          )
+            continue;
+          progress(phase, i);
+          await persist(r, data, phase);
+          done++;
+        }
+      }
+    }
+  progress("verify", chunks - 1);
+  for (const job of jobs.values()) {
+    const ids = await indexPack(job.pack);
+    for (const r of records.values())
+      if (r.job === job && !r.reason) verify(r.id && ids.get(r.key) === r.id);
+  }
+  checkpoint.finish();
+  opts.onProgress?.({
+    phase: "done",
+    chunk: chunks - 1,
+    completed,
+    entries,
+    chunks,
+    percent: 100,
+  });
+  for (const { collection, totals: n } of jobs.values())
+    notify(
+      `TomeShare: ${collection} → created ${n.create}, updated ${n.update}, skipped ${n.unchanged + n.protected} (protected ${n.protected})`,
+    );
+  return result;
+}

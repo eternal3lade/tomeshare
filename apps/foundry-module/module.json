@@ -2,12 +2,14 @@
   "id": "tomeshare-import",
   "title": "TomeShare Import (Phase 0)",
   "description": "Imports locally generated TomeShare content bundles into world compendia. Duplicate-safe, provenance-preserving.",
-  "version": "0.2.0",
+  "version": "0.2.3",
   "compatibility": {
     "minimum": "14",
     "verified": "14"
   },
-  "esmodules": ["main.js"],
+  "esmodules": [
+    "main.js"
+  ],
   "authors": [
     {
       "name": "TomeShare"
@@ -19,5 +21,19 @@
     {
       "id": "dnd5e"
     }
-  ]
+  ],
+  "settings": {
+    "lastBundle": {
+      "scope": "WORLD",
+      "config": false,
+      "type": "String",
+      "default": ""
+    },
+    "lastDestination": {
+      "scope": "WORLD",
+      "config": false,
+      "type": "String",
+      "default": ""
+    }
+  }
 }

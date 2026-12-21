@@ -1,5 +1,17 @@
 # Project Status
 
+## P17 — implementation complete, Step 5 live acceptance open (December 20, 2026)
+
+Streaming manifest/chunk input, bounded per-entry durable checkpoints, Web Locks, visible 0–100% progress, cooperative pause/resume, and deterministic interruption coverage. Four defects closed: false equipment replay updates, v14 page link verification, quadratic checkpoint storage, and invisible sidebar progress. Automated: 428/428 tests; 6,400-entry / 1 MiB synthetic stress completed in 6.94 s with 163.9 MiB process delta; both P16 libraries preview 640 unchanged; isolated live full import, browser-session resume and unchanged replay passed. Live timings, renderer memory, true Foundry process restart, player access and type-by-type GM review remain open in `docs/P17_MANUAL.md`. Step 6 sign-off has not been given.
+
+## P16 — implemented, acceptance open (December 20, 2026)
+
+Mapper 1.9. Local integrated run: 606 entries in 26 validated chunks, including 234 navigation journals (index, 11 chapters and 222 pages), 28 static grids and 22 rollable tables. Every attainable extracted roll matched one result. Required links: 693. Optional: 675. No missing targets.
+
+Using the built module in memory in tomeshare-dev, imported to p16-proof-a and p16-proof-b independently. Each created 640 documents. After reconnect each preview reported 640 unchanged, no creates, updates or protected records. All 1,368 UUIDs resolved within each destination. All 22 tables drew successfully per destination; 204 results. No installed module replacement or production deployment. Existing public journal/table packs require private destinations for this import.
+
+Open: no non-GM user in the dev world; test player access in a separate session. A client reconnect is not a server restart. Verify persistence after authorized restart and reconcile source coverage independently. A live result revision and restoration retained its embedded ID; the next preview was unchanged. The frozen inventory run reports gaps including 31 unmatched virtues; manifest validation is not inventory acceptance.
+
 Phase 0 complete — Technical Foundation and End-to-End PoC. Branch: `phase0-technical-foundation`.
 
 ## Environment audit (verified 2026-12-17, live host)

@@ -51,9 +51,13 @@ function page(n: number, texts: string[]) {
   };
 }
 
-/** A flow with one synthetic adversary; cultures/virtues sections are absent. */
+/** Synthetic adversary and a cultural virtue without a common section. */
 function syntheticFlow() {
   return [
+    page(8, [
+      block("virtues of the elves", "subhead", 12),
+      block("MOON DANCER You glow. ♦ Shine.", "body", 11),
+    ]),
     page(10, [
       "CHAPTER 9: ADVERSARIES",
       block("TOMEshare Synthetic Brute", "heading", 13),
@@ -297,7 +301,7 @@ describe("tomeshare CLI (P10)", () => {
     expect(doc.fingerprint).toBe(
       createHash("sha256").update(readFileSync(pdf)).digest("hex"),
     );
-    expect(doc.pages).toBe(1);
+    expect(doc.pages).toBe(2);
     expect(doc.blocksByKind.text).toBe(5);
   });
 
@@ -315,6 +319,32 @@ describe("tomeshare CLI (P10)", () => {
       unknown
     >;
     expect(summary.mode).toBe("redacted");
+    const entries = files.flatMap(
+      (file) =>
+        (
+          readJson(join(dir, file)) as {
+            entries: import("@tomeshare/schema").ContentEntry[];
+          }
+        ).entries,
+    );
+    expect(entries).toContainEqual(
+      expect.objectContaining({ kind: "feature", name: "Moon Dancer" }),
+    );
+    const pageEntry = entries.find(
+      (e) => e.kind === "journal" && e.tags.includes("page"),
+    );
+    const actor = entries.find((e) => e.kind === "adversary")!;
+    expect(pageEntry?.links).toContainEqual({
+      role: "reference",
+      name: actor.name,
+      target: actor.id,
+    });
+    expect(m.edges).toContainEqual({ from: pageEntry?.id, to: actor.id });
+    for (const link of pageEntry!.links.filter((l) => l.role === "optional"))
+      expect(m.edges).not.toContainEqual({
+        from: pageEntry!.id,
+        to: link.target,
+      });
     expect(summary.byKind).toMatchObject({ adversary: 1, table: 1 });
     const serialized = JSON.stringify(summary);
     expect(serialized).not.toContain("Synthetic Brute");

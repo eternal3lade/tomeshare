@@ -64,6 +64,7 @@ describe("weapon rows map to native weapon Items", () => {
         columns: {
           damage: "1d6 piercing",
           properties: "Finesse, light, thrown (range 20/60)",
+          proficiency: "Simple Melee",
         },
       }),
       BUNDLE,
@@ -101,13 +102,14 @@ describe("weapon rows map to native weapon Items", () => {
           damage: "1d8 piercing",
           properties:
             "Ammunition (range 150/600), heavy, versatile (1d10), two-handed",
+          proficiency: "Martial Ranged",
         },
       }),
       BUNDLE,
     );
     const data = result.documents[0]!.data as Record<string, unknown>;
     const system = systemOf(data);
-    expect(system.type.value).toBe("simpleR");
+    expect(system.type.value).toBe("martialR");
     expect(system.properties).toEqual(["amm", "hvy", "ver", "two"]);
     expect(system.damage.versatile).toMatchObject({
       number: 1,
@@ -199,23 +201,54 @@ describe("armor rows map to equipment Items only with absolute printed AC (dnd5e
 });
 
 describe("non-item categories and unproven columns yield references, never guessed Items", () => {
-  it("gear stays a journal reference with printed values", () => {
+  it("gear becomes a native equipment Item carrying printed cost and burden", () => {
     const result = mapEquipmentEntry(
       entry({
         category: "gear",
-        name: "Fake tool",
+        name: "Fake backpack",
         price: "2 c",
         burden: "5 lbs",
       }),
       BUNDLE,
     );
-    expect(result.warnings.map((w) => w.code)).toContain(
-      "equipment.category-unmapped",
-    );
+    expect(result.warnings).toEqual([]);
+    expect(result.documents).toHaveLength(1);
     const data = result.documents[0]!.data as Record<string, unknown>;
-    const content = JSON.stringify(data);
-    expect(content).toContain("2 c");
-    expect(content).toContain("5 lbs");
+    expect(data.documentType ?? result.documents[0]!.documentType).toBeTruthy();
+    expect(data.type).toBe("equipment");
+    const system = systemOf(data);
+    expect(system.price).toEqual({ value: 2, denomination: "cp" });
+    expect(system.weight).toBe(5);
+    expect(JSON.stringify(data)).toContain("Fake backpack");
+  });
+
+  it("maps a martial-band weapon as martial", () => {
+    const result = mapEquipmentEntry(
+      entry({
+        name: "Fake heavy hammer",
+        columns: {
+          damage: "1d8 bludgeoning",
+          properties: "Heavy, versatile (1d10)",
+          proficiency: "Martial Melee",
+        },
+      }),
+      BUNDLE,
+    );
+    expect(result.warnings).toEqual([]);
+    const system = systemOf(result.documents[0]!.data as Record<string, unknown>);
+    expect(system.type.value).toBe("martialM");
+  });
+
+  it("defaults to simple with an audit warning when no band is in scope", () => {
+    const result = mapEquipmentEntry(
+      entry({ name: "Forgotten blade", columns: { damage: "1d6 slashing" } }),
+      BUNDLE,
+    );
+    expect(result.warnings.map((w) => w.code)).toContain(
+      "equipment.proficiency-band-missing",
+    );
+    const system = systemOf(result.documents[0]!.data as Record<string, unknown>);
+    expect(system.type.value).toBe("simpleM");
   });
 
   it("missing category is reported, not guessed", () => {
@@ -286,7 +319,7 @@ describe("mapEntries routes equipment through the P14 mapper", () => {
 
   it("unproven rows route to exactly one journal reference", () => {
     const docs = mapEntries(
-      entry({ category: "gear", columns: { cost: "2s" } }),
+      entry({ category: "service", columns: { cost: "2s" } }),
       BUNDLE,
     );
     expect(docs.map((p) => p.documentType)).toEqual(["JournalEntry"]);

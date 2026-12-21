@@ -304,6 +304,11 @@ export const EquipmentEntrySchema = z.object({
 export const TableEntrySchema = z.object({
   kind: z.literal("table"),
   ...entryBase,
+  /** Only bounded, ordinary dice; no expressions or data references. */
+  formula: z
+    .string()
+    .regex(/^[1-9][0-9]?d[1-9][0-9]{0,3}$/)
+    .optional(),
   results: z
     .array(
       z.object({

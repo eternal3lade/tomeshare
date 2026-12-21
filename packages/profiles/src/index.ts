@@ -5,6 +5,8 @@
  */
 export const PACKAGE_NAME = "@tomeshare/profiles";
 export const PHASE = "0";
+export { extractReferenceJournals } from "./lotr-core/reference.js";
+export { extractReferenceTables } from "./lotr-core/reference-tables.js";
 
 export type { FlowBlock, FlowBlockKind, FlowPage, Flow } from "./flow.js";
 export {
@@ -31,6 +33,7 @@ export {
 } from "./coverage.js";
 export {
   extractCommonVirtues,
+  LOTR_VIRTUE_SECTIONS,
   type ExtractedVirtue,
   type ExtractResult,
 } from "./lotr-core/common-virtues.js";

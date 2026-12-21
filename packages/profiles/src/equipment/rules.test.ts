@@ -58,6 +58,33 @@ function weaponPage(pageNo = 5, offset = 0): FlowPage {
 }
 
 describe("table detection by printed column schema", () => {
+  it("carries a printed section band into weapon rows as proficiency", () => {
+    const y = (n: number) => 683 - n * 18;
+    const scan = scanEquipmentTables(
+      flow(
+        page(5, [
+          block("small", 79, y(0), 7.0, "WEAPON COST"),
+          block("small", 250, y(0), 7.0, "DAMAGE PROPERTIES WEIGHT"),
+          block("body", 79, y(1), 8.0, "Simple Melee Weapons"),
+          block("body", 79, y(2), 8.0, "Fakehammer 2 c"),
+          block("body", 235, y(2), 8.0, "1d6 bludgeoning - 3 lbs"),
+          block("body", 79, y(3), 8.0, "MARTIAL MELEE WEAPONS"),
+          block("body", 79, y(4), 8.0, "Fakemattock 20 s"),
+          block("body", 235, y(4), 8.0, "1d12 piercing Heavy, two-handed 8 lbs"),
+        ]),
+      ),
+      FP,
+    );
+    const units = scan.units.filter((u) => u.category === "weapon");
+    expect(units.find((u) => u.name === "Fakehammer")!.columns["proficiency"]).toBe(
+      "Simple Melee",
+    );
+    expect(
+      units.find((u) => u.name === "Fakemattock")!.columns["proficiency"],
+    ).toBe("Martial Melee");
+  });
+
+
   it("classifies a weapon table from its DAMAGE column", () => {
     const scan = scanEquipmentTables(flow(weaponPage()), FP);
     expect(scan.tables).toHaveLength(1);

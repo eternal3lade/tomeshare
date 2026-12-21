@@ -1,7 +1,7 @@
 // Foundry assigns pack document IDs. Resolve only generated advancement UUIDs,
 // never user-facing text. Reject missing or ambiguous dependencies before writes.
 const prefix = "Compendium.world.TOMESHAREPACK.Item.";
-function visit(data, fn) {
+export function visit(data, fn) {
   for (const node of Object.values(data.system?.advancement ?? {})) {
     for (const field of ["items", "pool"]) {
       const list = node.configuration?.[field];

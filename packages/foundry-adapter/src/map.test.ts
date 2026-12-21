@@ -74,7 +74,121 @@ describe("mapEntry → dnd5e feat payload", () => {
   });
 });
 
+it("adds ASI advancements for printed ability-increase bullets", () => {
+  const e = entry({
+    id: "a1b2c3d4e5f60718",
+    kind: "feature",
+    name: "Test Virtue",
+    body: [
+      { type: "paragraph", text: "Flavour prose." },
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          { text: "Increase your Wisdom score by 1, to a maximum of 20." },
+          {
+            text: "Increase your Strength or Dexterity score by 2, to a maximum of 20.",
+          },
+          { text: "You may do a made-up thing." },
+        ],
+      },
+    ],
+    provenance: prov,
+    tags: [],
+    links: [],
+    warnings: [],
+  });
+  const doc = mapEntry(e, "bnd")!;
+  expect(doc.documentType).toBe("Item");
+  const system = (doc.data as Record<string, unknown>).system as Record<
+    string,
+    unknown
+  >;
+  const adv = system.advancement as Record<string, unknown>[];
+  expect(adv).toHaveLength(2);
+  const [wis, choice] = adv;
+  expect(wis.type).toBe("AbilityScoreImprovement");
+  expect(wis.level).toBe(0);
+  const wisCfg = wis.configuration as Record<string, unknown>;
+  expect(wisCfg.points).toBe(0);
+  expect((wisCfg.fixed as Record<string, number>).wis).toBe(1);
+  expect(wisCfg.locked).toEqual([]);
+  const chCfg = choice.configuration as Record<string, unknown>;
+  expect(chCfg.points).toBe(2);
+  expect(chCfg.cap).toBe(2);
+  expect(Object.values(chCfg.fixed as Record<string, number>)).toEqual([
+    0, 0, 0, 0, 0, 0,
+  ]);
+  expect(chCfg.locked).toEqual(["con", "int", "wis", "cha"]);
+  // ids are deterministic per entry+text
+  const again = mapEntry(e, "bnd")!.data as Record<string, unknown>;
+  const advAgain = (again.system as Record<string, unknown>)
+    .advancement as Record<string, unknown>[];
+  expect(advAgain.map((a) => a._id)).toEqual(adv.map((a) => a._id));
+  // printed bullets stay in the description either way
+  expect(JSON.stringify(system.description)).toContain("made-up thing");
+});
+
+it("never adds advancements for prose-only or unrecognised bullets", () => {
+  const system = (mapEntry(feature, "bnd")!.data as Record<string, unknown>)
+    .system as Record<string, unknown>;
+  expect(system.advancement).toBeUndefined();
+});
+
 describe("journal / table / actor mappings", () => {
+  it("maps journal anchors and only explicit reference roles", () => {
+    const ref = { role: "reference", name: "Target", target: feature.id };
+    const link = { role: "optional", name: "Optional" };
+    const d = mapEntry(
+      entry({
+        ...feature,
+        kind: "journal",
+        links: [ref, link, { ...ref, role: "mentions" }],
+      }),
+      "b".repeat(16),
+    )!.data;
+    expect(d.flags).toMatchObject({ tomeshare: { references: [ref, link] } });
+    expect(d.pages).toMatchObject([
+      {
+        _id: feature.id,
+        text: { content: expect.stringContaining('id="page-12"') },
+      },
+    ]);
+    expect(d.sort).toBe(1200000);
+  });
+  it("preserves dice, deliberate gaps and overlaps, weights and notes", () => {
+    const table = entry({
+      ...feature,
+      kind: "table",
+      formula: "2d6",
+      results: [
+        { text: "A", range: { min: 2, max: 5 }, weight: 7 },
+        { text: "B", range: { min: 5, max: 7 } },
+        { text: "C", range: { min: 9, max: 12 } },
+      ],
+    });
+    const d = mapEntry(table, "b".repeat(16))!.data;
+    expect(d.formula).toBe("2d6");
+    expect(d.description).toContain("Gain");
+    expect(d.results).toMatchObject([
+      { range: [2, 5], weight: 7 },
+      { range: [5, 7] },
+      { range: [9, 12] },
+    ]);
+  });
+  it("rejects executable formulas, impossible bounds and ambiguous mixes", () => {
+    const row = { text: "A", range: { min: 1, max: 6 } };
+    const base = { ...feature, kind: "table", results: [row] };
+    expect(
+      ContentEntrySchema.safeParse({ ...base, formula: "1d6 + @actor" })
+        .success,
+    ).toBe(false);
+    for (const input of [
+      { ...base, formula: "2d6" },
+      { ...base, results: [row, { text: "B" }] },
+    ])
+      expect(() => mapEntry(entry(input), "b".repeat(16))).toThrow();
+  });
   it("journal → JournalEntry pages payload", () => {
     const p = mapEntry(
       entry({
@@ -96,7 +210,17 @@ describe("journal / table / actor mappings", () => {
         id: "0000000000000002",
         kind: "table",
         name: "Example Table",
-        body: [],
+        // Preamble prose stays in the description; the printed grid is the
+        // same rows the results list renders, so it is not repeated there.
+        body: [
+          { type: "paragraph", text: "Roll on the table below." },
+          {
+            type: "table",
+            page: 12,
+            header: ["Roll"],
+            rows: [[{ text: "Grid row" }]],
+          },
+        ],
         results: [
           { text: "<b onclick=bad>Alpha</b>", weight: 2 },
           { text: "Beta", weight: 1 },
@@ -107,10 +231,18 @@ describe("journal / table / actor mappings", () => {
     expect(p.documentType).toBe("RollTable");
     const d = p.data as any;
     expect(d.formula).toBe("1d3");
+    expect(d.description).toContain("Roll on the table below.");
+    expect(d.description).not.toContain("<table>");
+    expect(d.description).not.toContain("Grid row");
+    // v13+ TableResult shape: `name` is the single rendered results-list line
+    // (printed text passes through verbatim); there is no `description` field,
+    // which Foundry would render a second time under the name.
     expect(d.results).toMatchObject([
-      { type: "text", description: "<b>Alpha</b>", weight: 2 },
-      { type: "text", description: "Beta", weight: 1 },
+      { type: "text", name: "<b onclick=bad>Alpha</b>", weight: 2 },
+      { type: "text", name: "Beta", weight: 1 },
     ]);
+    expect(d.results[0]).not.toHaveProperty("description");
+    expect(d.results[1]).not.toHaveProperty("description");
     expect(d.results.map((r: any) => r.range)).toEqual([
       [1, 2],
       [3, 3],
@@ -279,19 +411,81 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
       prc: { ability: "wis", value: 1, bonuses: { passive: "2" } },
       ani: { ability: "wis", value: 0, roll: { bonus: "-1" } },
     });
-    expect(sys.details.biography.value).toContain("Explore +7");
+    // Mechanics are not restated in the biography (the sheet renders them);
+    // the unmapped skill line survives verbatim in the structured flags.
+    expect(sys.details.biography.value).not.toContain("Explore +7");
+    expect(
+      (
+        mapEntry(
+          entry({ ...adv, stats: { skills: "Explore +7" } }),
+          "b".repeat(16),
+        )!.data as any
+      ).flags[FLAG_KEY].structured.stats.skills,
+    ).toBe("Explore +7");
   });
 
-  it("keeps extra stats and attack prose in sanitized biography HTML", () => {
-    const sys = npc({ saving_throws: "Dex +5", speed: "Fly 40 ft." });
+  it("splits printed languages into config keys plus verbatim custom text", () => {
+    // Names with a dnd5e equivalent become config keys so the sheet renders
+    // them natively; the rest stay verbatim in `custom`, in source order.
+    expect(
+      npc({ languages: "LANGUAGES Dunlendish, Westron" }).details.languages,
+    ).toEqual({
+      value: ["common"],
+      custom: "Dunlendish",
+    });
+    expect(
+      npc({ languages: "Khuzdul, Orcish, Adûnaic" }).details.languages,
+    ).toEqual({
+      value: ["dwarvish", "orc"],
+      custom: "Adûnaic",
+    });
+    // A prose line with no language list is custom-only; absent stats add nothing.
+    expect(
+      npc({ languages: "understands Synthetic but can't speak" }).details
+        .languages,
+    ).toEqual({ value: [], custom: "understands Synthetic but can't speak" });
+    expect(npc({}).details.languages).toBeUndefined();
+  });
+
+  it("keeps mechanics out of the biography and extra stats/attack prose where they render", () => {
+    const data = mapEntry(
+      entry({
+        ...adv,
+        stats: { saving_throws: "Dex +5", speed: "Fly 40 ft." },
+      }),
+      "b".repeat(16),
+    )!.data as any;
+    const sys = data.system;
     expect(sys.attributes.movement.speeds).toEqual({ fly: 40 });
-    expect(sys.details.biography.value).toContain(
-      "Saving Throws.</strong> Dex +5",
-    );
-    expect(sys.details.biography.value).toContain("reach 5 ft.");
+    // The printed extra-stat line lives on the structured flags, not the bio;
+    // attack prose stays on the attack item.
+    expect(sys.details.biography.value).not.toContain("Saving Throws");
+    expect(sys.details.biography.value).not.toContain("reach 5 ft.");
+    expect(data.flags[FLAG_KEY].structured.stats.saving_throws).toBe("Dex +5");
+    expect(
+      (data.items as any[]).find((i) => i.name === "Claws").system.description
+        .value,
+    ).toContain("reach 5 ft.");
+    // The biography is still sanitized HTML: flavor prose is rendered, unsafe
+    // markup from the source stays inert.
+    const prose = mapEntry(
+      entry({
+        ...adv,
+        body: [
+          {
+            type: "paragraph",
+            text: "Skitters <b>boldly</b> past <img src=x onerror=alert(1)>.",
+          },
+        ],
+      }),
+      "b".repeat(16),
+    )!.data as any;
+    const bio: string = prose.system.details.biography.value;
+    expect(bio).toContain("<b>boldly</b>");
+    expect(bio).not.toContain("<img");
   });
 
-  it("embeds trait items and renders full stat block in biography", () => {
+  it("embeds trait items and keeps the stat block on native fields and flags", () => {
     const d = payload.data as any;
     expect(d.items).toHaveLength(2);
     expect(d.items[1].name).toBe("Claws");
@@ -301,12 +495,23 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
     ]);
     expect(d.items[0].name).toBe("Burrowing Sense");
     expect(d.items[0].system.description.value).toContain("tremorsense");
-    expect(d.system.details.biography.value).toContain("Burrowing Sense");
-    expect(d.system.details.biography.value).toContain("Claws");
-    expect(d.system.details.biography.value).toContain(
+    // The stat block is no longer duplicated in the Details tab: traits and
+    // attacks are embedded items, senses are a native field, and the printed
+    // lines remain in flags.structured for round-trip.
+    const bio: string = d.system.details.biography.value;
+    expect(bio).not.toContain("Burrowing Sense");
+    expect(bio).not.toContain("Claws");
+    expect(bio).not.toContain("darkvision 60 ft.");
+    expect(d.items[1].system.description.value).toContain(
       "10 (2d6 + 3) piercing damage",
     );
-    expect(d.system.details.biography.value).toContain("darkvision 60 ft.");
+    expect(d.system.attributes.senses.ranges.darkvision).toBe(60);
+    expect(d.flags[FLAG_KEY].structured.stats.senses).toContain(
+      "darkvision 60 ft.",
+    );
+    expect(d.flags[FLAG_KEY].structured.attacks).toEqual([
+      { name: "Claws", toHit: "+5", damage: "10 (2d6 + 3) piercing damage" },
+    ]);
   });
 
   it("keeps attacks structured in flags for machine round-trip", () => {
@@ -404,7 +609,9 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
   }
 
   it("bumps the mapper version so stale payloads re-upload", () => {
-    expect(MAPPER_VERSION).toBe("1.8");
+    // 1.10: biography is flavor-only, RollTable results use name/range
+    // (v13+ schema) and details.languages is split into value+custom.
+    expect(MAPPER_VERSION).toBe("1.11");
   });
 
   it("maps damage resistances to native traits.dr with template-valid values only", () => {
@@ -430,14 +637,33 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     expect(ci.custom).toBe("");
   });
 
-  it("keeps unmatched strings prose-only in the biography with proper labels", () => {
-    const bio: string = d().system.details.biography.value;
-    expect(bio).toContain("Damage Resistances.</strong> bludgeoning");
-    expect(bio).toContain(
-      "Condition Immunities.</strong> charmed; trapped by fairy bargains",
+  it("keeps unmatched stat prose out of the biography and verbatim in the flags", () => {
+    const d0 = d();
+    const bio: string = d0.system.details.biography.value;
+    // Mechanics never reach the Details tab, matched or not; the sheet renders
+    // what it can natively and the printed lines stay in structured flags.
+    for (const mechanic of [
+      "Damage Resistances",
+      "Condition Immunities",
+      "Saving Throws",
+      "Proficiency Bonus",
+      "bludgeoning",
+      "trapped by fairy bargains",
+      "Con +6",
+      "+2",
+    ])
+      expect(bio).not.toContain(mechanic);
+    const stats = d0.flags[FLAG_KEY].structured.stats;
+    expect(stats.damage_resistances).toBe(
+      "bludgeoning, piercing, and slashing from nonmagical attacks",
     );
-    expect(bio).toContain("Saving Throws.</strong> Con +6, Wis +3");
-    expect(bio).toContain("Proficiency Bonus.</strong> +2");
+    expect(stats.condition_immunities).toBe(
+      "charmed; trapped by fairy bargains",
+    );
+    expect(stats.saving_throws).toBe("Con +6, Wis +3");
+    expect(stats.proficiency_bonus).toBe("+2");
+    // What maps natively is on the sheet field, matched values only.
+    expect(d0.system.traits.ci.value).toEqual(["charmed"]);
   });
 
   it("maps printed creature size", () => {
@@ -453,13 +679,25 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     ).toBe(0.5);
   });
 
-  it("falls back to 0 for non-numeric CR while keeping the raw line in biography", () => {
-    const sys = npc({
-      challenge_rating: "See Table 06",
-      challenge: "See Table 06",
-    });
-    expect(sys.details.cr).toBe(0);
-    expect(sys.details.biography.value).toContain("See Table 06");
+  it("falls back to 0 for non-numeric CR while keeping the raw line in the flags", () => {
+    const data = mapEntry(
+      entry({
+        ...chief,
+        stats: {
+          ...(chief as any).stats,
+          challenge_rating: "See Table 06",
+          challenge: "See Table 06",
+        },
+      }),
+      "b".repeat(16),
+    )!.data as any;
+    expect(data.system.details.cr).toBe(0);
+    // The unparseable printed line is not restated in the biography; it is
+    // preserved verbatim for round-trip in the structured flags.
+    expect(data.system.details.biography.value).not.toContain("See Table 06");
+    expect(data.flags[FLAG_KEY].structured.stats.challenge_rating).toBe(
+      "See Table 06",
+    );
   });
 
   it("maps reactions to feat items with deterministic ids, like trait items", () => {
@@ -481,12 +719,17 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     expect(new Set([trait._id, parry._id, redirect._id]).size).toBe(3);
   });
 
-  it("renders a Reactions section in the biography and keeps reactions in flags", () => {
-    const bio: string = d().system.details.biography.value;
-    expect(bio).toContain("<h3>Reactions</h3>");
-    expect(bio).toContain("Parry.</strong>");
-    expect(bio).toContain("Redirect Attack.</strong>");
-    expect(d().flags[FLAG_KEY].structured.reactions).toEqual([
+  it("embeds reactions as items, not in the biography, and keeps them in flags", () => {
+    const d0 = d();
+    const bio: string = d0.system.details.biography.value;
+    // Reactions render as embedded feat items (see the item test); duplicating
+    // them in the Details tab would restate the same text twice.
+    expect(bio).not.toContain("<h3>Reactions</h3>");
+    expect(bio).not.toContain("Parry.</strong>");
+    expect(bio).not.toContain("Redirect Attack.</strong>");
+    const names = (d0.items as any[]).map((i) => i.name);
+    expect(names).toEqual(expect.arrayContaining(["Parry", "Redirect Attack"]));
+    expect(d0.flags[FLAG_KEY].structured.reactions).toEqual([
       { name: "Parry" },
       { name: "Redirect Attack" },
     ]);
