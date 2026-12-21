@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.11";
+export const MAPPER_VERSION = "1.12";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -163,7 +163,8 @@ function advancementId(...parts: string[]): string {
       h2 = Math.imul(h2 ^ (c + 0x9e37), 0x01000193) >>> 0;
     }
   let out = "";
-  for (const seed of [h1, h2, (h1 ^ h2) >>> 0, (h1 + h2) >>> 0]) {
+  // Foundry document ids: exactly 16 alphanumeric characters.
+  for (const seed of [h1, h2]) {
     let v = seed >>> 0;
     for (let i = 0; i < 8; i++) {
       out += "0123456789abcdef"[v & 0xf];

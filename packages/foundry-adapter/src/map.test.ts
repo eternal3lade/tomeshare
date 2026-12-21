@@ -125,6 +125,8 @@ it("adds ASI advancements for printed ability-increase bullets", () => {
   const advAgain = (again.system as Record<string, unknown>)
     .advancement as Record<string, unknown>[];
   expect(advAgain.map((a) => a._id)).toEqual(adv.map((a) => a._id));
+  for (const a of adv.concat(advAgain))
+    expect(String(a._id)).toMatch(/^[a-zA-Z0-9]{16}$/);
   // printed bullets stay in the description either way
   expect(JSON.stringify(system.description)).toContain("made-up thing");
 });
@@ -611,7 +613,7 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
   it("bumps the mapper version so stale payloads re-upload", () => {
     // 1.10: biography is flavor-only, RollTable results use name/range
     // (v13+ schema) and details.languages is split into value+custom.
-    expect(MAPPER_VERSION).toBe("1.11");
+    expect(MAPPER_VERSION).toBe("1.12");
   });
 
   it("maps damage resistances to native traits.dr with template-valid values only", () => {
