@@ -183,10 +183,10 @@ it("shows a completion box naming the book and its compendiums after import", as
   vi.stubGlobal("FilePicker", {
     browse: async () => ({ files: ["test.json"] }),
   });
-  const activateTab = vi.fn();
+  const changeTab = vi.fn();
   (
     globalThis as unknown as Record<string, Record<string, unknown>>
-  ).ui.sidebar = { activateTab };
+  ).ui.sidebar = { changeTab };
   const { openDialog } = await import("../apps/foundry-module/src/main.js");
   await openDialog();
   const form = {
@@ -206,7 +206,7 @@ it("shows a completion box naming the book and its compendiums after import", as
   expect(box!.content).toContain("Created 2");
   expect(box!.buttons.compendium.callback).toBeDefined();
   box!.buttons.compendium.callback!({});
-  expect(activateTab).toHaveBeenCalledWith("Compendium");
+  expect(changeTab).toHaveBeenCalledWith("compendium", "primary");
 });
 const table = {
   ...feature,

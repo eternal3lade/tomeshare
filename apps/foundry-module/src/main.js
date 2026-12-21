@@ -229,7 +229,15 @@ export function openCompletionBox(result) {
       compendium: {
         label: "Open Compendium",
         icon: '<i class="fas fa-boxes-stacked"></i>',
-        callback: () => ui.sidebar?.activateTab("Compendium"),
+        callback: () => {
+          const sidebar = ui.sidebar;
+          if (!sidebar) return;
+          // v14: activateTab is deprecated and forwards the label straight
+          // into the [data-tab] lookup ("Compendium" never matches — the
+          // element id is lowercase). changeTab takes the lowercase tab id.
+          if (sidebar.changeTab) sidebar.changeTab("compendium", "primary");
+          else sidebar.activateTab?.("Compendium");
+        },
       },
       close: { label: "Close" },
     },
