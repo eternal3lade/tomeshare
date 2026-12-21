@@ -51,6 +51,12 @@ function pack(collection: string, documentName: string) {
       docs.push(doc as Record<string, unknown>);
       return doc;
     }),
+    deleteAll: vi.fn(async (query: { _id: { $in: string[] } }) => {
+      const drop = new Set(query._id.$in);
+      const kept = docs.filter((d) => !drop.has(String(d.id)));
+      docs.splice(0, docs.length, ...kept);
+      return kept.length;
+    }),
   };
 }
 afterEach(() => {
@@ -389,6 +395,38 @@ async function setup(data: object = bundle) {
       ),
   };
 }
+it("prunes documents the current plan no longer produces, keeping foreign bundles", async () => {
+  const extra = { ...journal, id: "0000000000000009", name: "Retired Lore" };
+  const data = { ...bundle, entries: [feature, journal, extra] };
+  const { run, page } = await setup(data);
+  expect(await run()).toMatchObject({ actions: { create: 3 } });
+  // Drop `extra` from the bundle: its document becomes stale output while
+  // the journal pack keeps receiving the surviving entry.
+  data.entries = [feature, journal];
+  await page.importDocument({
+    _id: "foreign",
+    id: "foreign",
+    flags: {
+      tomeshare: { entryId: "x9", bundleId: "f".repeat(16) },
+    },
+  } as never);
+  expect(await run(true)).toMatchObject({
+    actions: { unchanged: 2, removed: 1 },
+  });
+  expect(page.deleteAll?.mock.calls.length ?? 0).toBe(0);
+  const r = (await run()) as { actions: Record<string, number> };
+  expect(r.actions).toMatchObject({
+    create: 0,
+    update: 0,
+    unchanged: 2,
+    removed: 1,
+  });
+  const remaining = (await page.getDocuments()).map((d) => d._id ?? d.id);
+  expect(remaining).toContain("foreign");
+  expect(remaining.length).toBe(2);
+  // A replay after pruning converges with nothing left to remove.
+  expect(await run()).toMatchObject({ actions: { unchanged: 2, removed: 0 } });
+});
 it("rejects unsupported versions before writing", async () => {
   const { run, item, notifications } = await setup({
     ...bundle,

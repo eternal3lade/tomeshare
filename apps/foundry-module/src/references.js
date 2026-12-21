@@ -47,6 +47,19 @@ export function verifyTable(doc, data) {
     ids.add(actual._id);
     for (const key of ["range", "weight", "name", "type"])
       verify(JSON.stringify(row[key]) === JSON.stringify(actual[key]));
+    if (row.description !== undefined) {
+      // HTML fields may be sanitized/whitespace-normalized by Foundry;
+      // verify the rendered text content is preserved, not byte equality.
+      const text = (s) =>
+        String(s ?? "")
+          .replace(/<[^>]*>/g, "")
+          .replace(/&amp;/g, "&")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/\s+/g, " ")
+          .trim();
+      verify(text(actual.description) === text(row.description));
+    }
   }
 }
 // One manually sorted pack folder per path avoids Foundry nesting limits.

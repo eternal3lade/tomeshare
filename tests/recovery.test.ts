@@ -170,6 +170,15 @@ async function boot(saved = disk(), files = source(), fault = "") {
         });
         return commit("create", row);
       },
+      deleteAll: async (query: { _id: { $in: string[] } }) => {
+        const drop = new Set(query._id.$in);
+        const before = d.rows.length;
+        const kept = d.rows.filter((r) => !drop.has(r._id));
+        d.rows.length = 0;
+        d.rows.push(...kept);
+        writes.push("delete");
+        return before - kept.length;
+      },
     };
   }
   const config = { documentClass: Doc };

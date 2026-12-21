@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.12";
+export const MAPPER_VERSION = "1.13";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -556,6 +556,9 @@ function mapAdversary(
         return { value, custom: custom.join(", ") };
       })()
     : undefined;
+  // dnd5e 6.x renders languages from `system.traits.languages` (the
+  // SheetTraits field); `details.languages` is ignored by the sheet.
+  if (languages) nativeTraits.languages = languages;
 
   // biography: flavor prose ONLY. Mechanics (ability scores, traits, attacks)
   // live natively on the sheet — the NPC sheet renders scores/AC/HP, and
@@ -596,7 +599,6 @@ function mapAdversary(
         details: {
           cr,
           biography: { value: blocksToHtml(bio) },
-          ...(languages ? { languages } : {}),
         },
         skills: mapSkills(entry, cr, passive),
         ...(Object.keys(nativeTraits).length ? { traits: nativeTraits } : {}),
@@ -627,11 +629,16 @@ function mapTable(
     const from = r.range?.min ?? acc + 1;
     const to = r.range?.max ?? acc + r.weight;
     acc = Math.max(acc, to);
-    // v13+ TableResult schema: `name` renders as the single results-list
-    // line; the deprecated `text` shim lands in `description`, which the
-    // sheet then renders a second time under the name. No description.
+    // v13+ chat renders each result exactly once: `name` as the bold heading
+    // plus `description` as the body. The extractor joins the printed grid's
+    // name and description cells with " — ", so split them back apart here;
+    // rows without a separable short heading stay name-only.
+    const heading = /^([^.\n—–]{1,60})\s[—–]\s(\S[\s\S]*)$/.exec(r.text);
     return {
-      name: r.text,
+      name: heading ? heading[1].trim() : r.text,
+      ...(heading
+        ? { description: `<p>${sanitizeHtml(heading[2].trim())}</p>` }
+        : {}),
       range: [from, to],
       weight: r.weight,
       type: "text",

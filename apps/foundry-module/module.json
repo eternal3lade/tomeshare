@@ -2,7 +2,7 @@
   "id": "tomeshare-import",
   "title": "TomeShare Import (Phase 0)",
   "description": "Imports locally generated TomeShare content bundles into world compendia. Duplicate-safe, provenance-preserving.",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "compatibility": {
     "minimum": "14",
     "verified": "14"

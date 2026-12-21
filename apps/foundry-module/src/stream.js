@@ -25,16 +25,24 @@ function linkProjection(raw) {
   }
   return snapshot({ toObject: () => obj });
 }
-const counts = () => ({ create: 0, update: 0, unchanged: 0, protected: 0 });
+const counts = () => ({
+  create: 0,
+  update: 0,
+  unchanged: 0,
+  protected: 0,
+  removed: 0,
+});
 async function indexPack(pack) {
   const ids = new Map();
   if (!pack) return ids;
-  const rows = await pack.getIndex({ fields: ["flags.tomeshare.entryId"] });
+  const rows = await pack.getIndex({
+    fields: ["flags.tomeshare.entryId", "flags.tomeshare.bundleId"],
+  });
   for (const row of rows.values()) {
     const key = flags(row)?.entryId;
     if (!key) continue;
     if (ids.has(key)) throw Error("Ambiguous pack identity " + key);
-    ids.set(key, row._id);
+    ids.set(key, { _id: row._id, bundleId: flags(row).bundleId });
   }
   return ids;
 }
@@ -126,7 +134,7 @@ export async function streamImport(
       for (const { documentType: type, data } of payloads) {
         const job = await destination(type, entry),
           key = flags(data).entryId,
-          id = job.ids.get(key);
+          id = job.ids.get(key)?._id;
         if (records.has(key)) throw Error("duplicate entry id");
         const doc = id ? await job.pack.getDocument(id) : null;
         if (id) verify(flags(doc)?.entryId === key);
@@ -238,7 +246,16 @@ export async function streamImport(
     targets: [...jobs.values()].map((j) => j.collection),
     actions,
   };
-  if (dryRun) return result;
+  if (dryRun) {
+    const count = (job) =>
+      [...job.ids.entries()].filter(
+        ([key, meta]) => !records.has(key) && meta.bundleId === libraryKey,
+      ).length;
+    for (const job of jobs.values())
+      job.totals.removed += count(job);
+    actions.removed += [...jobs.values()].reduce((n, j) => n + count(j), 0);
+    return result;
+  }
   async function persist(r, data, phase) {
     const { job, key } = r;
     job.pack ??= await createPack(job.name, job.type, job.restricted);
@@ -360,7 +377,23 @@ export async function streamImport(
   for (const job of jobs.values()) {
     const ids = await indexPack(job.pack);
     for (const r of records.values())
-      if (r.job === job && !r.reason) verify(r.id && ids.get(r.key) === r.id);
+      if (r.job === job && !r.reason)
+        verify(r.id && ids.get(r.key)?._id === r.id);
+    // Prune stale output: documents this bundle wrote in an earlier mapping
+    // version that the current plan no longer produces. Only ever touches
+    // this bundle's own flagged documents in this bundle's packs.
+    const stale = [...ids.entries()]
+      .filter(([key, meta]) => !records.has(key) && meta.bundleId === libraryKey)
+      .map(([, meta]) => meta._id);
+    if (stale.length) {
+      await job.pack.deleteAll({ _id: { $in: stale } });
+      actions.removed += stale.length;
+      job.totals.removed += stale.length;
+      notify(
+        `TomeShare: removed ${stale.length} stale ${job.collection} document(s) no longer produced by the bundle`,
+        "warn",
+      );
+    }
   }
   checkpoint.finish();
   opts.onProgress?.({
@@ -373,7 +406,7 @@ export async function streamImport(
   });
   for (const { collection, totals: n } of jobs.values())
     notify(
-      `TomeShare: ${collection} → created ${n.create}, updated ${n.update}, skipped ${n.unchanged + n.protected} (protected ${n.protected})`,
+      `TomeShare: ${collection} → created ${n.create}, updated ${n.update}, skipped ${n.unchanged + n.protected} (protected ${n.protected})${n.removed ? `, removed ${n.removed}` : ""}`,
     );
   return result;
 }

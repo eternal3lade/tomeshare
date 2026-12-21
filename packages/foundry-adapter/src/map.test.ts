@@ -226,29 +226,60 @@ describe("journal / table / actor mappings", () => {
         results: [
           { text: "<b onclick=bad>Alpha</b>", weight: 2 },
           { text: "Beta", weight: 1 },
+          {
+            text: "Short Cut — The fatigue save DC increases by +1.",
+            weight: 1,
+          },
         ],
       }),
       "b".repeat(16),
     )!;
     expect(p.documentType).toBe("RollTable");
     const d = p.data as any;
-    expect(d.formula).toBe("1d3");
+    expect(d.formula).toBe("1d4");
     expect(d.description).toContain("Roll on the table below.");
     expect(d.description).not.toContain("<table>");
     expect(d.description).not.toContain("Grid row");
-    // v13+ TableResult shape: `name` is the single rendered results-list line
-    // (printed text passes through verbatim); there is no `description` field,
-    // which Foundry would render a second time under the name.
+    // v13+ chat renders each result once: `name` bold + `description` body.
+    // Rows whose printed text carries a separable short heading ("Heading —
+    // body") are split; anything else stays verbatim in `name` only.
     expect(d.results).toMatchObject([
       { type: "text", name: "<b onclick=bad>Alpha</b>", weight: 2 },
       { type: "text", name: "Beta", weight: 1 },
+      {
+        type: "text",
+        name: "Short Cut",
+        description: "<p>The fatigue save DC increases by +1.</p>",
+        weight: 1,
+      },
     ]);
     expect(d.results[0]).not.toHaveProperty("description");
     expect(d.results[1]).not.toHaveProperty("description");
     expect(d.results.map((r: any) => r.range)).toEqual([
       [1, 2],
       [3, 3],
+      [4, 4],
     ]);
+  });
+  it("does not treat sentence prose as a result heading", () => {
+    const p = mapEntry(
+      entry({
+        ...feature,
+        id: "0000000000000002",
+        kind: "table",
+        name: "Ambiguous Table",
+        results: [
+          { text: "You fall. — or maybe you do not", weight: 1 },
+          { text: "No heading here at all", weight: 1 },
+        ],
+      }),
+      "b".repeat(16),
+    )!;
+    const d = p.data as any;
+    expect(d.results[0].name).toBe("You fall. — or maybe you do not");
+    expect(d.results[0]).not.toHaveProperty("description");
+    expect(d.results[1].name).toBe("No heading here at all");
+    expect(d.results[1]).not.toHaveProperty("description");
   });
 
   it("adversary → npc actor with biography", () => {
@@ -429,24 +460,25 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
   it("splits printed languages into config keys plus verbatim custom text", () => {
     // Names with a dnd5e equivalent become config keys so the sheet renders
     // them natively; the rest stay verbatim in `custom`, in source order.
+    // dnd5e 6.x reads languages from system.traits, not system.details.
     expect(
-      npc({ languages: "LANGUAGES Dunlendish, Westron" }).details.languages,
+      npc({ languages: "LANGUAGES Dunlendish, Westron" }).traits.languages,
     ).toEqual({
       value: ["common"],
       custom: "Dunlendish",
     });
     expect(
-      npc({ languages: "Khuzdul, Orcish, Adûnaic" }).details.languages,
+      npc({ languages: "Khuzdul, Orcish, Adûnaic" }).traits.languages,
     ).toEqual({
       value: ["dwarvish", "orc"],
       custom: "Adûnaic",
     });
     // A prose line with no language list is custom-only; absent stats add nothing.
     expect(
-      npc({ languages: "understands Synthetic but can't speak" }).details
+      npc({ languages: "understands Synthetic but can't speak" }).traits
         .languages,
     ).toEqual({ value: [], custom: "understands Synthetic but can't speak" });
-    expect(npc({}).details.languages).toBeUndefined();
+    expect(npc({}).traits?.languages).toBeUndefined();
   });
 
   it("keeps mechanics out of the biography and extra stats/attack prose where they render", () => {
@@ -612,8 +644,9 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
 
   it("bumps the mapper version so stale payloads re-upload", () => {
     // 1.10: biography is flavor-only, RollTable results use name/range
-    // (v13+ schema) and details.languages is split into value+custom.
-    expect(MAPPER_VERSION).toBe("1.12");
+    // (v13+ schema). 1.13: languages move to system.traits.languages and
+    // table results split printed heading (name) from body (description).
+    expect(MAPPER_VERSION).toBe("1.13");
   });
 
   it("maps damage resistances to native traits.dr with template-valid values only", () => {
