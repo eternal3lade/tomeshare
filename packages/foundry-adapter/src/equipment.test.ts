@@ -198,6 +198,26 @@ describe("armor rows map to equipment Items only with absolute printed AC (dnd5e
     );
     expect(result.documents[0]!.documentType).toBe("JournalEntry");
   });
+
+  it("maps the printed shield bonus (+N) to the flat shield AC convention", () => {
+    const result = mapEquipmentEntry(
+      entry({
+        category: "armor",
+        name: "Fake Shield",
+        price: "10 s",
+        burden: "6 lbs",
+        columns: { ac: "+2" },
+      }),
+      BUNDLE,
+    );
+    expect(result.warnings).toEqual([]);
+    const data = result.documents[0]!.data as Record<string, unknown>;
+    expect(data.type).toBe("equipment");
+    const system = systemOf(data);
+    expect(system.armor).toMatchObject({ value: 2, dex: 0 });
+    const structured = flagsOf(data).structured as Record<string, unknown>;
+    expect(structured.acPrinted).toBe("+2");
+  });
 });
 
 describe("non-item categories and unproven columns yield references, never guessed Items", () => {

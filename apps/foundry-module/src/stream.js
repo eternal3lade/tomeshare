@@ -73,7 +73,7 @@ async function original(entry, libraryKey, mapOptions) {
   const wrapper =
     entry.kind === "equipment" &&
     mapEntries(entry, libraryKey, mapOptions)[0]?.documentType === "Item"
-      ? { equipmentMapping: 2, entry }
+      ? { equipmentMapping: 3, entry }
       : entry;
   const hash = await digest(
     entry.kind === "feature"

@@ -402,7 +402,16 @@ function mapArmor(
     });
   const acText = (entry.columns["ac"] ?? "").trim();
   const ac = AC_ABSOLUTE_RE.exec(acText);
-  if (!ac) {
+  // The book prints shields as a flat bonus ("+2"); dnd5e's shield items
+  // carry that same number as their flat armor.value (AC calculation adds
+  // it once). Only the printed shield row gets this reading — any other
+  // relative AC stays unproven and journalizes.
+  const shield =
+    !ac &&
+    /^\+(\d+)$/.test(acText) &&
+    /shield/i.test(entry.name) &&
+    Number(/^\+(\d+)$/.exec(acText)![1]);
+  if (!ac && !shield) {
     warn(
       "equipment.ac-not-absolute",
       `AC column "${acText}" is not an absolute printed number`,
@@ -441,16 +450,20 @@ function mapArmor(
             // an absolute printed AC (probed against dnd5e 6.1.2).
             // Map the printed Dexterity rule to the corresponding AC calculation.
             type: {
-              value: ac[2] ? "medium" : /dex/i.test(acText) ? "light" : "heavy",
+              value: ac?.[2]
+                ? "medium"
+                : /dex/i.test(acText)
+                  ? "light"
+                  : "heavy",
             },
             armor: {
-              value: Number(ac[1]),
-              dex: ac[2] ? Number(ac[2]) : /dex/i.test(acText) ? null : 0,
+              value: ac ? Number(ac[1]) : shield,
+              dex: ac?.[2] ? Number(ac[2]) : /dex/i.test(acText) ? null : 0,
             },
           },
           flags: buildFlags(entry, bundleId, {
             acPrinted: acText,
-            ...(ac[2] ? { dexMax: Number(ac[2]) } : {}),
+            ...(ac?.[2] ? { dexMax: Number(ac[2]) } : {}),
             fatigue: entry.columns["fatigue"] ?? null,
             price: entry.price ?? null,
             burden: entry.burden ?? null,
