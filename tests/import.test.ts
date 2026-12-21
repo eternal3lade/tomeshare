@@ -163,6 +163,51 @@ it("shows persistent preview results with destinations without writing", async (
   expect(item.importDocument).not.toHaveBeenCalled();
   expect(page.importDocument).not.toHaveBeenCalled();
 });
+it("shows a completion box naming the book and its compendiums after import", async () => {
+  await setup();
+  const dialogs: {
+    title: string;
+    content: string;
+    buttons: Record<string, { callback?: (html: object) => void }>;
+    default: string;
+  }[] = [];
+  vi.stubGlobal(
+    "Dialog",
+    class {
+      constructor(d: (typeof dialogs)[number]) {
+        dialogs.push(d);
+      }
+      render() {}
+    },
+  );
+  vi.stubGlobal("FilePicker", {
+    browse: async () => ({ files: ["test.json"] }),
+  });
+  const activateTab = vi.fn();
+  (
+    globalThis as unknown as Record<string, Record<string, unknown>>
+  ).ui.sidebar = { activateTab };
+  const { openDialog } = await import("../apps/foundry-module/src/main.js");
+  await openDialog();
+  const form = {
+    find: (s: string) => ({
+      val: () => (s.includes("file") ? "test.json" : "audit"),
+    }),
+  };
+  await dialogs[0].buttons.import.callback?.(form);
+  const box = dialogs.find((d) => d.title.includes("Import complete"));
+  expect(box).toBeDefined();
+  expect(box!.content).toContain("Synthetic");
+  expect(box!.content).toContain(
+    "items are available in the Compendium sidebar",
+  );
+  expect(box!.content).toContain("Items");
+  expect(box!.content).toContain("Journal");
+  expect(box!.content).toContain("Created 2");
+  expect(box!.buttons.compendium.callback).toBeDefined();
+  box!.buttons.compendium.callback!({});
+  expect(activateTab).toHaveBeenCalledWith("Compendium");
+});
 const table = {
   ...feature,
   kind: "table",
@@ -369,7 +414,21 @@ async function setup(data: object = bundle) {
     RollTable: config,
   });
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify(data)));
-  vi.stubGlobal("document", { querySelector: () => null });
+  const element = () => {
+    const e = { style: {}, onclick: null };
+    Object.assign(e, {
+      setAttribute: () => {},
+      append: () => {},
+      remove: () => {},
+      textContent: "",
+    });
+    return e;
+  };
+  vi.stubGlobal("document", {
+    querySelector: () => null,
+    createElement: element,
+    body: { append: () => {}, remove: () => {} },
+  });
   vi.stubGlobal("Hooks", {
     on: (_name: string, ready: () => void) => queueMicrotask(ready),
   });

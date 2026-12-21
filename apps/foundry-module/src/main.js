@@ -15,6 +15,7 @@ const notify = (message, type = "info") => {
 Hooks.on("ready", () => {
   if (!game.user.isGM) return;
   globalThis.__tomeshareImport = runImport; // debug/test entry point
+  globalThis.__tomeshareProgress = importWithProgress;
   mountImporter(ui.settings?.element ?? document.querySelector("#settings"));
 });
 
@@ -187,6 +188,7 @@ export async function importWithProgress(file, packId) {
       if (!result.dryRun) await remember(file, packId);
       pause.remove();
       setTimeout(() => panel.remove(), 1200);
+      if (!result.dryRun) openCompletionBox(result);
     } else panel.remove();
     return result;
   } catch (error) {
@@ -196,6 +198,44 @@ export async function importWithProgress(file, packId) {
 }
 
 let importing = false;
+
+// The success box: what the user asked for — after the import finishes, say
+// plainly which compendiums now hold the book's content.
+export function openCompletionBox(result) {
+  const label = (packId) => {
+    const tail = String(packId).replace(/^world\./, "");
+    if (tail === result.slug) return "Items";
+    const rest = tail.startsWith(`${result.slug}-`)
+      ? tail.slice(result.slug.length + 1)
+      : null;
+    if (rest !== null) {
+      const bare = rest
+        .replace(/-?entries?$/, "")
+        .replace(/^(rolltable)s$/, "$1");
+      if (bare === "journal" || bare === "rolltable")
+        return bare === "journal" ? "Journal" : "Roll Tables";
+      if (!bare) return "Items";
+      return bare.charAt(0).toUpperCase() + bare.slice(1);
+    }
+    return tail;
+  };
+  const packs = (result.targets || []).map(label);
+  new Dialog({
+    title: "TomeShare — Import complete",
+    content: `<p><strong>${escapeHtml(result.title || result.libraryKey || "")}</strong> imported.</p>
+      <p>The ${escapeHtml(result.title || result.libraryKey || "imported")} items are available in the Compendium sidebar${packs.length ? ` — <strong>${packs.map(escapeHtml).join(", ")}</strong>` : ""}.</p>
+      <p>Created ${result.actions?.create ?? 0} · Updated ${result.actions?.update ?? 0} · Skipped ${result.actions?.unchanged ?? 0} (protected ${result.actions?.protected ?? 0})${result.actions?.removed ? ` · Removed ${result.actions.removed} stale` : ""}</p>`,
+    buttons: {
+      compendium: {
+        label: "Open Compendium",
+        icon: '<i class="fas fa-boxes-stacked"></i>',
+        callback: () => ui.sidebar?.activateTab("Compendium"),
+      },
+      close: { label: "Close" },
+    },
+    default: "compendium",
+  }).render(true);
+}
 
 // Resolve printed skill names to live CONFIG.DND5E.skills keys, including the
 // labels active modules register (e.g. the LOTR module's "Old Lore" → "lor").
@@ -256,7 +296,7 @@ async function runImport(file, packId, opts = {}) {
     const result = dryRun
       ? await execute()
       : await withWriter(game.world?.id ?? "test", execute);
-    return { ...result, elapsedMs: Math.round(performance.now() - t0) };
+    return { ...result, slug, elapsedMs: Math.round(performance.now() - t0) };
   } catch (e) {
     if (opts.signal?.aborted && e === opts.signal.reason) {
       notify(

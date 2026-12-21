@@ -272,6 +272,7 @@ export async function streamImport(
     ok: true,
     dryRun,
     source: input.kind,
+    title: String(input.title || libraryKey),
     chunks,
     libraryKey,
     entries,

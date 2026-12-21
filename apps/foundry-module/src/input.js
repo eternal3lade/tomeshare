@@ -88,6 +88,7 @@ export async function openInput(file, signal) {
       kind: "manifest",
       chunks: m.counts.chunks,
       libraryKey: m.libraryKey,
+      title: String(m.book?.title || m.libraryKey),
       manifestDigest,
       entries: m.counts.entries,
       async read(index) {
@@ -130,6 +131,7 @@ export async function openInput(file, signal) {
     kind: "bundle",
     chunks: 1,
     libraryKey: bundle.bundleId,
+    title: String(bundle.book?.title || bundle.bundleId),
     manifestDigest,
     entries: bundle.entries.length,
     async read(index) {
