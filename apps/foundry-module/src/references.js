@@ -45,7 +45,7 @@ export function verifyTable(doc, data) {
         (!row._id || actual._id === row._id),
     );
     ids.add(actual._id);
-    for (const key of ["range", "weight", "description", "type"])
+    for (const key of ["range", "weight", "name", "type"])
       verify(JSON.stringify(row[key]) === JSON.stringify(actual[key]));
   }
 }
