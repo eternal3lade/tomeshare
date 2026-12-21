@@ -235,7 +235,9 @@ describe("non-item categories and unproven columns yield references, never guess
       BUNDLE,
     );
     expect(result.warnings).toEqual([]);
-    const system = systemOf(result.documents[0]!.data as Record<string, unknown>);
+    const system = systemOf(
+      result.documents[0]!.data as Record<string, unknown>,
+    );
     expect(system.type.value).toBe("martialM");
   });
 
@@ -247,7 +249,9 @@ describe("non-item categories and unproven columns yield references, never guess
     expect(result.warnings.map((w) => w.code)).toContain(
       "equipment.proficiency-band-missing",
     );
-    const system = systemOf(result.documents[0]!.data as Record<string, unknown>);
+    const system = systemOf(
+      result.documents[0]!.data as Record<string, unknown>,
+    );
     expect(system.type.value).toBe("simpleM");
   });
 

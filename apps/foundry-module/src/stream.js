@@ -32,26 +32,53 @@ const counts = () => ({
   protected: 0,
   removed: 0,
 });
-async function indexPack(pack) {
-  const ids = new Map();
-  if (!pack) return ids;
+async function indexPack(pack, type) {
+  const ids = new Map(),
+    all = [];
+  if (!pack) return { ids, all };
   const rows = await pack.getIndex({
-    fields: ["flags.tomeshare.entryId", "flags.tomeshare.bundleId"],
+    fields: ["flags.tomeshare.entryId", "flags.tomeshare.bundleId", "type"],
   });
   for (const row of rows.values()) {
     const key = flags(row)?.entryId;
     if (!key) continue;
-    if (ids.has(key)) throw Error("Ambiguous pack identity " + key);
-    ids.set(key, { _id: row._id, bundleId: flags(row).bundleId });
+    const meta = {
+      _id: row._id,
+      entryId: key,
+      bundleId: flags(row).bundleId,
+      type: row.type,
+    };
+    all.push(meta);
+    // Two documents may share an entryId when a remapping changed the
+    // document type (gear: JournalEntry → Item): the old page keeps the
+    // flag until it is pruned below. The plan follows the document whose
+    // type matches this pack; only same-type siblings are a real ambiguity.
+    const prior = ids.get(key);
+    if (!prior) ids.set(key, meta);
+    else if (type && prior.type !== type && meta.type === type)
+      ids.set(key, meta);
+    else if (prior.type === meta.type)
+      throw Error("Ambiguous pack identity " + key);
   }
-  return ids;
+  return { ids, all };
 }
-async function original(entry, libraryKey) {
-  const hash = await digest(
+function skillFingerprint(mapOptions) {
+  const keys = Object.entries(mapOptions?.skillKeys ?? {})
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+    .map(([k, v]) => `${k}=${v}`)
+    .join(",");
+  return digest([keys]);
+}
+async function original(entry, libraryKey, mapOptions) {
+  const wrapper =
     entry.kind === "equipment" &&
-      mapEntries(entry, libraryKey)[0]?.documentType === "Item"
+    mapEntries(entry, libraryKey, mapOptions)[0]?.documentType === "Item"
       ? { equipmentMapping: 2, entry }
-      : entry,
+      : entry;
+  const hash = await digest(
+    entry.kind === "feature"
+      ? { skillKeys: await skillFingerprint(mapOptions), wrapper }
+      : wrapper,
   );
   return {
     bundleId: libraryKey,
@@ -105,12 +132,13 @@ export async function streamImport(
       const pack = packs.find((p) => p.collection === collection);
       if (pack && (pack.documentName !== type || pack.locked))
         throw Error(`${collection} is locked or has the wrong document type`);
+      const indexed = await indexPack(pack, type);
       jobs.set(type, {
         name,
         collection,
         type,
         pack,
-        ids: await indexPack(pack),
+        ids: indexed.ids,
         DocumentClass: await getDocumentClass(type),
         totals: counts(),
         restricted: ["JournalEntry", "RollTable"].includes(type),
@@ -128,8 +156,10 @@ export async function streamImport(
       progress("validate", i);
       validated++;
       byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1;
-      const source = await original(entry, libraryKey);
-      const payloads = planImport(source, []).create;
+      const source = await original(entry, libraryKey, opts.mapOptions);
+      const payloads = planImport(source, [], {
+        mapOptions: opts.mapOptions,
+      }).create;
       if (!payloads.length) throw Error("unsupported entry kind");
       for (const { documentType: type, data } of payloads) {
         const job = await destination(type, entry),
@@ -142,7 +172,10 @@ export async function streamImport(
         const prior = doc
           ? [{ _id: id, flags: doc.flags, liveHash: live }]
           : [];
-        const plan = planImport(source, prior, { documentType: type });
+        const plan = planImport(source, prior, {
+          documentType: type,
+          mapOptions: opts.mapOptions,
+        });
         const skip = plan.skip.find((s) => s.entryId === key);
         const state = checkpoint?.get(key);
         const rec = {
@@ -247,12 +280,19 @@ export async function streamImport(
     actions,
   };
   if (dryRun) {
-    const count = (job) =>
-      [...job.ids.entries()].filter(
-        ([key, meta]) => !records.has(key) && meta.bundleId === libraryKey,
+    const count = (job) => {
+      // An entry this bundle still plans keeps its document (indexed by
+      // entryId); everything else this bundle wrote is stale output —
+      // including old documents whose entry was remapped to another
+      // pack, which share the entryId flag but not this job.
+      const keep = new Set(
+        [...records.values()].filter((r) => r.job === job).map((r) => r.key),
+      );
+      return [...job.ids.entries()].filter(
+        ([key, meta]) => !keep.has(key) && meta.bundleId === libraryKey,
       ).length;
-    for (const job of jobs.values())
-      job.totals.removed += count(job);
+    };
+    for (const job of jobs.values()) job.totals.removed += count(job);
     actions.removed += [...jobs.values()].reduce((n, j) => n + count(j), 0);
     return result;
   }
@@ -358,8 +398,10 @@ export async function streamImport(
       progress(phase, i);
       const chunk = await input.read(i);
       for (const entry of chunk.entries) {
-        const source = await original(entry, libraryKey);
-        for (const { data } of planImport(source, []).create) {
+        const source = await original(entry, libraryKey, opts.mapOptions);
+        for (const { data } of planImport(source, [], {
+          mapOptions: opts.mapOptions,
+        }).create) {
           const r = records.get(flags(data).entryId);
           if (
             r.reason ||
@@ -375,16 +417,20 @@ export async function streamImport(
     }
   progress("verify", chunks - 1);
   for (const job of jobs.values()) {
-    const ids = await indexPack(job.pack);
+    const indexed = await indexPack(job.pack, job.type);
     for (const r of records.values())
       if (r.job === job && !r.reason)
-        verify(r.id && ids.get(r.key)?._id === r.id);
+        verify(r.id && indexed.ids.get(r.key)?._id === r.id);
     // Prune stale output: documents this bundle wrote in an earlier mapping
-    // version that the current plan no longer produces. Only ever touches
-    // this bundle's own flagged documents in this bundle's packs.
-    const stale = [...ids.entries()]
-      .filter(([key, meta]) => !records.has(key) && meta.bundleId === libraryKey)
-      .map(([, meta]) => meta._id);
+    // version that the current plan no longer produces — e.g. gear remapped
+    // from a JournalEntry page to an Item keeps its entryId flag on the old
+    // page, so protection keys on the planned entryId (any pack), not on
+    // document _id. Foreign bundles are never touched. Protected entries
+    // keep their existing document untouched as well.
+    const keep = new Set([...records.values()].map((r) => r.key));
+    const stale = indexed.all
+      .filter((meta) => meta.bundleId === libraryKey && !keep.has(meta.entryId))
+      .map((meta) => meta._id);
     if (stale.length) {
       await job.pack.deleteAll({ _id: { $in: stale } });
       actions.removed += stale.length;
@@ -393,6 +439,34 @@ export async function streamImport(
         `TomeShare: removed ${stale.length} stale ${job.collection} document(s) no longer produced by the bundle`,
         "warn",
       );
+    }
+    // Orphan packs: a pack this bundle created for a document type an
+    // earlier mapping used (gear: journal page → Item) is not part of the
+    // current plan, so it is only reachable by name. Same identity rule.
+    const planned = new Set([...jobs.values()].map((j) => j.collection));
+    const ownName = (collection) => {
+      const name = collection.replace(/^world\./, "");
+      return (
+        name === slug ||
+        ["Actor", "JournalEntry", "RollTable"].some(
+          (t) => name === `${slug}-${t.toLowerCase()}`,
+        )
+      );
+    };
+    for (const pack of packs) {
+      if (planned.has(pack.collection) || !ownName(pack.collection)) continue;
+      const indexed = await indexPack(pack, pack.documentName);
+      const stale = indexed.all
+        .filter((meta) => meta.bundleId === libraryKey)
+        .map((meta) => meta._id);
+      if (stale.length) {
+        await pack.deleteAll({ _id: { $in: stale } });
+        actions.removed += stale.length;
+        notify(
+          `TomeShare: removed ${stale.length} stale ${pack.collection} document(s) from a pack no longer used by the bundle`,
+          "warn",
+        );
+      }
     }
   }
   checkpoint.finish();

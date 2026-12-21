@@ -70,20 +70,25 @@ describe("table detection by printed column schema", () => {
           block("body", 235, y(2), 8.0, "1d6 bludgeoning - 3 lbs"),
           block("body", 79, y(3), 8.0, "MARTIAL MELEE WEAPONS"),
           block("body", 79, y(4), 8.0, "Fakemattock 20 s"),
-          block("body", 235, y(4), 8.0, "1d12 piercing Heavy, two-handed 8 lbs"),
+          block(
+            "body",
+            235,
+            y(4),
+            8.0,
+            "1d12 piercing Heavy, two-handed 8 lbs",
+          ),
         ]),
       ),
       FP,
     );
     const units = scan.units.filter((u) => u.category === "weapon");
-    expect(units.find((u) => u.name === "Fakehammer")!.columns["proficiency"]).toBe(
-      "Simple Melee",
-    );
+    expect(
+      units.find((u) => u.name === "Fakehammer")!.columns["proficiency"],
+    ).toBe("Simple Melee");
     expect(
       units.find((u) => u.name === "Fakemattock")!.columns["proficiency"],
     ).toBe("Martial Melee");
   });
-
 
   it("classifies a weapon table from its DAMAGE column", () => {
     const scan = scanEquipmentTables(flow(weaponPage()), FP);

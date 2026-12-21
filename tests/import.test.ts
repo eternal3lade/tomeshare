@@ -427,6 +427,50 @@ it("prunes documents the current plan no longer produces, keeping foreign bundle
   // A replay after pruning converges with nothing left to remove.
   expect(await run()).toMatchObject({ actions: { unchanged: 2, removed: 0 } });
 });
+const gear = {
+  kind: "equipment",
+  id: "0000000000000010",
+  name: "Fakeblade",
+  summary: [],
+  body: [],
+  tags: [],
+  provenance: { book, pages: [{ start: 1 }], sectionPath: [] },
+  warnings: [],
+  automation: { enabled: false, payload: [] },
+  links: [],
+  category: "weapon",
+  price: "5 s",
+  burden: "1 lb.",
+  columns: { damage: "1d6 slashing", proficiency: "Simple Melee" },
+};
+it("prunes a stale gear JournalEntry even though the Item it replaced shares its entryId", async () => {
+  const data = { ...bundle, entries: [gear] };
+  const { run, page, item } = await setup(data);
+  expect(await run()).toMatchObject({ actions: { create: 1 } });
+  expect(await item.getDocuments()).toHaveLength(1);
+  // Old-mapping output: the pre-equipment era wrote this same entry as a
+  // journal page; it carries the identical entryId flag and bundleId.
+  await page.importDocument({
+    _id: "stale-gear",
+    id: "stale-gear",
+    name: "Fakeblade",
+    flags: {
+      tomeshare: {
+        entryId: gear.id,
+        bundleId: bundle.bundleId,
+        mapperVersion: "1.13",
+      },
+    },
+  } as never);
+  expect((await page.getDocuments()).length).toBe(1);
+  const r = (await run()) as { actions: Record<string, number> };
+  expect(r.actions).toMatchObject({ unchanged: 1, removed: 1 });
+  expect((await page.getDocuments()).map((d) => d._id ?? d.id)).not.toContain(
+    "stale-gear",
+  );
+  expect(await item.getDocuments()).toHaveLength(1);
+  expect(await run()).toMatchObject({ actions: { unchanged: 1, removed: 0 } });
+});
 it("rejects unsupported versions before writing", async () => {
   const { run, item, notifications } = await setup({
     ...bundle,

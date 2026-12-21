@@ -635,8 +635,9 @@ function ingestRow(
     // cells and stamps every following row until the next band or table
     // header (DetectedTable persists across pages).
     if (table.category === "weapon") {
-      const band = /^(simple|martial)\s+(melee|ranged)\s+weapons?\.?$/i
-        .exec(nameText);
+      const band = /^(simple|martial)\s+(melee|ranged)\s+weapons?\.?$/i.exec(
+        nameText,
+      );
       if (band)
         table.band =
           band[1]![0]!.toUpperCase() +

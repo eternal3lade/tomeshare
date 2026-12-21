@@ -131,6 +131,80 @@ it("adds ASI advancements for printed ability-increase bullets", () => {
   expect(JSON.stringify(system.description)).toContain("made-up thing");
 });
 
+it("adds skill-proficiency Trait advancements only when every printed option resolves", () => {
+  const e = entry({
+    id: "a1b2c3d4e5f60719",
+    kind: "feature",
+    name: "Test Way",
+    body: [
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          {
+            text: "You gain proficiency in one of the following skills of your choice: Explore, Hunting, or Travel. If you are already proficient in each of them, you add double your proficiency bonus.",
+          },
+          {
+            text: "You have proficiency in two of the following skills of your choice: Deception, Insight, and Old Lore.",
+          },
+        ],
+      },
+    ],
+    provenance: prov,
+    tags: [],
+    links: [],
+    warnings: [],
+  });
+  const skillKeys = {
+    explore: "exp",
+    hunting: "hun",
+    travel: "tra",
+    deception: "dec",
+    insight: "ins",
+    "old lore": "lor",
+  };
+  const system = (
+    mapEntry(e, "bnd", { skillKeys })!.data as Record<string, unknown>
+  ).system as Record<string, unknown>;
+  const adv = system.advancement as Record<string, any>[];
+  expect(adv).toHaveLength(2);
+  expect(adv.map((a) => a.type)).toEqual(["Trait", "Trait"]);
+  expect(adv[0].configuration.choices).toEqual([
+    { count: 1, pool: ["skills:exp", "skills:hun", "skills:tra"] },
+  ]);
+  expect(adv[0].configuration.mode).toBe("default");
+  expect(adv[0].configuration.grants).toEqual([]);
+  expect(adv[1].configuration.choices).toEqual([
+    { count: 2, pool: ["skills:dec", "skills:ins", "skills:lor"] },
+  ]);
+  // ids deterministic per entry+text
+  const again = (
+    mapEntry(e, "bnd", { skillKeys })!.data as Record<string, unknown>
+  ).system as Record<string, unknown>;
+  expect(
+    (again.advancement as Record<string, unknown>[]).map((a) => a._id),
+  ).toEqual(adv.map((a) => a._id));
+  // without a resolver, or with an unresolvable option, prose stays alone
+  expect(
+    (
+      (mapEntry(e, "bnd")!.data as Record<string, unknown>).system as Record<
+        string,
+        unknown
+      >
+    ).advancement,
+  ).toBeUndefined();
+  expect(
+    (
+      (
+        mapEntry(e, "bnd", { skillKeys: { explore: "exp" } })!.data as Record<
+          string,
+          unknown
+        >
+      ).system as Record<string, unknown>
+    ).advancement,
+  ).toBeUndefined();
+});
+
 it("never adds advancements for prose-only or unrecognised bullets", () => {
   const system = (mapEntry(feature, "bnd")!.data as Record<string, unknown>)
     .system as Record<string, unknown>;
@@ -646,7 +720,9 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // 1.10: biography is flavor-only, RollTable results use name/range
     // (v13+ schema). 1.13: languages move to system.traits.languages and
     // table results split printed heading (name) from body (description).
-    expect(MAPPER_VERSION).toBe("1.13");
+    // 1.14: printed skill-proficiency choices map to live CONFIG.DND5E
+    // skill keys (advancement emitted only when every option resolves).
+    expect(MAPPER_VERSION).toBe("1.14");
   });
 
   it("maps damage resistances to native traits.dr with template-valid values only", () => {

@@ -134,7 +134,9 @@ function isFlavorBlock(b: FlowBlock): boolean {
   if (b.size < FLAVOR_SIZE_MIN || b.size > FLAVOR_SIZE_MAX) return false;
   const s = b.text.trim();
   return (
-    s.length >= 60 && /[.!?]["']?$/.test(s) && !MECHANIC_RE.test(s.toLowerCase())
+    s.length >= 60 &&
+    /[.!?]["']?$/.test(s) &&
+    !MECHANIC_RE.test(s.toLowerCase())
   );
 }
 

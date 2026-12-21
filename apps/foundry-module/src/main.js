@@ -197,6 +197,41 @@ export async function importWithProgress(file, packId) {
 
 let importing = false;
 
+// Resolve printed skill names to live CONFIG.DND5E.skills keys, including the
+// labels active modules register (e.g. the LOTR module's "Old Lore" → "lor").
+// Keys, fullKey, abbreviation, and both raw and localized labels all resolve;
+// the adapter emits a proficiency choice only when EVERY printed name resolves.
+function collectSkillKeys() {
+  const out = {};
+  const norm = (s) =>
+    String(s || "")
+      .toLowerCase()
+      .replace(/[.,;:]/g, "")
+      .replace(/^(?:the|a|an)\s+/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const loc = (s) => {
+    try {
+      return game.i18n?.localize ? game.i18n.localize(s) : s;
+    } catch {
+      return s;
+    }
+  };
+  for (const [key, skill] of Object.entries(CONFIG?.DND5E?.skills ?? {})) {
+    for (const label of [
+      key,
+      skill?.abbreviation,
+      skill?.fullKey,
+      skill?.label,
+      skill?.label ? loc(skill.label) : "",
+    ]) {
+      const n = norm(label);
+      if (n) out[n] ??= key;
+    }
+  }
+  return out;
+}
+
 async function runImport(file, packId, opts = {}) {
   const dryRun = Boolean(opts.dryRun);
   if (importing) return notify("TomeShare: import already running", "warn");
@@ -211,8 +246,13 @@ async function runImport(file, packId, opts = {}) {
       throw new Error(
         "use a lowercase pack id with letters, numbers, hyphens or underscores",
       );
+    const options = { ...opts, mapOptions: { skillKeys: collectSkillKeys() } };
     const execute = () =>
-      streamImport(input, slug, opts, { notify, getDocumentClass, createPack });
+      streamImport(input, slug, options, {
+        notify,
+        getDocumentClass,
+        createPack,
+      });
     const result = dryRun
       ? await execute()
       : await withWriter(game.world?.id ?? "test", execute);

@@ -639,4 +639,3 @@ describe("extractAdversaries biography separation", () => {
     expect(a.stats["languages"]).toBe("Synthetic, Common");
   });
 });
-

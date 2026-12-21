@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.13";
+export const MAPPER_VERSION = "1.14";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -71,15 +71,27 @@ function commonFlags(entry: ContentEntry, bundleId: string) {
 }
 
 /** Map one entry; null = kind not supported by this adapter version. */
+export interface MapOptions {
+  /** Normalized printed skill name → live CONFIG.DND5E.skills key. Supplied
+   * by the importer from the running system config; without it, printed
+   * skill-proficiency choices stay as prose (no advancement is emitted). */
+  skillKeys?: Record<string, string>;
+}
+
 export function mapEntry(
   entry: ContentEntry,
   bundleId: string,
+  options: MapOptions = {},
 ): DocumentPayload | null {
   const flags = commonFlags(entry, bundleId);
   const html = blocksToHtml(entry.body);
   switch (entry.kind) {
     case "feature": {
-      const advancement = featureAdvancements(entry.body, entry.id);
+      const advancement = featureAdvancements(
+        entry.body,
+        entry.id,
+        options.skillKeys,
+      );
       return {
         documentType: "Item",
         data: {
@@ -182,7 +194,52 @@ function advancementId(...parts: string[]): string {
  * official 2024 backgrounds use. Anything unrecognised yields no advancement;
  * the printed text always remains in the description either way.
  */
-function featureAdvancements(body: Block[], entryId: string): unknown[] {
+const SKILL_COUNTS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+};
+
+/** Lower-case, strip punctuation/lead articles, collapse spaces. */
+function normSkillName(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[.,;:]/g, "")
+    .replace(/^(?:the|a|an)\s+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** "You gain proficiency in one of the following skills of your choice:
+ * Explore, Hunting, or Travel." → { count, names }. */
+function parseSkillChoice(
+  text: string,
+): { count: number; names: string[] } | null {
+  const m =
+    /proficiency in (one|two|three|four) of the following skills of your choice:\s*(.+)/i.exec(
+      text,
+    );
+  if (!m) return null;
+  const count = SKILL_COUNTS[m[1]!.toLowerCase()];
+  if (!count) return null;
+  const list = m[2]!
+    .split(/\.\s|\.$/)[0]!
+    .replace(/\s*\(([^)]*)\)\s*$/, "")
+    .trim();
+  const names = list
+    .split(/,|\bor\b|\band\b/i)
+    .map(normSkillName)
+    .filter(Boolean);
+  if (!names.length || new Set(names).size < names.length) return null;
+  return { count, names };
+}
+
+function featureAdvancements(
+  body: Block[],
+  entryId: string,
+  skillKeys?: Record<string, string>,
+): unknown[] {
   const out: unknown[] = [];
   for (const block of body) {
     if (block.type !== "list") continue;
@@ -190,41 +247,68 @@ function featureAdvancements(body: Block[], entryId: string): unknown[] {
       const m = /^Increase your ([A-Za-z ]+?) score by (\d+)/.exec(
         item.text.trim(),
       );
-      if (!m) continue;
-      const names = m[1]!.toLowerCase().split(/\s+or\s+/);
-      const keys = [...new Set(names.map((n) => ASI_ABILITIES[n]))];
-      const points = Number(m[2]);
-      if (
-        !points ||
-        keys.some((k): k is undefined => !k) ||
-        keys.length === 6 ||
-        !/maximum of 20/.test(item.text)
-      )
-        continue;
-      const fixed = Object.fromEntries(
-        Object.values(ASI_ABILITIES).map((k) => [
-          k,
-          keys.length === 1 && keys[0] === k ? points : 0,
-        ]),
-      );
-      const locked = Object.values(ASI_ABILITIES).filter(
-        (k) => !(keys as string[]).includes(k),
-      );
-      const single = keys.length === 1;
-      out.push({
-        _id: advancementId(entryId, item.text),
-        type: "AbilityScoreImprovement",
-        level: 0,
-        configuration: {
-          points: single ? 0 : points,
-          cap: points,
-          fixed,
-          locked: single ? [] : locked,
-        },
-        value: {},
-        name: "",
-        hint: "",
-      });
+      if (m) {
+        const names = m[1]!.toLowerCase().split(/\s+or\s+/);
+        const keys = [...new Set(names.map((n) => ASI_ABILITIES[n]))];
+        const points = Number(m[2]);
+        if (
+          !points ||
+          keys.some((k): k is undefined => !k) ||
+          keys.length === 6 ||
+          !/maximum of 20/.test(item.text)
+        )
+          continue;
+        const fixed = Object.fromEntries(
+          Object.values(ASI_ABILITIES).map((k) => [
+            k,
+            keys.length === 1 && keys[0] === k ? points : 0,
+          ]),
+        );
+        const locked = Object.values(ASI_ABILITIES).filter(
+          (k) => !(keys as string[]).includes(k),
+        );
+        const single = keys.length === 1;
+        out.push({
+          _id: advancementId(entryId, item.text),
+          type: "AbilityScoreImprovement",
+          level: 0,
+          configuration: {
+            points: single ? 0 : points,
+            cap: points,
+            fixed,
+            locked: single ? [] : locked,
+          },
+          value: {},
+          name: "",
+          hint: "",
+        });
+      } else if (skillKeys) {
+        const choice = parseSkillChoice(item.text.trim());
+        if (!choice) continue;
+        const pool = choice.names.map((n) => skillKeys[n]);
+        // Only emit when EVERY printed option resolves to a live skill;
+        // a silently narrowed pool would change the printed rules.
+        if (pool.some((k) => !k)) continue;
+        out.push({
+          _id: advancementId(entryId, item.text),
+          type: "Trait",
+          level: 0,
+          configuration: {
+            allowReplacements: false,
+            choices: [
+              {
+                count: choice.count,
+                pool: (pool as string[]).map((k) => `skills:${k}`),
+              },
+            ],
+            grants: [],
+            mode: "default",
+          },
+          value: {},
+          name: "",
+          hint: "",
+        });
+      }
     }
   }
   return out;
@@ -367,13 +451,6 @@ function mapSkills(entry: AdversaryEntryT, cr: number, passive?: number) {
   }
   return skills;
 }
-
-const label = (key: string): string =>
-  key
-    .split(/[_\s]+/)
-    .filter(Boolean)
-    .map((w) => w[0]!.toUpperCase() + w.slice(1))
-    .join(" ");
 
 // dnd5e 6.1.2 CONFIG.DND5E.damageTypes / CONFIG.DND5E.conditionTypes,
 // verified against the live system (dnd5e.mjs). 6.x has no template.json:
@@ -635,9 +712,9 @@ function mapTable(
     // rows without a separable short heading stay name-only.
     const heading = /^([^.\n—–]{1,60})\s[—–]\s(\S[\s\S]*)$/.exec(r.text);
     return {
-      name: heading ? heading[1].trim() : r.text,
+      name: heading ? heading[1]!.trim() : r.text,
       ...(heading
-        ? { description: `<p>${sanitizeHtml(heading[2].trim())}</p>` }
+        ? { description: `<p>${sanitizeHtml(heading[2]!.trim())}</p>` }
         : {}),
       range: [from, to],
       weight: r.weight,
@@ -699,6 +776,7 @@ export type ImportPlan = {
 export function mapEntries(
   entry: ContentEntry,
   bundleId: string,
+  options: MapOptions = {},
 ): DocumentPayload[] {
   // P14 equipment has its own mapper: only printed column schemas that
   // prove a dnd5e mapping produce an Item; everything else is an explicit
@@ -708,7 +786,7 @@ export function mapEntries(
       entry as Parameters<typeof mapEquipmentEntry>[0],
       bundleId,
     ).documents;
-  const primary = mapEntry(entry, bundleId);
+  const primary = mapEntry(entry, bundleId, options);
   if (!primary) return [];
   // Documents may share identity NAMESPACE but never the same flags object:
   // the importer stamps each document independently.
@@ -749,7 +827,10 @@ export function planImport(
     hashes: ReadonlyMap<string, string>;
   },
   existing: ExistingDoc[],
-  options: { documentType?: DocumentPayload["documentType"] } = {},
+  options: {
+    documentType?: DocumentPayload["documentType"];
+    mapOptions?: MapOptions;
+  } = {},
 ): ImportPlan {
   const ambiguous = new Set<string>();
   const byEntryId = new Map<string, ExistingDoc>();
@@ -766,7 +847,7 @@ export function planImport(
       continue;
     }
     seen.add(entry.id);
-    const payloads = mapEntries(entry, bundle.bundleId);
+    const payloads = mapEntries(entry, bundle.bundleId, options.mapOptions);
     if (!payloads.length) {
       plan.skip.push({ entryId: entry.id, reason: "unsupported_kind" });
       continue;
