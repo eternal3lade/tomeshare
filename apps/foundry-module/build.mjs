@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = here;
-const dist = join(root, "dist");
+const free = process.argv.includes("--free");
+const dist = free ? join(root, "build", "free") : join(root, "dist");
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
@@ -27,7 +28,7 @@ const options = {
 };
 await build({
   ...options,
-  entryPoints: [join(root, "src", "main.js")],
+  entryPoints: { main: join(root, "src", free ? "main.js" : "with-creator.js") },
   external: ["./pdf.js"],
 });
 await build({

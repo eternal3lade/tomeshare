@@ -1,8 +1,6 @@
 import { expect, it } from "vitest";
-import {
-  enrichFeatures,
-  featureRows,
-} from "../apps/foundry-module/src/creator-features.js";
+import { enrichFeatures } from "../apps/foundry-module/src/enrich-features.js";
+import { featureRows } from "../apps/foundry-module/src/creator-features.js";
 
 it("never narrows a closed starting pool to the visible subset", async () => {
   const { rows, calling, culture } = setup();

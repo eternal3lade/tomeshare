@@ -116,7 +116,7 @@ it("mounts one importer per GM settings render even when the tab appears after r
     querySelector: () => null,
     createElement: () => ({ style: {}, addEventListener: vi.fn() }),
   });
-  await import("../apps/foundry-module/src/main.js");
+  await import("../apps/foundry-module/src/with-creator.js");
   expect(hooks.getHeaderControlsActorSheetV2).toBeTypeOf("function");
   hooks.ready();
   const buttons: object[] = [];

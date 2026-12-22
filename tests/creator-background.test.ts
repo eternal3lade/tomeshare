@@ -1,8 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  enrichBackgrounds,
-  backgroundRows,
-} from "../apps/foundry-module/src/creator-background.js";
+import { enrichBackgrounds } from "../apps/foundry-module/src/enrich-background.js";
+import { backgroundRows } from "../apps/foundry-module/src/creator-background.js";
 
 afterEach(() => vi.unstubAllGlobals());
 function entry(

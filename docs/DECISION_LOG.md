@@ -1,5 +1,9 @@
 # Decision Log
 
+## DL-015 · 2026-12-22 · Accepted — P21 offline composition
+
+`main.js` is the free root. `with-creator.js` adds the unlocked wizard for development. Keep `creator-review`, `creator-details` and `creator-styles` shared for native advancement and gameplay; compile background, feature and gear metadata in `enrich-*`. No flag, mapper, manifest or identity migration. The two builds are alternatives, not two installable modules. Do not distribute the default development build as free-only. Defer authorization and distribution choice to P28.
+
 Format: DL-nnn · date · status (Accepted/Superseded by …) · context → decision → consequences.
 
 ## DL-001 · 2026-12-17 · Accepted

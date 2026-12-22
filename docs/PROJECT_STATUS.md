@@ -1,5 +1,9 @@
 # Project Status
 
+## P21 — Free core and optional wizard (December 22, 2026)
+
+See [Phase 2 roadmap](ROADMAP.md) and DL-015. From the repository root after workspace build, `pnpm --dir apps/foundry-module build:free` emits `apps/foundry-module/build/free/`; normal `build` emits unlocked `dist/`. Both packaged entries booted under Node with stub Foundry hooks and network disabled; source maps contained zero wizard-only inputs in free and six in development. Both development controls reached the first dialog in synthetic tests. No live deployment, authentication, or data migration. Live dev-world smoke test remains before rollout.
+
 ## P17 — implementation complete, Step 5 live acceptance open (December 20, 2026)
 
 Streaming manifest/chunk input, bounded per-entry durable checkpoints, Web Locks, visible 0–100% progress, cooperative pause/resume, and deterministic interruption coverage. Four defects closed: false equipment replay updates, v14 page link verification, quadratic checkpoint storage, and invisible sidebar progress. Automated: 428/428 tests; 6,400-entry / 1 MiB synthetic stress completed in 6.94 s with 163.9 MiB process delta; both P16 libraries preview 640 unchanged; isolated live full import, browser-session resume and unchanged replay passed. Live timings, renderer memory, true Foundry process restart, player access and type-by-type GM review remain open in `docs/P17_MANUAL.md`. Step 6 sign-off has not been given.

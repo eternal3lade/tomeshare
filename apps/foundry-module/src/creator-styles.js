@@ -38,7 +38,7 @@ const actorStyle=(actor,feat)=>{
 };
 };
 export function registerStyles(){
- Hooks.on('dnd5e.postBuildDamageRollConfig',(process,config,index)=>{
+ Hooks.on('dnd5e.postBuildDamageRollConfig',(process,config)=>{
  const subject=process.subject,item=subject?.item,actor=subject?.actor;
    if(!item||item.type!=='weapon'||!actor||config.base===false)return;
    const style=actorStyle(actor);if(!style)return;
@@ -47,8 +47,7 @@ export function registerStyles(){
  config.parts=[...(config.parts??[]),'2'];
  }
  if(style.key==='two-weapon fighting'&&mode==='offhand'){
- const mod=subject.getRollData?.()?.mod;
- // dnd5e offhand attack data drops ability mod when not light or lacking TWF; add @mod or mod if missing
+ // Add the ability modifier only when missing from the offhand roll.
  if(!config.parts?.includes('@mod')&&!config.parts?.some(p=>typeof p==='number'&&p>0))config.parts=[...(config.parts??[]),'@mod'];
  }
  if(style.key==='great weapon fighting'&&(mode==='twoHanded'||item.system.isVersatile)&&(props?.has('two')||props?.has('ver'))&&cat==='weapon'){
@@ -56,11 +55,11 @@ export function registerStyles(){
  config.parts=(config.parts??[]).map(p=>typeof p==='string'&&/d\d+/.test(p)?p+'min5':p);
  }
  });
- Hooks.on('dnd5e.postBuildAttackRollConfig',(process,config,index)=>{
+ Hooks.on('dnd5e.postBuildAttackRollConfig',(process,config)=>{
  const subject=process.subject,item=subject?.item,actor=subject?.actor;
  if(!item||item.type!=='weapon'||!actor)return;
  const style=actorStyle(actor);if(!style)return;
- const mode=process.attackMode,cat=subject.attack?.type?.classification;
+ const cat=subject.attack?.type?.classification;
  if(style.key==='archery'&&(cat==='ranged'||item.system.type?.value?.endsWith('R'))){
  config.parts=[...(config.parts??[]),'2'];
  }

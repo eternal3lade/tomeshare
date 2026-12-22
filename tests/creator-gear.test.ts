@@ -1,8 +1,6 @@
 import { afterEach, it, expect, vi } from "vitest";
-import {
-  gearStep,
-  enrichGear,
-} from "../apps/foundry-module/src/creator-gear.js";
+import { enrichGear } from "../apps/foundry-module/src/enrich-gear.js";
+import { gearStep } from "../apps/foundry-module/src/creator-gear.js";
 afterEach(() => vi.unstubAllGlobals());
 const def = (term: string, text: string) => ({
   type: "definition",

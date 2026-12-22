@@ -1,6 +1,6 @@
 # TomeShare Phase 1 · From one owned PDF to a usable Foundry library
 
-**Proposed execution plan · 2026-12-17 · baseline `706962a` · P08–P20 not started**
+**Historical execution plan · 2026-12-17 · baseline `706962a` · P20 closed.** Continue with [P21–P29 in the overall roadmap](ROADMAP.md).
 
 ## What a GM should be able to do
 

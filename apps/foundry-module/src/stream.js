@@ -55,9 +55,9 @@ function skillFingerprint(mapOptions) {
   return digest([keys]);
 }
 import {enrichReview} from './creator-review.js';
-import {enrichBackgrounds} from './creator-background.js';
-import {enrichFeatures} from './creator-features.js';
-import {enrichGear} from './creator-gear.js';
+import {enrichBackgrounds} from './enrich-background.js';
+import {enrichFeatures} from './enrich-features.js';
+import {enrichGear} from './enrich-gear.js';
 import {enrichStyles} from './creator-styles.js';
 // Relations span chunks. Discard source bodies before planning and writing.
 async function creatorIndex(input, signal){

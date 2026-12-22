@@ -12,9 +12,7 @@ const notify = (message, type = "info") => {
   console[type === "warn" ? "warn" : "error"](message);
 };
 
-import { registerCreator } from "./creator.js";
-import { registerStyles } from "./creator-styles.js";
-import { stylesStep } from "./creator-styles.js";
+import { registerStyles, stylesStep } from "./creator-styles.js";
 registerStyles();
 Hooks.on("updateActor", (actor) => stylesStep(actor));
 Hooks.on("renderCharacterActorSheet", (sheet) => stylesStep(sheet.actor));
@@ -30,7 +28,6 @@ function ensureSettings() {
 }
 if (typeof globalThis.Hooks?.once === "function") globalThis.Hooks.once("init", ensureSettings);
 if (globalThis.game?.settings) ensureSettings();
-registerCreator();
 
 Hooks.on("ready", () => {
   if (!game.user.isGM) return;
