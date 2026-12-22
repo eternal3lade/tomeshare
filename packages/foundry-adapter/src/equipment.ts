@@ -403,9 +403,10 @@ function mapArmor(
   const acText = (entry.columns["ac"] ?? "").trim();
   const ac = AC_ABSOLUTE_RE.exec(acText);
   // The book prints shields as a flat bonus ("+2"); dnd5e's shield items
-  // carry that same number as their flat armor.value (AC calculation adds
-  // it once). Only the printed shield row gets this reading — any other
-  // relative AC stays unproven and journalizes.
+  // carry that same number as their flat armor.value and add it to the
+  // actor's AC separately (prepareBaseArmorClass separates equipment by
+  // system.type.value === "shield"). Only the printed shield row gets
+  // this reading — any other relative AC stays unproven and journalizes.
   const shield =
     !ac &&
     /^\+(\d+)$/.test(acText) &&
@@ -418,6 +419,25 @@ function mapArmor(
     );
     return { documents: [journalReference(entry, bundleId, warn)], warnings };
   }
+  // dnd5e classifies an equipped item as armor vs shield purely by
+  // system.type.value; a shield typed as anything else becomes the
+  // character's whole armor (AC dropped 10→2 in the field with the
+  // earlier "heavy" guess — the 2026-12-21 lesson).
+  const typeValue = shield
+    ? "shield"
+    : ac?.[2]
+      ? "medium"
+      : /dex/i.test(acText)
+        ? "light"
+        : "heavy";
+  // system.type.baseItem is how dnd5e joins an item to a native armor for
+  // proficiency (preparePhysicalData). Decoded from the live dnd5e 6.1.2
+  // equipment24 pack (2026-12-21): Shield is {value:"shield", baseItem:
+  // "shield", armor.value:2}; e.g. native Ring Mail is AC 14 and Chain Mail
+  // 16 — the book's Mail Shirt (13), Ring-mail (15) and Coat of Mail (16)
+  // are all near-misses, and a wrong baseItem silently imports the twin's
+  // strength requirement and stealth penalty. The book prints neither, so no
+  // row here has an unambiguous twin: baseItem stays unset on purpose.
   const price = parsePrice(entry.price);
   const weight = parseWeight(entry.burden);
   if (price.warning) warn(price.warning, `price "${entry.price}" not numeric`);
@@ -445,20 +465,15 @@ function mapArmor(
             source: { custom: formatCitation(entry.provenance) },
             ...(price.system ? { price: price.system } : {}),
             ...(weight.value !== undefined ? { weight: weight.value } : {}),
-            // dnd5e 6.x has no "armor" Item type and drops unknown nested
-            // shapes; the flat armor.value is the live-verified carrier for
-            // an absolute printed AC (probed against dnd5e 6.1.2).
-            // Map the printed Dexterity rule to the corresponding AC calculation.
-            type: {
-              value: ac?.[2]
-                ? "medium"
-                : /dex/i.test(acText)
-                  ? "light"
-                  : "heavy",
-            },
+            // dnd5e 6.x has no "armor" Item type; the flat armor.value is
+            // the live-verified carrier for an absolute printed AC, and the
+            // printed Dexterity rule selects the AC calculation. The module
+            // clamps dex via type.value==="heavy" or a numeric armor.dex;
+            // an uncapped printed rule stays null (NOT 0 — 0 zeroes the mod).
+            type: { value: typeValue },
             armor: {
               value: ac ? Number(ac[1]) : shield,
-              dex: ac?.[2] ? Number(ac[2]) : /dex/i.test(acText) ? null : 0,
+              dex: ac?.[2] ? Number(ac[2]) : null,
             },
           },
           flags: buildFlags(entry, bundleId, {

@@ -50,7 +50,8 @@ type ItemSystem = {
     propertiesRaw?: string[];
     range?: { normal?: number; long?: number };
   };
-  armor?: { ac?: { value?: number } };
+  armor?: { ac?: { value?: number }; value?: number; dex?: number | null };
+  type: { value?: string; baseItem?: string };
 };
 
 const systemOf = (data: Record<string, unknown>) => data.system as ItemSystem;
@@ -214,9 +215,53 @@ describe("armor rows map to equipment Items only with absolute printed AC (dnd5e
     const data = result.documents[0]!.data as Record<string, unknown>;
     expect(data.type).toBe("equipment");
     const system = systemOf(data);
-    expect(system.armor).toMatchObject({ value: 2, dex: 0 });
+    // Native dnd5e 6.1.2 Shield item shape, decoded from the equipment24
+    // pack: type.value "shield" (NOT an armor class — the module treats any
+    // other type as the character's whole armor) and a null dex rule.
+    expect(system.armor).toMatchObject({ value: 2, dex: null });
+    expect(system.type.value).toBe("shield");
     const structured = flagsOf(data).structured as Record<string, unknown>;
     expect(structured.acPrinted).toBe("+2");
+  });
+
+  it("keeps an uncapped printed dex rule null and infers the armor class", () => {
+    // "13 + Dex modifier" (no max) is the book's Mail Shirt; "16" with no
+    // Dex is its Coat of Mail. dnd5e zeroes the mod via type heavy or a
+    // numeric armor.dex — emitting dex:0 for the mail shirt would silently
+    // cap dexterity the book never capped (and vice versa).
+    const light = mapEquipmentEntry(
+      entry({
+        category: "armor",
+        name: "Fake mail shirt",
+        price: "25 g",
+        burden: "20 lbs",
+        columns: { ac: "13 + Dex modifier" },
+      }),
+      BUNDLE,
+    );
+    expect(light.warnings).toEqual([]);
+    const lightSystem = systemOf(
+      light.documents[0]!.data as Record<string, unknown>,
+    );
+    expect(lightSystem.armor).toMatchObject({ value: 13, dex: null });
+    expect(lightSystem.type.value).toBe("light");
+
+    const heavy = mapEquipmentEntry(
+      entry({
+        category: "armor",
+        name: "Fake coat of mail",
+        price: "30 g",
+        burden: "40 lbs",
+        columns: { ac: "16" },
+      }),
+      BUNDLE,
+    );
+    expect(heavy.warnings).toEqual([]);
+    const heavySystem = systemOf(
+      heavy.documents[0]!.data as Record<string, unknown>,
+    );
+    expect(heavySystem.armor).toMatchObject({ value: 16, dex: null });
+    expect(heavySystem.type.value).toBe("heavy");
   });
 });
 
