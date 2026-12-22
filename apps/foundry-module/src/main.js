@@ -463,6 +463,8 @@ async function resolveSlug(input) {
 /** Put this run's packs into a per-book sidebar folder, unless the GM
  * already organized a pack by hand (Foundry convention: defaults apply only
  * to unfiled packs). */
+const BOOK_FOLDER_COLOR = "#1b5e20"; // deep green, per Spenser
+
 async function organizePacks(collections, bookTitle, slug) {
   const folderName = String(bookTitle || "").trim() || slug;
   if (typeof globalThis.Folder?.create !== "function") return [];
@@ -478,9 +480,16 @@ async function organizePacks(collections, bookTitle, slug) {
         name: folderName,
         type: "Compendium",
         folder: null,
+        color: BOOK_FOLDER_COLOR,
       });
     } catch {
       return [];
+    }
+  } else if (folder && !folder.color && typeof folder.update === "function") {
+    try {
+      await folder.update({ color: BOOK_FOLDER_COLOR });
+    } catch {
+      /* coloring is cosmetic */
     }
   }
   const filed = [];

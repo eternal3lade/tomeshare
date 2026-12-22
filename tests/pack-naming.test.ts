@@ -162,8 +162,8 @@ async function boot(preset: string[], filed = false) {
   const config = { documentClass: Doc };
   vi.stubGlobal("CONFIG", { Item: config, JournalEntry: config });
   vi.stubGlobal("Folder", {
-    create: async ({ name, type }: { name: string; type: string }) => {
-      created.push({ name, type });
+    create: async ({ name, type, color }: Record<string, string>) => {
+      created.push({ name, type, color });
       return { id: "folder1", name };
     },
   });
@@ -231,7 +231,9 @@ it("imports under the book slug and retires hash-named legacy packs", async () =
     "world.tomeshare-synthetic",
     "world.tomeshare-synthetic-journalentry",
   ]);
-  expect(created).toEqual([{ name: "Synthetic", type: "Compendium" }]);
+  expect(created).toEqual([
+  { name: "Synthetic", type: "Compendium", color: "#1b5e20" },
+]);
   expect(configured.map(([c]) => c)).toEqual([
     "world.tomeshare-synthetic",
     "world.tomeshare-synthetic-journalentry",
