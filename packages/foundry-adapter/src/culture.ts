@@ -58,7 +58,7 @@ type Advancement = {
   level: number;
   configuration: Record<string, unknown>;
   value: Record<string, never>;
-  title: string;
+  name: string;
 };
 /** Companion to the reference journal. Never consume suggested background proficiencies. */
 export function mapCulture(
@@ -77,12 +77,13 @@ export function mapCulture(
     advancement.push({
       _id: `tsCulture${String(advancement.length).padStart(7, "0")}`,
       type,
-      title,
+      name:title,
       level: 0,
       configuration,
       value: {},
     });
   const manual = new Set<string>();
+  const printedLanguages = new Set<string>();
   const sizes = new Set<string>(),
     speeds = new Set<number>();
   const granted = new Set<string>();
@@ -125,6 +126,16 @@ export function mapCulture(
     if (/^subculture|^background/.test(label)) {
       manual.add(block.term);
       break;
+    }
+    if (label === "ability score increase") {
+      const match=/^Your (.+?) scores? (?:each )?increases? by ([12])\.( Then, increase one ability score of your choice by 1\.)?$/i.exec(block.text.trim());
+      const abilities=names(match?.[1]??"").map(n=>n.toLowerCase());
+      if(!match||!abilities.every(n=>/^(strength|dexterity|constitution|intelligence|wisdom|charisma)$/.test(n))) manual.add(block.term);
+      else add("AbilityScoreImprovement",block.term,{
+        points:match[3]?1:0, cap:2, locked:[],
+        fixed:Object.fromEntries(abilities.map(n=>[n.slice(0,3),Number(match[2])]))
+      });
+      continue;
     }
     for (const sentence of block.text.split(/\.\s+|\.$/)) {
       if (
@@ -182,8 +193,17 @@ export function mapCulture(
       else if (tools) trait(block.term, ["tool"], names(tools), 1);
       else if (equipment && !/\bor\b|choice/i.test(equipment))
         trait(block.term, ["weapon", "tool"], names(equipment));
-      else if (languages && !/\bor\b|choice/i.test(languages))
-        trait(block.term, ["languages"], names(languages));
+      else if (languages && !/\bor\b|choice/i.test(languages)) {
+        const list = names(languages);
+        const unresolved = list.filter(
+          (n) => !resolve("languages", n) && n.length > 1 && n.length < 40,
+        );
+        // Book languages the running system does not know stay as printed;
+        // the creator applies them as free-text custom languages on the sheet.
+        for (const name of unresolved) printedLanguages.add(name);
+        const known = list.filter((n) => !unresolved.includes(n));
+        if (known.length) trait(block.term, ["languages"], known);
+      }
       else if (/proficiency (?:in|with)/i.test(sentence))
         manual.add(block.term);
       if (label === "size") {
@@ -228,7 +248,13 @@ export function mapCulture(
           bundleId,
           source,
           provenance: entry.provenance,
-          structured: { parentId: entry.id, manual: [...manual] },
+          structured: {
+          parentId: entry.id,
+          manual: [...manual],
+          ...(printedLanguages.size
+            ? { languages: [...printedLanguages] }
+            : {}),
+        },
         },
       },
     },

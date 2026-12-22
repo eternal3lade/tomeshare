@@ -32,35 +32,20 @@ const counts = () => ({
   protected: 0,
   removed: 0,
 });
-async function indexPack(pack, type) {
-  const ids = new Map(),
-    all = [];
-  if (!pack) return { ids, all };
+async function indexPack(pack) {
+  const ids = new Map();
+  if (!pack) return ids;
   const rows = await pack.getIndex({
-    fields: ["flags.tomeshare.entryId", "flags.tomeshare.bundleId", "type"],
+    fields: ["flags.tomeshare.entryId", "flags.tomeshare.bundleId"],
   });
   for (const row of rows.values()) {
     const key = flags(row)?.entryId;
     if (!key) continue;
-    const meta = {
-      _id: row._id,
-      entryId: key,
-      bundleId: flags(row).bundleId,
-      type: row.type,
-    };
-    all.push(meta);
-    // Two documents may share an entryId when a remapping changed the
-    // document type (gear: JournalEntry → Item): the old page keeps the
-    // flag until it is pruned below. The plan follows the document whose
-    // type matches this pack; only same-type siblings are a real ambiguity.
-    const prior = ids.get(key);
-    if (!prior) ids.set(key, meta);
-    else if (type && prior.type !== type && meta.type === type)
-      ids.set(key, meta);
-    else if (prior.type === meta.type)
-      throw Error("Ambiguous pack identity " + key);
+    // Pack boundaries distinguish remaps. Item subtypes within one pack do not.
+    if (ids.has(key)) throw Error("Ambiguous pack identity " + key);
+    ids.set(key, { _id: row._id, entryId: key, bundleId: flags(row).bundleId });
   }
-  return { ids, all };
+  return ids;
 }
 function skillFingerprint(mapOptions) {
   const keys = Object.entries(mapOptions?.skillKeys ?? {})
@@ -69,17 +54,41 @@ function skillFingerprint(mapOptions) {
     .join(",");
   return digest([keys]);
 }
-async function original(entry, libraryKey, mapOptions) {
+import {enrichReview} from './creator-review.js';
+import {enrichBackgrounds} from './creator-background.js';
+import {enrichFeatures} from './creator-features.js';
+import {enrichGear} from './creator-gear.js';
+import {enrichStyles} from './creator-styles.js';
+// Relations span chunks. Discard source bodies before planning and writing.
+async function creatorIndex(input, signal){
+ const entries=[];
+ for(let i=0;i<input.chunks;i++){
+ signal?.throwIfAborted();
+ const chunk=await input.read(i);
+ for (const e of chunk.entries) if(['feature','class','subclass','background','culture','equipment','journal'].includes(e.kind)) entries.push(e);
+ }
+ const plans={creatorReview:enrichReview(entries),creatorGear:enrichGear(entries),creatorFeatures:enrichFeatures(entries),creatorBackground:enrichBackgrounds(entries),creatorStyles:enrichStyles(entries)};
+ const index=new Map();
+ for(const e of entries){
+ const fields={};
+ for(const [field,plan] of Object.entries(plans)){
+ const value=field==='creatorReview' ? (plan.get(e.id) ?? plan.get(e.id+':native') ?? plan.get(e.id+':culture') ?? plan.get(e.id+':background')):plan.get(e.id);
+ if(value!=null)fields[field]=value;
+ }
+ if(Object.keys(fields).length) index.set(e.id,JSON.parse(JSON.stringify(fields)));
+ }
+ return index;
+}
+async function original(entry, libraryKey, mapOptions, creator) {
   const wrapper =
     entry.kind === "equipment" &&
     mapEntries(entry, libraryKey, mapOptions)[0]?.documentType === "Item"
       ? { equipmentMapping: 4, entry }
       : entry;
-  const hash = await digest(
-    entry.kind === "feature"
+  const payload = entry.kind === "feature"
       ? { skillKeys: await skillFingerprint(mapOptions), wrapper }
-      : wrapper,
-  );
+      : wrapper;
+ const hash=await digest(creator ? {payload, creator, creatorVersion:1}: payload);
   return {
     bundleId: libraryKey,
     entries: [entry],
@@ -95,6 +104,7 @@ export async function streamImport(
 ) {
   const { libraryKey, manifestDigest, chunks, entries } = input;
   const dryRun = Boolean(opts.dryRun);
+const creators = await creatorIndex(input,opts.signal);
   const checkpoint = dryRun
     ? null
     : openCheckpoint({
@@ -132,13 +142,13 @@ export async function streamImport(
       const pack = packs.find((p) => p.collection === collection);
       if (pack && (pack.documentName !== type || pack.locked))
         throw Error(`${collection} is locked or has the wrong document type`);
-      const indexed = await indexPack(pack, type);
+      const indexed = await indexPack(pack);
       jobs.set(type, {
         name,
         collection,
         type,
         pack,
-        ids: indexed.ids,
+        ids: indexed,
         DocumentClass: await getDocumentClass(type),
         totals: counts(),
         restricted: ["JournalEntry", "RollTable"].includes(type),
@@ -156,7 +166,7 @@ export async function streamImport(
       progress("validate", i);
       validated++;
       byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1;
-      const source = await original(entry, libraryKey, opts.mapOptions);
+      const source = await original(entry, libraryKey, opts.mapOptions, creators.get(entry.id));
       const payloads = planImport(source, [], {
         mapOptions: opts.mapOptions,
       }).create;
@@ -184,6 +194,7 @@ export async function streamImport(
           i,
           id,
           live,
+          baseline: flags(doc)?.baselineHash,
           feat: type === "Item" && data.type === "feat",
           refs: flags(data).references,
           targets: [],
@@ -280,31 +291,85 @@ export async function streamImport(
     targets: [...jobs.values()].map((j) => j.collection),
     actions,
   };
+  // Scope cleanup by destination AND identity. A manifest library key can
+  // be shared by many selections; only explicit remaps prove retirement there.
+  async function prune() {
+    for (const pack of packs) {
+      const type = pack.documentName;
+      if (!["Item", "Actor", "JournalEntry", "RollTable"].includes(type))
+        continue;
+      const name = type === "Item" ? slug : `${slug}-${type.toLowerCase()}`;
+      if (pack.collection !== `world.${name}`) continue;
+      const job = jobs.get(type);
+      const indexed = await indexPack(pack);
+      for (const meta of indexed.values()) {
+        const { entryId, _id } = meta;
+        if (meta.bundleId !== libraryKey) continue;
+        const replacement = records.get(entryId);
+        if (replacement?.job.pack === pack) continue;
+        if (
+          !replacement &&
+          (input.kind !== "bundle" || opts.partial || input.partial)
+        )
+          continue;
+        opts.signal?.throwIfAborted();
+        const doc = await pack.getDocument(_id);
+        const prior = flags(doc);
+        const safe =
+          !pack.locked &&
+          !replacement?.reason &&
+          doc?.id === _id &&
+          prior?.entryId === entryId &&
+          prior.bundleId === libraryKey &&
+          prior.baselineHash &&
+          /^[a-f0-9]{64}$/.test(prior.contentHash) &&
+          (await snapshot(doc)) === prior.baselineHash;
+        if (!safe) {
+          actions.protected++;
+          if (job) job.totals.protected++;
+          if (!dryRun)
+            notify(
+              `TomeShare: ${pack.collection} preserved ${entryId} (unsafe to prune)`,
+              "warn",
+            );
+          continue;
+        }
+        if (!dryRun) {
+          if (replacement) {
+            const current = await replacement.job.pack.getDocument(
+              replacement.id,
+            );
+            verify(
+              flags(current)?.baselineHash === replacement.live &&
+                (await snapshot(current)) === replacement.live,
+            );
+          }
+          opts.signal?.throwIfAborted();
+          if (doc.delete) await doc.delete();
+          else await pack.deleteAll({ _id: { $in: [_id] } });
+          verify(!(await pack.getDocument(_id)));
+        }
+        actions.removed++;
+        if (job) job.totals.removed++;
+      }
+    }
+  }
   if (dryRun) {
-    const count = (job) => {
-      // An entry this bundle still plans keeps its document (indexed by
-      // entryId); everything else this bundle wrote is stale output —
-      // including old documents whose entry was remapped to another
-      // pack, which share the entryId flag but not this job.
-      const keep = new Set(
-        [...records.values()].filter((r) => r.job === job).map((r) => r.key),
-      );
-      return [...job.ids.entries()].filter(
-        ([key, meta]) => !keep.has(key) && meta.bundleId === libraryKey,
-      ).length;
-    };
-    for (const job of jobs.values()) job.totals.removed += count(job);
-    actions.removed += [...jobs.values()].reduce((n, j) => n + count(j), 0);
+    await prune();
     return result;
   }
   async function persist(r, data, phase) {
     const { job, key } = r;
-    job.pack ??= await createPack(job.name, job.type, job.restricted);
+    job.pack ??= await createPack(job.name, job.type, job.restricted, input.title);
     const pack = job.pack;
     if (job.restricted) checkAccess(pack);
     let doc = r.id ? await pack.getDocument(r.id) : null;
     if (r.id)
-      verify(flags(doc)?.entryId === key && (await snapshot(doc)) === r.live);
+      verify(
+        flags(doc)?.entryId === key &&
+          flags(doc).baselineHash === r.baseline &&
+          (await snapshot(doc)) === r.live,
+      );
     function mark(phase) {
       checkpoint.set(key, { phase, id: r.id, hash: r.live });
     }
@@ -341,6 +406,7 @@ export async function streamImport(
           (await snapshot(doc)) === (await snapshot(saved)),
       );
       r.live = await snapshot(doc);
+      r.baseline = flags(doc).baselineHash;
       mark("written");
       if (r.refs) {
         const saved = doc.toObject();
@@ -399,8 +465,8 @@ export async function streamImport(
       progress(phase, i);
       const chunk = await input.read(i);
       for (const entry of chunk.entries) {
-        const source = await original(entry, libraryKey, opts.mapOptions);
-        for (const { data } of planImport(source, [], {
+        const source = await original(entry, libraryKey, opts.mapOptions, creators.get(entry.id));
+        for (const { data,documentType } of planImport(source, [], {
           mapOptions: opts.mapOptions,
         }).create) {
           const r = records.get(flags(data).entryId);
@@ -411,65 +477,20 @@ export async function streamImport(
           )
             continue;
           progress(phase, i);
-          await persist(r, data, phase);
+          if(documentType==="Item" && creators.has(entry.id))Object.assign(flags(data), structuredClone(creators.get(entry.id)));
+ await persist(r, data, phase);
           done++;
         }
       }
     }
   progress("verify", chunks - 1);
   for (const job of jobs.values()) {
-    const indexed = await indexPack(job.pack, job.type);
+    const indexed = await indexPack(job.pack);
     for (const r of records.values())
       if (r.job === job && !r.reason)
-        verify(r.id && indexed.ids.get(r.key)?._id === r.id);
-    // Prune stale output: documents this bundle wrote in an earlier mapping
-    // version that the current plan no longer produces — e.g. gear remapped
-    // from a JournalEntry page to an Item keeps its entryId flag on the old
-    // page, so protection keys on the planned entryId (any pack), not on
-    // document _id. Foreign bundles are never touched. Protected entries
-    // keep their existing document untouched as well.
-    const keep = new Set([...records.values()].map((r) => r.key));
-    const stale = indexed.all
-      .filter((meta) => meta.bundleId === libraryKey && !keep.has(meta.entryId))
-      .map((meta) => meta._id);
-    if (stale.length) {
-      await job.pack.deleteAll({ _id: { $in: stale } });
-      actions.removed += stale.length;
-      job.totals.removed += stale.length;
-      notify(
-        `TomeShare: removed ${stale.length} stale ${job.collection} document(s) no longer produced by the bundle`,
-        "warn",
-      );
-    }
-    // Orphan packs: a pack this bundle created for a document type an
-    // earlier mapping used (gear: journal page → Item) is not part of the
-    // current plan, so it is only reachable by name. Same identity rule.
-    const planned = new Set([...jobs.values()].map((j) => j.collection));
-    const ownName = (collection) => {
-      const name = collection.replace(/^world\./, "");
-      return (
-        name === slug ||
-        ["Actor", "JournalEntry", "RollTable"].some(
-          (t) => name === `${slug}-${t.toLowerCase()}`,
-        )
-      );
-    };
-    for (const pack of packs) {
-      if (planned.has(pack.collection) || !ownName(pack.collection)) continue;
-      const indexed = await indexPack(pack, pack.documentName);
-      const stale = indexed.all
-        .filter((meta) => meta.bundleId === libraryKey)
-        .map((meta) => meta._id);
-      if (stale.length) {
-        await pack.deleteAll({ _id: { $in: stale } });
-        actions.removed += stale.length;
-        notify(
-          `TomeShare: removed ${stale.length} stale ${pack.collection} document(s) from a pack no longer used by the bundle`,
-          "warn",
-        );
-      }
-    }
+        verify(r.id && indexed.get(r.key)?._id === r.id);
   }
+  await prune();
   checkpoint.finish();
   opts.onProgress?.({
     phase: "done",

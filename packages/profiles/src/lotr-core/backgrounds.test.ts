@@ -90,6 +90,39 @@ describe("extractBackgroundsFromFlow (P12)", () => {
     expect(res.every((b) => b.page === 31)).toBe(true);
     expect(res[0].skillProficiencies).toBe("Insight, Perception");
   });
+  it("follows the section across columns and an unheaded page, stopping at headings and gaps", () => {
+    const label = "Skill Proficiencies: Insight, Survival.";
+    const res = extractBackgroundsFromFlow([
+      bgPage(6, [
+        blk("body", 9, `EARLY TRAIT Example. ${label}`, 500),
+        blk("subhead", 12, "backgrounds", 400),
+        blk("body", 9, "HILL-SCOUT You watched", 300),
+      ]),
+      bgPage(7, [
+        blk("body", 9, `the ridge. ${label}`, 600),
+        blk(
+          "body",
+          9,
+          "Tool Proficiency: Flute. Distinctive Features: Alert.",
+          500,
+        ),
+        blk("body", 9, `A NEW FACE A traveller arrived. ${label}`, 400),
+      ]),
+      bgPage(9, [blk("body", 9, `OTHER ONE Example. ${label}`, 600)]),
+      bgPage(10, [blk("subhead", 12, "backgrounds", 400)]),
+      bgPage(11, [
+        blk("heading", 30, "Chapter", 600),
+        blk("body", 9, `OTHER TWO Example. ${label}`, 400),
+      ]),
+    ]);
+    expect(res.map((b) => b.name)).toEqual(["Hill-Scout", "A New Face"]);
+    expect(res[0]).toMatchObject({
+      page: 6,
+      text: "You watched the ridge.",
+      toolProficiency: "Flute",
+      distinctiveFeatures: "Alert",
+    });
+  });
   it("builds schema-valid structured background entries", () => {
     const entries = backgroundEntries(flow, fp, { bookTitle: "Demo" });
     expect(entries).toHaveLength(2);

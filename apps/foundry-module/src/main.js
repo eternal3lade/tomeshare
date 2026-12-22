@@ -1,6 +1,6 @@
 import { privateOwnership } from "./references.js";
 import { streamImport } from "./stream.js";
-import { openInput } from "./input.js";
+import { localInput, openInput } from "./input.js";
 import { withWriter } from "./checkpoint.js";
 import { escapeHtml, mapEntries } from "@tomeshare/foundry-adapter";
 const BUNDLE_DIR = "modules/tomeshare-import/bundles";
@@ -11,6 +11,26 @@ const notify = (message, type = "info") => {
     return Notifications[type](message);
   console[type === "warn" ? "warn" : "error"](message);
 };
+
+import { registerCreator } from "./creator.js";
+import { registerStyles } from "./creator-styles.js";
+import { stylesStep } from "./creator-styles.js";
+registerStyles();
+Hooks.on("updateActor", (actor) => stylesStep(actor));
+Hooks.on("renderCharacterActorSheet", (sheet) => stylesStep(sheet.actor));
+Hooks.on("renderActorSheetV2", (sheet) => stylesStep(sheet.actor));
+// v14 manifests reject a "settings" key; registration is runtime-only.
+function ensureSettings() {
+  const s = globalThis.game?.settings;
+  if (!s) return;
+  for (const key of ["lastBundle", "lastDestination"]) {
+    if (s.settings?.has(`tomeshare-import.${key}`)) continue;
+    s.register("tomeshare-import", key, { scope: "WORLD", config: false, type: String, default: "" });
+  }
+}
+if (typeof globalThis.Hooks?.once === "function") globalThis.Hooks.once("init", ensureSettings);
+if (globalThis.game?.settings) ensureSettings();
+registerCreator();
 
 Hooks.on("ready", () => {
   if (!game.user.isGM) return;
@@ -53,7 +73,7 @@ async function lastUsed() {
 
 async function remember(file, destination) {
   try {
-    await game.settings.set("tomeshare-import", "lastBundle", file);
+    if (file) await game.settings.set("tomeshare-import", "lastBundle", file);
     if (destination)
       await game.settings.set(
         "tomeshare-import",
@@ -66,6 +86,94 @@ async function remember(file, destination) {
 }
 
 export function openDialog() {
+  if (!game.user?.isGM) return;
+  new Dialog(
+    {
+      title: "TomeShare — Import a book",
+      content: `<form>
+  <label><strong>1 · Choose a supported book</strong>
+  <select name="book" style="width:100%;margin:6px 0 14px"><option value="core">The Lord of the Rings Roleplaying — Core Rulebook</option></select></label>
+  <label><strong>2 · Browse this computer</strong>
+  <input type="file" name="pdf" accept=".pdf,application/pdf" style="display:block;width:100%;margin:8px 0"></label>
+  <p>The PDF stays on this computer. Review the results before sending any extracted records to your world.</p>
+  <details><summary>Destination (optional)</summary><input type="text" name="pack" placeholder="Automatic by book · use the same ID for upgrades"></details></form>`,
+      buttons: {
+        preview: {
+          label: "Preview PDF",
+          icon: '<i class="fas fa-eye"></i>',
+          callback: previewPdf,
+        },
+        bundles: { label: "Server bundles", callback: () => openBundles() },
+        close: { label: "Cancel" },
+      },
+      default: "preview",
+    },
+    { width: 480 },
+  ).render(true);
+}
+let reading = false;
+async function previewPdf(html) {
+  if (!game.user?.isGM || reading) return;
+  const pdf = html.find('[name="pdf"]')[0]?.files?.[0];
+  if (!pdf) {
+    notify("Choose a local PDF first.", "warn");
+    return openDialog();
+  }
+  const packId = html.find('[name="pack"]').val().trim();
+  const status = document.createElement("aside");
+  status.setAttribute("role", "status");
+  status.style.cssText =
+    "position:fixed;bottom:4rem;left:50%;transform:translateX(-50%);padding:1rem;background:#181c26;color:white;border:1px solid #ad935d;border-radius:8px;z-index:100000";
+  const progress = (message) => {
+    status.textContent = `TomeShare · ${message}`;
+  };
+  progress("Opening PDF…");
+  document.body.append(status);
+  reading = true;
+  try {
+    const { extractPdf } = await import("./pdf.js");
+    const input = await localInput(await extractPdf(pdf, progress));
+    progress("Checking destinations…");
+    const result = await runImport(input, packId, {
+      dryRun: true,
+      showError: true,
+    });
+    if (result?.ok)
+      showPreview(result, () => importWithProgress(input, packId));
+  } catch (error) {
+    new Dialog({
+      title: "TomeShare — Cannot read PDF",
+      content: `<p>No changes made. Choose the supported, unlocked Core Rulebook PDF.</p><p>${escapeHtml(String(error.message))}</p>`,
+      buttons: {
+        retry: { label: "Choose again", callback: () => openDialog() },
+        close: { label: "Close" },
+      },
+    }).render(true);
+  } finally {
+    reading = false;
+    status.remove();
+  }
+}
+function showPreview(r, confirm) {
+  const { create, update, unchanged } = r.actions;
+  new Dialog({
+    title: "TomeShare — Dry run",
+    content: `<p><strong>${escapeHtml(r.title || r.libraryKey)}</strong></p><p>No changes made. ${r.entries} entries checked.</p>
+                <p>Create: ${create} · Update: ${update}<br>Unchanged: ${unchanged} · Protected: ${r.actions.protected}<br>Remove: ${r.actions.removed ?? 0}</p>
+                <h3>Content</h3><ul>${Object.entries(r.byKind)
+                  .map(([kind, n]) => `<li>${escapeHtml(kind)}: ${n}</li>`)
+                  .join("")}</ul>
+                <h3>Target compendiums</h3><ul>${r.targets.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`,
+    buttons: {
+      ...(confirm
+        ? { import: { label: "Import into world", callback: confirm } }
+        : {}),
+      close: { label: "Close" },
+    },
+    default: "close",
+  }).render(true);
+}
+export function openBundles() {
   return bundleListing()
     .then(async (bundles) => {
       const last = await lastUsed();
@@ -105,18 +213,7 @@ export function openDialog() {
                 showError: true,
               });
               if (!r?.ok) return;
-              const { create, update, unchanged } = r.actions;
-              new Dialog({
-                title: "TomeShare — Dry run",
-                content: `<p><strong>No changes made.</strong> ${r.entries} entries checked.</p>
-                <p>Create: ${create} · Update: ${update}<br>Unchanged: ${unchanged} · Protected: ${r.actions.protected}</p>
-                <h3>Content</h3><ul>${Object.entries(r.byKind)
-                  .map(([kind, n]) => `<li>${escapeHtml(kind)}: ${n}</li>`)
-                  .join("")}</ul>
-                <h3>Target compendiums</h3><ul>${r.targets.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`,
-                buttons: { close: { label: "Close" } },
-                default: "close",
-              }).render(true);
+              showPreview(r);
             },
           },
           import: {
@@ -185,7 +282,8 @@ export async function importWithProgress(file, packId) {
       },
     });
     if (result?.ok) {
-      if (!result.dryRun) await remember(file, packId);
+      if (!result.dryRun && typeof file === "string")
+        await remember(file, packId);
       pause.remove();
       setTimeout(() => panel.remove(), 1200);
       if (!result.dryRun) openCompletionBox(result);
@@ -280,6 +378,77 @@ function collectSkillKeys() {
   return out;
 }
 
+/** Book-derived pack id: lowercase, word-safe, length-capped. */
+export function bookSlug(input) {
+  const words = String(input.title || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  while (words[0] === "the") words.shift();
+  let kept = words;
+  while (kept.length && kept.join("-").length > 48) kept.pop();
+  const base = kept.join("-") || String(input.libraryKey).slice(0, 12);
+  return `tomeshare-${base}`;
+}
+
+function worldPacks() {
+  return [...(globalThis.game?.packs ?? [])].filter(
+    (p) => p.metadata?.packageType === "world",
+  );
+}
+function findWorldPack(name) {
+  return worldPacks().find((p) => p.collection === `world.${name}`);
+}
+
+async function resolveSlug(input) {
+  const slug = bookSlug(input);
+  const pack = findWorldPack(slug);
+  if (!pack) return slug;
+  try {
+    const index = await pack.getIndex();
+    const foreign = [...index.values()].some(
+      (m) =>
+        m.flags?.tomeshare?.bundleId &&
+        m.flags.tomeshare.bundleId !== input.libraryKey,
+    );
+    if (!foreign) return slug;
+  } catch {
+    /* unreadable index: treat as occupied */
+  }
+  return `${slug}-${String(input.libraryKey).slice(0, 4)}`;
+}
+
+/** Delete hash-named packs from earlier builds once the book pack exists. */
+async function retireLegacyPacks(libraryKey, slug) {
+  const retired = [];
+  for (const pack of worldPacks()) {
+    const name = String(pack.collection).replace(/^world\./, "");
+    if (
+      !name.startsWith("tomeshare-") ||
+      name === slug ||
+      name.startsWith(`${slug}-`)
+    )
+      continue;
+    if (typeof pack.delete !== "function") continue;
+    try {
+      const index = await pack.getIndex();
+      const foreign = [...index.values()].some(
+        (m) => m.flags?.tomeshare?.bundleId !== libraryKey,
+      );
+      if (foreign) continue;
+      await pack.delete();
+      retired.push(pack.collection);
+    } catch {
+      /* leave an unreadable pack untouched */
+    }
+  }
+  return retired;
+}
+
 async function runImport(file, packId, opts = {}) {
   const dryRun = Boolean(opts.dryRun);
   if (importing) return notify("TomeShare: import already running", "warn");
@@ -287,9 +456,10 @@ async function runImport(file, packId, opts = {}) {
   const t0 = performance.now();
   try {
     if (!game.user?.isGM) throw new Error("GM only");
-    const input = await openInput(file, opts.signal);
+    const input =
+      typeof file === "string" ? await openInput(file, opts.signal) : file;
 
-    const slug = packId || `tomeshare-${input.libraryKey.slice(0, 8)}`;
+    const slug = packId || (await resolveSlug(input));
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug))
       throw new Error(
         "use a lowercase pack id with letters, numbers, hyphens or underscores",
@@ -304,6 +474,11 @@ async function runImport(file, packId, opts = {}) {
     const result = dryRun
       ? await execute()
       : await withWriter(game.world?.id ?? "test", execute);
+    if (!dryRun && result?.ok) {
+      result.retiredPacks = await retireLegacyPacks(input.libraryKey, slug);
+      if (result.retiredPacks.length)
+        await remember(undefined, slug);
+    }
     return { ...result, slug, elapsedMs: Math.round(performance.now() - t0) };
   } catch (e) {
     if (opts.signal?.aborted && e === opts.signal.reason) {
@@ -351,11 +526,21 @@ async function getDocumentClass(docName) {
   return Cls;
 }
 
-async function createPack(slug, documentName, restricted) {
-  const title = `TomeShare (${slug})`;
+const PACK_KIND_LABEL = {
+  Item: "Items",
+  Actor: "Actors",
+  JournalEntry: "Journals",
+  RollTable: "Roll Tables",
+};
+async function createPack(slug, documentName, restricted, bookTitle) {
+  const label = bookTitle
+    ? `TomeShare — ${bookTitle}${
+        documentName === "Item" ? "" : ` · ${PACK_KIND_LABEL[documentName] ?? documentName}`
+      }`
+    : `TomeShare (${slug})`;
   await CompendiumCollection.createCompendium({
     type: documentName,
-    label: title,
+    label,
     name: slug,
     path: `world/${slug}`,
     ownership: restricted ? privateOwnership : { PLAYER: "OBSERVER" },

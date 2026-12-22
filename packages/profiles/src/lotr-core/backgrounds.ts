@@ -16,7 +16,7 @@ import { toTitleName } from "./heroic-cultures.js";
 // same chapter never print the Skill Proficiencies label and are filtered
 // downstream.
 const BG_LEAD =
-  /^([A-Z][A-Z'’\-]*(?:[ \-][A-Z][A-Z'’\-]*)*)(?=[.:]|$|[ ]?[A-Z][a-z])/;
+  /^([A-Z][A-Z'’\-]*(?:[ \-][A-Z][A-Z'’\-]*)*)(?=[.:]|$|[ ]?[A-Z][a-z]| [AI] [a-z])/;
 function matchBackgroundLead(s: string): { lead: string; rest: string } | null {
   const m = BG_LEAD.exec(s);
   if (!m || !m[1]) return null;
@@ -93,26 +93,13 @@ export interface FlowBackground extends BackgroundSuggestion {
   page: number;
 }
 
-// P12 flow path: the printed Backgrounds chapter is marked by the running
-// header "backgrounds"; each real background is an ALL-CAPS-lead block that
-// prints a "Skill Proficiencies:" label (sidebars in the same chapter do
-// not). Page text is only ever joined for reading order — never stored in
-// the repository.
+// Backgrounds is a section heading, not a running header.
 const BG_HEADER = /^backgrounds?$/;
 const LABELS = [
   "Skill Proficiencies",
   "Tool Proficiency",
   "Distinctive Features",
 ];
-
-function isBackgroundPage(page: FlowPage): boolean {
-  return page.blocks.some(
-    (b) =>
-      b.kind === "subhead" &&
-      b.size >= 10 &&
-      BG_HEADER.test(b.text.trim().toLowerCase()),
-  );
-}
 
 function list(s: string | undefined): string[] {
   if (!s) return [];
@@ -131,49 +118,45 @@ function list(s: string | undefined): string[] {
 
 export function extractBackgroundsFromFlow(flow: FlowPage[]): FlowBackground[] {
   const byName = new Map<string, FlowBackground>();
-  let last: FlowBackground | undefined;
-  for (const page of flow) {
-    if (!isBackgroundPage(page)) {
-      last = undefined;
-      continue;
+  let active = false;
+  let previous: number | undefined;
+  let pending: { page: number; lines: string[] } | undefined;
+  function flush() {
+    if (!pending) return;
+    for (const found of extractBackgrounds(reglueLines(pending.lines))) {
+      if (found.skillProficiencies)
+        byName.set(found.name.toLowerCase(), { ...found, page: pending.page });
     }
-    const blocks = page.blocks
-      .filter(
-        (b) =>
-          b.kind !== "subhead" &&
-          b.text.trim() &&
-          !/^[\d.]+$/.test(b.text.trim()) &&
-          !BG_HEADER.test(b.text.trim().toLowerCase()),
-      )
-      .sort((a, b) => a.col - b.col || b.y - a.y);
+    pending = undefined;
+  }
+  for (const page of flow) {
+    if (previous !== page.page - 1) {
+      flush();
+      active = false;
+    }
+    previous = page.page;
+    const blocks = [...page.blocks].sort((a, b) => a.col - b.col || b.y - a.y);
     for (const block of blocks) {
       const t = repairSpacing(block.text);
-      for (const found of extractBackgrounds(t)) {
-        const key = found.name.toLowerCase();
-        const prev = byName.get(key);
-        last = prev ?? { ...found, page: page.page };
-        byName.set(key, last);
+      if (block.kind === "heading" || block.kind === "subhead") {
+        flush();
+        active =
+          block.kind === "subhead" &&
+          block.size >= 10 &&
+          BG_HEADER.test(t.toLowerCase());
+        continue;
       }
-      // A background's labels can print in a following block or on the
-      // facing page; attach them to the last incomplete suggestion.
-      if (
-        last &&
-        !last.skillProficiencies &&
-        /Skill Profiances|Skill Proficiencies/.test(t)
-      ) {
-        const extra = parseBackgroundLabels(t);
-        if (extra.skillProficiencies) {
-          last.skillProficiencies = extra.skillProficiencies;
-          if (extra.toolProficiency)
-            last.toolProficiency = extra.toolProficiency;
-          if (extra.distinctiveFeatures)
-            last.distinctiveFeatures = extra.distinctiveFeatures;
-          if (extra.text) last.text = `${last.text} ${extra.text}`.trim();
-        }
+      if (!active || !t || /^[\d.]+$/.test(t)) continue;
+      // Prose and even individual labels may wrap across columns or pages.
+      if (matchBackgroundLead(t)) {
+        flush();
+        pending = { page: page.page, lines: [] };
       }
+      pending?.lines.push(t);
     }
   }
-  return [...byName.values()].filter((b) => b.skillProficiencies);
+  flush();
+  return [...byName.values()];
 }
 
 export interface BackgroundEntriesOptions {

@@ -7,6 +7,21 @@ import {
 
 describe("bundle listing", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("limits discovery to distinct run directories under the bundle root", async () => {
+    const root = "modules/tomeshare-import/bundles";
+    const browse = vi.fn(async (_: string, path: string) => ({
+      files: [],
+      dirs:
+        path === root
+          ? [root + "/run", root + "/run", "other"]
+          : path === root + "/run"
+            ? [path + "/chunks"]
+            : [],
+    }));
+    vi.stubGlobal("FilePicker", { browse });
+    await bundleListing();
+    expect(browse.mock.calls.map((c) => c[1])).toEqual([root, root + "/run"]);
+  });
   it("lists root bundles and nested manifests while hiding chunks", async () => {
     const calls: string[] = [];
     vi.stubGlobal("FilePicker", {

@@ -3,7 +3,7 @@
  * to dnd5e Item (background) document payloads.
  */
 import type { ContentEntry } from "@tomeshare/schema";
-import { FLAG_KEY, formatCitation, type DocumentPayload } from "./map.js";
+import { FLAG_KEY, MAPPER_VERSION, formatCitation, type DocumentPayload } from "./map.js";
 import { blocksToHtml } from "./render.js";
 import { advancementNodeId, resolve } from "./progression.js";
 
@@ -15,49 +15,34 @@ export function mapBackgroundEntry(
   if (entry.kind !== "background") return null;
   if (!entry.tags.includes("backgrounds")) return null; // culture backgrounds keep the culture path
   const source = formatCitation(entry.provenance);
-  // A background's printed proficiencies become one mechanical Trait node
-  // (origins24 shape, verified against the live dnd5e 6.1.2 pack:
-  // {mode, allowReplacements, grants, choices:[{count,pool}]}).
-  // Cross-system translation (documented in docs/P12_REPORT.md): the book's
-  // Explore/Old Lore/Hunting map to their nearest dnd5e analogues via the
-  // shared table; names dnd5e has no key for (Riddle, Travel, unlisted
-  // tools) stay as printed prose in the description — never invented onto
-  // the model. "X or Y" strings (a choice, kept whole by the profile's
-  // list()) become a bounded choice pool.
+  // The profile removes proficiency labels from the body. Keep the printed
+  // values visible even when there is no native equivalent.
+  const labels = [
+    {term:"Skill Proficiencies",values:entry.skillProficiencies},
+    {term:"Tool Proficiency",values:entry.toolProficiencies},
+  ];
   const grants: string[] = [];
   const choices: { count: number; pool: string[] }[] = [];
-  const mapProficiency = (category: string, raw: string) => {
-    const text = raw
-      .replace(/^\s*(?:or|and)\s+/i, "")
-      .replace(/[.,;]+\s*$/, "")
-      .trim();
-    if (
-      category === "tools" &&
-      /musical instrument/i.test(text) &&
-      /choice/i.test(raw)
-    ) {
-      choices.push({ count: 1, pool: ["tool:mus:*"] });
-      return;
+  const manual: string[] = [];
+  const mapProficiency = (category: "skills"|"tools", raw: string) => {
+    const text=raw.trim().replace(/^(?:or|and)\s+/i, "").replace(/[.,;]+$/, "");
+    const parts=/\bor\b/i.test(text)?text.split(/\s*,\s*(?:or\s+)?|\s+or\s+/i):[text];
+    const keys=new Set<string>();
+    for(const part of parts){
+      const key=proficiencyKey(category,part);
+      if(!key){manual.push(raw);return;}
+      keys.add(key);
     }
-    const parts = /\bor\b/i.test(text)
-      ? text
-          .split(/\s*,\s*(?:and\s+|or\s+)?|\s+or\s+|\s+and\s+/i)
-          .map((p) => p.replace(/[.,;]+\s*$/, "").trim())
-          .filter(Boolean)
-      : [text];
-    const keys = parts
-      .map((part) => resolve(category, part))
-      .filter((key): key is string => !!key);
-    if (!keys.length) return;
-    if (parts.length > 1) choices.push({ count: 1, pool: [...new Set(keys)] });
-    else for (const key of keys) grants.push(key);
+    if(parts.length>1||[...keys].some(key=>key.endsWith(":*"))) choices.push({count:1,pool:[...keys]});
+    else grants.push(...keys);
   };
   for (const raw of entry.skillProficiencies) mapProficiency("skills", raw);
   for (const raw of entry.toolProficiencies) mapProficiency("tools", raw);
   const advancement: Record<string, object> = {};
   if (grants.length || choices.length) {
-    advancement["1"] = {
-      _id: advancementNodeId(entry.id, "proficiencies"),
+    const _id = advancementNodeId(entry.id, "proficiencies");
+    advancement[_id] = {
+      _id,
       name: "Proficiencies",
       level: 0,
       type: "Trait",
@@ -70,7 +55,7 @@ export function mapBackgroundEntry(
     };
   }
   const system: Record<string, unknown> = {
-    description: { value: blocksToHtml(entry.body) },
+    description: { value: blocksToHtml([...entry.body,...labels.filter(l=>l.values.length).map(({term,values})=>({type:"definition" as const,term,text:values.join("; ")}))]) },
     advancement,
     source: { custom: source },
     identifier: entry.id,
@@ -87,8 +72,23 @@ export function mapBackgroundEntry(
           ...((baseFlags?.[FLAG_KEY] as object) ?? {}),
           entryId: `${entry.id}:background`,
           bundleId,
+          structured:{manual},
+          schemaVersion: 1, mapperVersion: MAPPER_VERSION, provenance:entry.provenance, source,
         },
       },
     },
   };
 }
+// dnd5e derives tool paths from equipment24 subtypes, not the item slug.
+const toolKeys = new Map([
+  ["land vehicles","tool:vehicle:land"],["water vehicles","tool:vehicle:water"],
+  ["navigator's tools","tool:navg"],["herbalism kit","tool:herb"],
+  ["potter's tools","tool:art:potter"],["woodcarver's tools","tool:art:woodcarver"],
+  ["cartographer's tools","tool:art:cartographer"],
+  ["gaming set","tool:game:*"],["musical instrument","tool:music:*"]
+]);
+export function proficiencyKey(category:"skills"|"tools", name:string){
+ const normalized=name.trim().toLowerCase().replace(/’/g,"'").replace(/^a | of your choice$/g,"");
+ return (category==="tools"?toolKeys.get(normalized):undefined)??resolve(category,normalized);
+}
+

@@ -15,19 +15,33 @@ const dist = join(root, "dist");
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 
-await build({
-  entryPoints: [join(root, "src", "main.js")],
+const options = {
   bundle: true,
   format: "esm",
   platform: "browser",
   target: "chrome120",
   minify: false,
   sourcemap: "linked",
-  outfile: join(dist, "main.js"),
-  // Foundry globals are page globals; adapter resolves from the workspace package.
-  external: [],
+  outdir: dist,
   define: { "process.env.NODE_ENV": '"production"' },
+};
+await build({
+  ...options,
+  entryPoints: [join(root, "src", "main.js")],
+  external: ["./pdf.js"],
 });
+await build({
+  ...options,
+  entryPoints: [join(root, "src", "pdf.js")],
+  alias: { "node:crypto": join(root, "src", "pdf-hash.js") },
+});
+cpSync(
+  join(
+    root,
+    "../../packages/pdf/node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs",
+  ),
+  join(dist, "pdf.worker.js"),
+);
 
 cpSync(join(root, "module.json"), join(dist, "module.json"));
 console.log("built apps/foundry-module →", dist);

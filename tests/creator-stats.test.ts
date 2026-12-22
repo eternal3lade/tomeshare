@@ -1,0 +1,202 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  statsStep,
+  syncVitals,
+} from "../apps/foundry-module/src/creator-stats.js";
+
+afterEach(() => vi.unstubAllGlobals());
+const keys = ["str", "dex", "con", "int", "wis", "cha"];
+function setup() {
+  const wait = vi.fn();
+  vi.stubGlobal("game", { system: { id: "dnd5e" } });
+  vi.stubGlobal("foundry", { applications: { api: { DialogV2: { wait } } } });
+  const abilities = Object.fromEntries(keys.map((k) => [k, { value: 10 }]));
+  const hp: { max: number | null; value: number | null } = {
+    max: null,
+    value: null,
+  };
+  const items: object[] = [];
+  const actor = {
+    type: "character",
+    isOwner: true,
+    items,
+    update: vi.fn(),
+    _source: { system: { abilities, attributes: { hp } } },
+    system: {
+      abilities: { str: { value: 19 } },
+      attributes: { hp: { max: 12, effectiveMax: 12 } },
+      details: { level: 1 },
+    },
+  };
+  const advancement = {
+    type: "HitPoints",
+    value: { 1: "max" } as Record<string, string>,
+  };
+  const calling = {
+    type: "class",
+    parent: actor,
+    system: {
+      levels: 1,
+      hd: { denomination: "d10", spent: 0 },
+      advancement: { hpId: advancement },
+    },
+    update: vi.fn(),
+  };
+  items.push(calling);
+  return { actor, calling, wait, hp, abilities, advancement };
+}
+function assign(slots: string[]) {
+  return ({
+    buttons,
+  }: {
+    buttons: {
+      action: string;
+      callback: (event: null, button: unknown) => unknown;
+    }[];
+  }) =>
+    buttons
+      .find((b) => b.action === "assign")!
+      .callback(null, {
+        form: {
+          elements: Object.fromEntries(
+            keys.map((k, i) => [k, { value: slots[i] }]),
+          ),
+        },
+      });
+}
+it("applies a permutation as source scores only, not prepared bonuses", async () => {
+  const { actor, wait } = setup();
+  wait
+    .mockResolvedValueOnce("standard")
+    .mockImplementationOnce(assign(["5", "1", "0", "2", "3", "4"]))
+    .mockResolvedValueOnce("apply");
+  expect(await statsStep(actor)).toBe(true);
+  expect(actor.update).toHaveBeenCalledWith(
+    Object.fromEntries(
+      keys.map((k, i) => [
+        `system.abilities.${k}.value`,
+        [8, 14, 15, 13, 12, 10][i],
+      ]),
+    ),
+  );
+});
+it("rolls once per slot, retries duplicate slots without rerolling tied scores", async () => {
+  const { actor, wait } = setup();
+  const evaluate = vi.fn(async () => ({ total: 12 }));
+  vi.stubGlobal(
+    "Roll",
+    class {
+      constructor(formula: string) {
+        expect(formula).toBe("4d6kh3");
+      }
+      evaluate = evaluate;
+    },
+  );
+  wait
+    .mockResolvedValueOnce("roll")
+    .mockImplementationOnce(assign(["0", "0", "2", "3", "4", "5"]))
+    .mockImplementationOnce(assign(["0", "1", "2", "3", "4", "5"]))
+    .mockResolvedValueOnce("apply");
+  expect(await statsStep(actor)).toBe(true);
+  expect(evaluate).toHaveBeenCalledTimes(6);
+  expect(actor.update.mock.calls[0][0]["system.abilities.con.value"]).toBe(12);
+});
+it.each([
+  ["keep", true],
+  [null, false],
+  ["cancel", false],
+])("preserves scores on %s", async (action, result) => {
+  const { actor, wait, abilities } = setup();
+  abilities.str.value = 14;
+  wait.mockResolvedValueOnce(action);
+  expect(await statsStep(actor)).toBe(result);
+  expect(actor.update).not.toHaveBeenCalled();
+});
+it("requires explicit replacement and rechecks ownership after confirmation", async () => {
+  const { actor, wait, abilities } = setup();
+  abilities.dex.value = 16;
+  wait
+    .mockResolvedValueOnce("standard")
+    .mockImplementationOnce(assign(keys.map((_, i) => String(i))))
+    .mockResolvedValueOnce(null);
+  expect(await statsStep(actor)).toBe(false);
+  wait
+    .mockResolvedValueOnce("standard")
+    .mockImplementationOnce(assign(keys.map((_, i) => String(i))))
+    .mockImplementationOnce(() => {
+      actor.isOwner = false;
+      return "apply";
+    });
+  await expect(statsStep(actor)).rejects.toThrow(/ownership/);
+  expect(actor.update).not.toHaveBeenCalled();
+});
+it("preserves applied ASIs in source values exactly once", async () => {
+  const { actor, abilities, wait } = setup();
+  abilities.str.value = 12;
+  actor.items.push({
+    system: {
+      advancement: {
+        a: {
+          type: "AbilityScoreImprovement",
+          value: { type: "asi", assignments: { str: 2 } },
+        },
+      },
+    },
+  });
+  wait
+    .mockResolvedValueOnce("standard")
+    .mockImplementationOnce(assign(keys.map((_, i) => String(i))))
+    .mockResolvedValueOnce("apply");
+  await statsStep(actor);
+  expect(actor.update.mock.calls[0][0]["system.abilities.str.value"]).toBe(17);
+});
+it("uses prepared max only when current HP is unset; never writes HD or max", async () => {
+  const { actor, calling, hp } = setup();
+  actor.update.mockImplementation(() => {
+    hp.value = 12;
+  });
+  await syncVitals(actor, calling);
+  await syncVitals(actor, calling);
+  expect(actor.update.mock.calls).toEqual([
+    [{ "system.attributes.hp.value": 12 }],
+  ]);
+  expect(calling.update).not.toHaveBeenCalled();
+});
+it("repairs an empty imported advancement before reading derived HP", async () => {
+  const { actor, calling, advancement } = setup();
+  advancement.value = {};
+  calling.update.mockImplementation(() => {
+    advancement.value[1] = "max";
+    actor.system.attributes.hp.effectiveMax = 14;
+  });
+  await syncVitals(actor, calling);
+  expect(calling.update).toHaveBeenCalledWith({
+    "system.advancement.hpId.value.1": "max",
+  });
+  expect(actor.update).toHaveBeenCalledWith({
+    "system.attributes.hp.value": 14,
+  });
+});
+it.each(["dead", "hurt", "override", "spent", "multiclass", "higher"])(
+  "skips %s characters",
+  async (mode) => {
+    const { actor, calling, hp, advancement } = setup();
+    advancement.value = {};
+    if (mode === "dead") hp.value = 0;
+    if (mode === "hurt") hp.value = 4;
+    if (mode === "override") hp.max = 18;
+    if (mode === "spent") calling.system.hd.spent = 1;
+    if (mode === "multiclass") actor.items.push({ type: "class" });
+    if (mode === "higher") calling.system.levels = 10;
+    await syncVitals(actor, calling);
+    expect(actor.update).not.toHaveBeenCalled();
+    expect(calling.update).not.toHaveBeenCalled();
+  },
+);
+it("rejects detached classes and nonowners", async () => {
+  const { actor, calling } = setup();
+  await expect(syncVitals(actor, { ...calling })).rejects.toThrow();
+  actor.isOwner = false;
+  await expect(syncVitals(actor, calling)).rejects.toThrow();
+  await expect(statsStep(actor)).rejects.toThrow();
+});

@@ -35,6 +35,44 @@ const bundle = {
   generatedAt: new Date().toISOString(),
   entries: [feature, journal],
 };
+it("previews the selected PDF without upload and imports that same snapshot only on confirmation", async () => {
+  const { item, page } = await setup();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const extractPdf = vi.fn(async () => bundle);
+  vi.doMock("../apps/foundry-module/src/pdf.js", () => ({ extractPdf }));
+  const dialogs: {
+    content: string;
+    buttons: Record<string, { callback: (html?: unknown) => Promise<void> }>;
+  }[] = [];
+  vi.stubGlobal(
+    "Dialog",
+    class {
+      constructor(d: (typeof dialogs)[number]) {
+        dialogs.push(d);
+      }
+      render() {}
+    },
+  );
+  const { openDialog } = await import("../apps/foundry-module/src/main.js");
+  openDialog();
+  const file = new File(["synthetic"], "local.pdf");
+  await dialogs[0].buttons.preview.callback({
+    find: (sel: string) =>
+      sel.includes("pdf") ? [{ files: [file] }] : { val: () => "audit" },
+  });
+  expect(extractPdf).toHaveBeenCalledWith(file, expect.any(Function));
+  expect(dialogs[1].content).toContain("Create: 2");
+  expect(dialogs[1].content).toContain("Remove: 0");
+  expect(item.importDocument).not.toHaveBeenCalled();
+  expect(page.importDocument).not.toHaveBeenCalled();
+  await dialogs[1].buttons.import.callback();
+  expect(item.importDocument).toHaveBeenCalledOnce();
+  expect(page.importDocument).toHaveBeenCalledOnce();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(extractPdf).toHaveBeenCalledOnce();
+  vi.doUnmock("../apps/foundry-module/src/pdf.js");
+});
 function pack(collection: string, documentName: string) {
   const docs: Record<string, unknown>[] = [];
   return {
@@ -79,6 +117,7 @@ it("mounts one importer per GM settings render even when the tab appears after r
     createElement: () => ({ style: {}, addEventListener: vi.fn() }),
   });
   await import("../apps/foundry-module/src/main.js");
+  expect(hooks.getHeaderControlsActorSheetV2).toBeTypeOf("function");
   hooks.ready();
   const buttons: object[] = [];
   const section = {
@@ -114,6 +153,7 @@ it("writes a heroic culture to its journal and its race companion to the item pa
   expect(notifications.warn.mock.calls).toEqual([]);
   expect(notifications.error.mock.calls).toEqual([]);
   expect(r1.actions.create).toBe(2);
+  expect((await item.getDocuments())[0]).toMatchObject({flags:{tomeshare:{creatorReview:expect.any(Object)}}});
   expect(page.importDocument).toHaveBeenCalledTimes(1);
   expect(item.importDocument).toHaveBeenCalledTimes(1);
   expect((await item.getDocuments())[0].flags.tomeshare.entryId).toBe(
@@ -148,8 +188,8 @@ it("shows persistent preview results with destinations without writing", async (
   vi.stubGlobal("FilePicker", {
     browse: async () => ({ files: ["test.json"] }),
   });
-  const { openDialog } = await import("../apps/foundry-module/src/main.js");
-  await openDialog();
+  const { openBundles } = await import("../apps/foundry-module/src/main.js");
+  await openBundles();
   const form = {
     find: (s: string) => ({
       val: () => (s.includes("file") ? "test.json" : "audit"),
@@ -187,8 +227,8 @@ it("shows a completion box naming the book and its compendiums after import", as
   (
     globalThis as unknown as Record<string, Record<string, unknown>>
   ).ui.sidebar = { changeTab };
-  const { openDialog } = await import("../apps/foundry-module/src/main.js");
-  await openDialog();
+  const { openBundles } = await import("../apps/foundry-module/src/main.js");
+  await openBundles();
   const form = {
     find: (s: string) => ({
       val: () => (s.includes("file") ? "test.json" : "audit"),
@@ -430,7 +470,9 @@ async function setup(data: object = bundle) {
     body: { append: () => {}, remove: () => {} },
   });
   vi.stubGlobal("Hooks", {
-    on: (_name: string, ready: () => void) => queueMicrotask(ready),
+    on: (name: string, ready: () => void) => {
+      if (name === "ready") queueMicrotask(ready);
+    },
   });
   await import("../apps/foundry-module/src/main.js");
   return {
@@ -503,30 +545,17 @@ const gear = {
   columns: { damage: "1d6 slashing", proficiency: "Simple Melee" },
 };
 it("prunes a stale gear JournalEntry even though the Item it replaced shares its entryId", async () => {
-  const data = { ...bundle, entries: [gear] };
+  const data = { ...bundle, entries: [{ ...journal, id: gear.id }] };
   const { run, page, item } = await setup(data);
+  // Establish the old journal's persisted baseline before remapping to an Item.
   expect(await run()).toMatchObject({ actions: { create: 1 } });
-  expect(await item.getDocuments()).toHaveLength(1);
-  // Old-mapping output: the pre-equipment era wrote this same entry as a
-  // journal page; it carries the identical entryId flag and bundleId.
-  await page.importDocument({
-    _id: "stale-gear",
-    id: "stale-gear",
-    name: "Fakeblade",
-    flags: {
-      tomeshare: {
-        entryId: gear.id,
-        bundleId: bundle.bundleId,
-        mapperVersion: "1.13",
-      },
-    },
-  } as never);
-  expect((await page.getDocuments()).length).toBe(1);
-  const r = (await run()) as { actions: Record<string, number> };
-  expect(r.actions).toMatchObject({ unchanged: 1, removed: 1 });
-  expect((await page.getDocuments()).map((d) => d._id ?? d.id)).not.toContain(
-    "stale-gear",
+  expect(await page.getDocuments()).toHaveLength(1);
+  vi.stubGlobal(
+    "fetch",
+    async () => new Response(JSON.stringify({ ...bundle, entries: [gear] })),
   );
+  expect(await run()).toMatchObject({ actions: { create: 1, removed: 1 } });
+  expect(await page.getDocuments()).toHaveLength(0);
   expect(await item.getDocuments()).toHaveLength(1);
   expect(await run()).toMatchObject({ actions: { unchanged: 1, removed: 0 } });
 });

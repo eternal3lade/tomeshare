@@ -96,9 +96,49 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+// Only enumerate complete, unambiguous tool lists. A category is a
+// native Trait selector, never permission to drop an arbitrary item.
+function toolPool(reference: unknown) {
+  if (typeof reference !== "string") return;
+  const list = /^a tool of your choice among (.+?)\.?$/i.exec(reference.trim());
+  if (!list) return;
+  const pool = list[1]!
+    .toLowerCase()
+    .replace(/’/g, "'")
+    .split(/, (?:or )?/)
+    .map((name) => {
+      switch (name) {
+        case "cartographer's tools":
+          return "tool:art:cartographer";
+        case "a gaming set":
+          return "tool:game:*";
+        case "thieves' tools":
+          return "tool:thief";
+        default:
+          return undefined;
+      }
+    });
+  if (
+    pool.length > 1 &&
+    !pool.includes(undefined) &&
+    new Set(pool).size === pool.length
+  )
+    return pool;
+}
+
+/** Printed class names are lowercase in the PDF; document names are
+ * player-facing, so capitalize each word (generic transform, no content). */
+function displayName(name: string): string {
+  return name.replace(
+    /(^|[\s'\u2019-])([a-z\u00C0-\u00FF])/g,
+    (_m, sep: string, ch: string) => sep + ch.toUpperCase(),
+  );
+}
+
 export function mapProgression(
   entry: ContentEntry,
   bundleId: string,
+  skillKeys?: Record<string, string>,
 ): DocumentPayload | null {
   if (entry.kind !== "class" && entry.kind !== "subclass") return null;
   const fields = new Map<string, unknown>();
@@ -107,6 +147,16 @@ export function mapProgression(
       if (record(field) && typeof field.key === "string")
         fields.set(field.key, field.value);
     }
+  function proficiency(category: string, name: unknown) {
+    if (category === "skills" && skillKeys && typeof name === "string") {
+      const label = name.trim().toLowerCase();
+      const key = Object.hasOwn(skillKeys, label)
+        ? skillKeys[label]
+        : undefined;
+      return key && /^[a-zA-Z0-9_-]+$/.test(key) ? `skills:${key}` : undefined;
+    }
+    return resolve(category, name);
+  }
   const manual = new Set<string>();
   const advancement: Record<string, unknown> = {};
   function add(
@@ -120,7 +170,12 @@ export function mapProgression(
       type,
       configuration,
       value: {},
-      ...(type === "Trait" ? { classRestriction: "primary" } : {}),
+      ...(type === "Trait" &&
+      entry.kind === "class" &&
+      level === 1 &&
+      configuration.mode !== "expertise"
+        ? { classRestriction: "primary" }
+        : {}),
       ...(level === undefined ? {} : { level }),
     };
   }
@@ -135,12 +190,8 @@ export function mapProgression(
   else {
     const die = fields.get("hitDie");
     if (typeof die !== "string" || !/^d(?:6|8|10|12)$/.test(die)) return null;
-    // The printed progression table's top level is the class's level cap.
-    const printedMaxLevel = fields.get("maxLevel");
-    system.levels =
-      typeof printedMaxLevel === "number" && validLevel(printedMaxLevel)
-        ? printedMaxLevel
-        : 1;
+    // dnd5e treats this as the actor's current level even on direct drop.
+    system.levels = 1;
     system.hd = { denomination: die, spent: 0 };
     add("HitPoints", {});
     const fixed = fields.get("proficiencies");
@@ -149,7 +200,7 @@ export function mapProgression(
         if (!Array.isArray(names)) continue;
         const grants = new Set<string>();
         for (const name of names) {
-          const key = resolve(category, name);
+          const key = proficiency(category, name);
           if (key) grants.add(key);
           else manual.add(category);
         }
@@ -165,6 +216,17 @@ export function mapProgression(
         )
           continue;
         const { min, max, source, options } = choice;
+        if (source === "Tools" && choice.kind === "reference") {
+          const pool = toolPool(choice.reference);
+          if (pool)
+            add(
+              "Trait",
+              { allowReplacements: false, choices: [{ count: 1, pool }] },
+              1,
+            );
+          else manual.add(source);
+          continue;
+        }
         // ItemChoice requires resolved feature IDs, never names or subclass options.
         if (source === "Features") {
           const { targets, level } = choice;
@@ -193,7 +255,7 @@ export function mapProgression(
         }
         const pool = [
           ...new Set(
-            options.map((name) => resolve(source.toLowerCase(), name)),
+            options.map((name) => proficiency(source.toLowerCase(), name)),
           ),
         ];
         if (
@@ -202,6 +264,7 @@ export function mapProgression(
           min < 1 ||
           min !== max ||
           min > pool.length ||
+          pool.length !== options.length ||
           pool.includes(undefined)
         ) {
           manual.add(source);
@@ -212,6 +275,92 @@ export function mapProgression(
     const level = fields.get("subclassLevel");
     if (entry.subclassOptions.length && validLevel(level))
       add("Subclass", {}, level);
+  }
+  // The second award need not have a second feature document. Keep the
+  // mixed pool together; expertise mode restricts it to existing proficiency.
+  if (
+    entry.kind === "class" &&
+    entry.tags.includes("lotr-core") &&
+    entry.tags.includes("calling") &&
+    ["scholar", "treasure hunter"].includes(entry.name.toLowerCase())
+  ) {
+    const levels = new Set<number>();
+    for (const { level, cells } of entry.progression) {
+      if (
+        !validLevel(level) ||
+        levels.has(level) ||
+        !cells.features
+          ?.split(",")
+          .some((x) => x.trim().toLowerCase() === "expertise")
+      )
+        continue;
+      levels.add(level);
+      add(
+        "Trait",
+        {
+          mode: "expertise",
+          allowReplacements: false,
+          choices: [{ count: 2, pool: ["skills:*", "tool:*"] }],
+        },
+        level,
+      );
+    }
+  }
+  if (entry.kind === "subclass") {
+    for (const b of entry.body) {
+      if (
+        b.type !== "definition" ||
+        !/^Bonus Proficienc(?:y|ies)$/i.test(b.term) ||
+        !entry.links.some(
+          (l) =>
+            l.role === "grants-feature" &&
+            l.target &&
+            l.note === "3" &&
+            l.name === b.term,
+        )
+      )
+        continue;
+      const text = b.text.replace(/’/g, "'");
+      if (
+        !/\b3rd level\b/i.test(text) ||
+        !/already proficient/i.test(text) ||
+        !/double your proficiency bonus/i.test(text)
+      )
+        continue;
+      const fixed =
+        /gain proficiency in the (Stealth|Medicine|Old Lore|Hunting) skill(?: and with (the herbalism kit|calligrapher's supplies))?\./i.exec(
+          text,
+        );
+      const config = { mode: "upgrade", allowReplacements: false };
+      if (fixed) {
+        const grants = [proficiency("skills", fixed[1])];
+        if (fixed[2])
+          grants.push(
+            fixed[2].toLowerCase() === "the herbalism kit"
+              ? "tool:herb"
+              : "tool:art:calligrapher",
+          );
+        if (!grants.includes(undefined)) add("Trait", { ...config, grants }, 3);
+        else manual.add(b.term);
+      } else {
+        const pick =
+          /proficient in two of the following skills of your choice: ([\w ,]+)\./i.exec(
+            text,
+          );
+        if (!pick) continue;
+        const pool = pick[1]!
+          .split(/, (?:and )?/)
+          .map((n) => proficiency("skills", n));
+        if (
+          pool.length >= 2 &&
+          !pool.includes(undefined) &&
+          new Set(pool).size === pool.length
+        )
+          add("Trait", { ...config, choices: [{ count: 2, pool }] }, 3);
+        else manual.add(b.term);
+      }
+      break;
+    }
   }
   const grants = new Map<number, string[]>();
   const seen = new Set<string>();
@@ -241,7 +390,7 @@ export function mapProgression(
   return {
     documentType: "Item",
     data: {
-      name: entry.name,
+      name: displayName(entry.name),
       type: entry.kind,
       system,
       flags: {

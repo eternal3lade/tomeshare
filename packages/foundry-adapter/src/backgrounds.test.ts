@@ -60,16 +60,17 @@ describe("mapBackgroundEntry (P12)", () => {
     expect(itemData(payload!).system.description.value).toContain(
       "Guarded merchant roads",
     );
-    // Printed proficiencies become one mechanical Trait node (origins24
-    // shape); dnd5e has no key for "Land vehicles" so it is not granted.
-    expect(itemData(payload!).system.advancement["1"]).toMatchObject({
+    expect(itemData(payload!).flags.tomeshare).toMatchObject({schemaVersion:1,provenance:prov});
+    const [[id, node]] = Object.entries(itemData(payload!).system.advancement);
+    expect(id).toBe(node._id);
+    expect(node).toMatchObject({
       _id: expect.stringMatching(/^[A-Za-z0-9]{16}$/),
       type: "Trait",
       level: 0,
       configuration: {
         mode: "default",
         allowReplacements: false,
-        grants: ["skills:ath"],
+        grants: ["skills:ath","tool:vehicle:land"],
       },
     });
     expect(itemData(payload!).flags.tomeshare.entryId).toBe(
@@ -105,7 +106,7 @@ describe("mapBackgroundEntry (P12)", () => {
       toolProficiencies: [
         "Cook’s utensils or herbalism kit",
         "Cobbler’s tools, leatherworker’s tools, or weaver’s tools",
-        "A musical instrument of your choice",
+        "A musical instrument of your choice", "A gaming set or a musical instrument of your choice", "Smith’s tools or unknown tools",
       ],
       provenance: prov,
       tags: ["lotr-core", "backgrounds"],
@@ -115,13 +116,15 @@ describe("mapBackgroundEntry (P12)", () => {
       "b".repeat(16),
       { tomeshare: {} },
     );
-    const cfg = itemData(payload!).system.advancement["1"].configuration;
+    const cfg = Object.values(itemData(payload!).system.advancement)[0].configuration;
     // Explore/Old Lore map to their dnd5e analogues; Riddle has no key and
     // stays prose-only. Choice strings become count-1 pools, never grants.
     expect(cfg.grants).toEqual(["skills:inv", "skills:his"]);
+    expect(cfg.choices).toHaveLength(4);
+    expect(itemData(payload!).system.description.value).toContain("Riddle");
     expect(cfg.choices).toEqual(
-      expect.arrayContaining([
-        { count: 1, pool: ["tool:art:cook", "tool:art:herb"] },
+      expect.arrayContaining([{count:1,pool:["tool:game:*","tool:music:*"]},
+        { count: 1, pool: ["tool:art:cook", "tool:herb"] },
         {
           count: 1,
           pool: [
@@ -130,7 +133,7 @@ describe("mapBackgroundEntry (P12)", () => {
             "tool:art:weaver",
           ],
         },
-        { count: 1, pool: ["tool:mus:*"] },
+        { count: 1, pool: ["tool:music:*"] },
       ]),
     );
   });

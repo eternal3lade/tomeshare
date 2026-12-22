@@ -1,8 +1,8 @@
 {
   "id": "tomeshare-import",
-  "title": "TomeShare Import (Phase 0)",
-  "description": "Imports locally generated TomeShare content bundles into world compendia. Duplicate-safe, provenance-preserving.",
-  "version": "0.2.10",
+  "title": "TomeShare",
+  "description": "Import supported local PDFs or prepared bundles into world compendiums and build characters from imported options.",
+  "version": "0.3.0-rc.1",
   "compatibility": {
     "minimum": "14",
     "verified": "14"
@@ -14,24 +14,5 @@
     }
   ],
   "url": "https://github.com/eternal3lade/tomeshare",
-  "license": "UNLICENSED",
-  "systems": [
-    {
-      "id": "dnd5e"
-    }
-  ],
-  "settings": {
-    "lastBundle": {
-      "scope": "WORLD",
-      "config": false,
-      "type": "String",
-      "default": ""
-    },
-    "lastDestination": {
-      "scope": "WORLD",
-      "config": false,
-      "type": "String",
-      "default": ""
-    }
-  }
+  "license": "UNLICENSED"
 }

@@ -122,6 +122,17 @@ export async function openInput(file, signal) {
       },
     };
   }
+  return bundleInput(doc, manifestDigest);
+}
+
+export async function localInput(doc) {
+  // Re-selecting the PDF to resume must not depend on wall-clock time.
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({ ...doc, generatedAt: undefined }),
+  );
+  return bundleInput(doc, await sha256Hex(bytes));
+}
+function bundleInput(doc, manifestDigest) {
   const result = validateBundle(doc);
   if (!result.ok) throw new Error(`invalid bundle at ${result.errors[0].path}`);
   const bundle = result.data;

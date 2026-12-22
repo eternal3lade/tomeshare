@@ -3,10 +3,20 @@ const BUNDLE_DIR = "modules/tomeshare-import/bundles";
 /** Manifest directories live below the root; individual chunks must not be selectable. */
 export async function bundleListing() {
   const queue = [BUNDLE_DIR];
+  const seen = new Set();
   const found = [];
   while (queue.length) {
     const directory = queue.shift();
-    if (directory.split("/").length - BUNDLE_DIR.length > 2) continue;
+    if (seen.has(directory)) continue;
+    seen.add(directory);
+    if (
+      directory !== BUNDLE_DIR &&
+      (!directory.startsWith(BUNDLE_DIR + "/") ||
+        !/^[-a-zA-Z0-9_][a-zA-Z0-9_. -]*$/.test(
+          directory.slice(BUNDLE_DIR.length + 1),
+        ))
+    )
+      continue;
     const browsed = await FilePicker.browse("data", directory, {
       wildcard: false,
     });
@@ -14,6 +24,7 @@ export async function bundleListing() {
       const path = typeof file === "string" ? file : file.path;
       const name = path.slice(path.lastIndexOf("/") + 1);
       if (
+        path === `${directory}/${name}` &&
         name.endsWith(".json") &&
         (directory === BUNDLE_DIR
           ? name !== "manifest.json"

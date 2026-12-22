@@ -39,6 +39,14 @@ function nodes(entry: ContentEntry) {
   };
   return Object.values(system.advancement);
 }
+it("capitalizes lowercase printed class names for player-facing documents", () => {
+  const e = calling();
+  e.name = "treasure hunter";
+  expect(mapProgression(e, "b")!.data).toMatchObject({ name: "Treasure Hunter" });
+  e.name = "captain";
+  expect(mapProgression(e, "b")!.data).toMatchObject({ name: "Captain" });
+});
+
 it("creates a level-one companion only with an explicit class hit die", () => {
   const e = calling();
   expect(mapProgression(e, "b")).toMatchObject({
@@ -56,10 +64,10 @@ it("creates a level-one companion only with an explicit class hit die", () => {
   });
   expect(nodes(e)).toMatchObject([{ type: "HitPoints" }]);
   expect(mapProgression(calling({ hitDie: null }), "b")).toBeNull();
-  // The printed progression table's top level becomes the level cap.
+  // Native levels is the current level, not the printed cap.
   expect(
     mapProgression(calling({ maxLevel: 10 }), "b")!.data.system,
-  ).toHaveProperty("levels", 10);
+  ).toHaveProperty("levels", 1);
   expect(
     mapProgression(calling({ maxLevel: 99 }), "b")!.data.system,
   ).toHaveProperty("levels", 1);
@@ -175,6 +183,120 @@ it("uses a closed ItemChoice only with complete explicit feature targets", () =>
   ]);
 });
 
+it.each([
+  ["Scholar", 3, 10],
+  ["Treasure Hunter", 1, 9],
+] as const)(
+  "%s expertise follows explicit rows, not feature links",
+  (name, a, b) => {
+    const e = calling();
+    e.name = name;
+    e.tags = ["lotr-core", "calling"];
+    e.progression = [a, b, b].map((level) => ({
+      level,
+      cells: { features: "Wind, Expertise" },
+    }));
+    const found = nodes(e).filter((n) => n.type === "Trait");
+    expect(found).toMatchObject(
+      [a, b].map((level) => ({
+        level,
+        configuration: {
+          mode: "expertise",
+          allowReplacements: false,
+          choices: [{ count: 2, pool: ["skills:*", "tool:*"] }],
+        },
+      })),
+    );
+    for (const n of found) expect(n).not.toHaveProperty("classRestriction");
+    e.tags = [];
+    expect(nodes(e)).toHaveLength(1);
+  },
+);
+it("keeps a referenced tool pick closed and ahead of Expertise", () => {
+  const e = calling({
+    choices: [
+      {
+        source: "Tools",
+        kind: "reference",
+        reference:
+          "A tool of your choice among thieves’ tools, a gaming set, or cartographer’s tools",
+        options: [],
+      },
+    ],
+  });
+  expect(nodes(e)[1]).toMatchObject({
+    type: "Trait",
+    level: 1,
+    configuration: {
+      allowReplacements: false,
+      choices: [
+        {
+          count: 1,
+          pool: ["tool:thief", "tool:game:*", "tool:art:cartographer"],
+        },
+      ],
+    },
+  });
+});
+it("requires an owned level-three bonus and maps upgrades without nested grants", () => {
+  const e: ContentEntry = {
+    ...calling(),
+    kind: "subclass",
+    id: child,
+    classRef: parent,
+    tags: ["subclass", "warden"],
+    name: "Forayer",
+    body: [
+      {
+        type: "definition",
+        term: "Bonus Proficiency",
+        text: "At 3rd level you gain proficiency in the Stealth skill. If you are already proficient, double your proficiency bonus.",
+      },
+    ],
+  };
+  expect(nodes(e)).toEqual([]);
+  e.links = [
+    {
+      role: "grants-feature",
+      name: "Bonus Proficiency",
+      target: first,
+      note: "3",
+    },
+  ];
+  expect(nodes(e)).toContainEqual(
+    expect.objectContaining({
+      type: "Trait",
+      level: 3,
+      configuration: {
+        mode: "upgrade",
+        allowReplacements: false,
+        grants: ["skills:ste"],
+      },
+    }),
+  );
+});
+it("rejects collapsed or incomplete skill dictionaries and respects live keys", () => {
+  const e = calling({
+    choices: [{ source: "Skills", min: 1, max: 1, options: ["Cloud", "Fog"] }],
+  });
+  const traits = (keys: Record<string, string>) =>
+    Object.values(
+      (
+        mapProgression(e, "b", keys)!.data.system as {
+          advancement: Record<string, { type: string }>;
+        }
+      ).advancement,
+    ).filter((n) => n.type === "Trait");
+  expect(traits({ cloud: "cl" })).toEqual([]);
+  expect(traits({ cloud: "cl", fog: "cl" })).toEqual([]);
+  expect(traits({ cloud: "cl", fog: "fg" })).toMatchObject([
+    {
+      configuration: {
+        choices: [{ count: 1, pool: ["skills:cl", "skills:fg"] }],
+      },
+    },
+  ]);
+});
 import { mapEntries } from "./map.js";
 it("retains journal alongside native class", () => {
   expect(mapEntries(calling(), "test").map((x) => x.documentType)).toEqual([

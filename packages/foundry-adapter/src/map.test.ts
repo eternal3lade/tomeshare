@@ -722,7 +722,7 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // table results split printed heading (name) from body (description).
     // 1.14: printed skill-proficiency choices map to live CONFIG.DND5E
     // skill keys (advancement emitted only when every option resolves).
-    expect(MAPPER_VERSION).toBe("1.14");
+    expect(MAPPER_VERSION).toBe("1.16");
   });
 
   it("maps damage resistances to native traits.dr with template-valid values only", () => {
