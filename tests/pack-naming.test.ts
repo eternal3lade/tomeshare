@@ -231,7 +231,7 @@ it("imports under the book slug and retires hash-named legacy packs", async () =
     "world.tomeshare-synthetic",
     "world.tomeshare-synthetic-journalentry",
   ]);
-  expect(created).toEqual([{ name: "Synthetic", type: "pack" }]);
+  expect(created).toEqual([{ name: "Synthetic", type: "Compendium" }]);
   expect(configured.map(([c]) => c)).toEqual([
     "world.tomeshare-synthetic",
     "world.tomeshare-synthetic-journalentry",

@@ -468,11 +468,17 @@ async function organizePacks(collections, bookTitle, slug) {
   if (typeof globalThis.Folder?.create !== "function") return [];
   let folder =
     globalThis.game?.folders?.find?.(
-      (f) => f.name === folderName && f.type === "pack",
+      (f) => f.name === folderName && f.type === "Compendium",
     ) ?? null;
   if (!folder) {
     try {
-      folder = await globalThis.Folder.create({ name: folderName, type: "pack" });
+      // v14 sidebar folders are typed by document name; the compendium
+      // directory's own "create folder" button uses exactly this.
+      folder = await globalThis.Folder.create({
+        name: folderName,
+        type: "Compendium",
+        folder: null,
+      });
     } catch {
       return [];
     }
@@ -481,9 +487,17 @@ async function organizePacks(collections, bookTitle, slug) {
   for (const collection of new Set(collections)) {
     const pack = globalThis.game?.packs?.get?.(collection) ??
       findWorldPack(String(collection).replace(/^world\./, ""));
-    if (!pack || typeof pack.configure !== "function" || pack.folder) continue;
+    if (!pack || pack.folder) continue;
+    const fileInto =
+      typeof pack.update === "function"
+        ? pack.update
+        : typeof pack.configure === "function"
+          ? pack.configure
+          : null;
+    if (!fileInto) continue;
     try {
-      await pack.configure({ folder: folder.id ?? folder });
+      // update() persists the folder field; configure() only mutates metadata.
+      await fileInto.call(pack, { folder: folder.id ?? folder });
       filed.push(collection);
     } catch {
       /* organization is cosmetic; never fail an import over it */
