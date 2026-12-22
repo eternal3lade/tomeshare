@@ -55,15 +55,18 @@ export function assembleVirtues(
         ],
         tags: [
           "virtue",
-          ...(v.section === "common virtues"
-            ? ["common"]
-            : ["cultural", `section:${v.section}`]),
+          ...(v.entryTags ??
+            (v.section === "common virtues"
+              ? ["common"]
+              : ["cultural", `section:${v.section}`])),
           "lotr-core",
         ],
         provenance: prov(o, v.pages, [
-          v.section === "common virtues"
-            ? "Common Virtues"
-            : "Cultural Virtues",
+          v.entryTags
+            ? "Rule Boxes"
+            : v.section === "common virtues"
+              ? "Common Virtues"
+              : "Cultural Virtues",
           v.name,
         ]),
         warnings: v.warnings,

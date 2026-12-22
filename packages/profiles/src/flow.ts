@@ -11,6 +11,15 @@
  */
 export type FlowBlockKind = "heading" | "subhead" | "body" | "small";
 
+/**
+ * An isolated ALL-CAPS text run preserved from the item layer (P20). Entry
+ * names such as run-in virtue headings survive only as separate ALL-CAPS text
+ * items and disappear into `text` once lines are merged into blocks; runs are
+ * recorded verbatim (any all-caps run, including emphasis words) so semantic
+ * gating — size >= bodySize + 0.4, section context — is profile work.
+ */
+export type FlowCapsRun = { text: string; size: number; x: number; y: number };
+
 export type FlowBlock = {
   kind: FlowBlockKind;
   /** Column index within the half-page (reading order). */
@@ -21,6 +30,8 @@ export type FlowBlock = {
   x: number;
   size: number;
   text: string;
+  /** ALL-CAPS item runs inside a body/small block, in reading order. */
+  capsRuns?: FlowCapsRun[];
 };
 
 export type FlowPage = {

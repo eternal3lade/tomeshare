@@ -34,8 +34,10 @@ export {
 export {
   extractCommonVirtues,
   LOTR_VIRTUE_SECTIONS,
+  LOTR_VIRTUE_INLINE_REGIONS,
   type ExtractedVirtue,
   type ExtractResult,
+  type VirtueInlineRegion,
 } from "./lotr-core/common-virtues.js";
 export {
   assembleAdversaries,

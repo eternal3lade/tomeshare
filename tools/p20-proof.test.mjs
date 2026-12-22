@@ -57,3 +57,40 @@ test("only envelope time and verified dependent digest are volatile", () => {
     assert.notEqual(run(t).get(f), run(t, 2).get(f));
   assert.equal(run(t).get("opaque"), hash("a"));
 });
+
+test("declared alias resolves only to a unique expected-kind candidate", () => {
+  const alias = { frozenKey: "a", actualName: "Sky Spark", justification: "t" };
+  // Alias pointing at a non-existent name stays a gap.
+  assert.equal(
+    audit([unit], [{ ...entry, name: "Sky Spark Actual" }], [alias]).gaps[0]
+      .issue,
+    "missing",
+  );
+  // Exact unique match on the declared name resolves it, with provenance.
+  const ok = audit([unit], [{ ...entry, name: "Other Name" }], [
+    { ...alias, actualName: "Other Name" },
+  ]);
+  assert.equal(ok.matched, 1);
+  assert.equal(ok.rows[0].acceptedAlias.actualName, "Other Name");
+  // Wrong kind behind the alias stays a gap.
+  assert.equal(
+    audit(
+      [unit],
+      [{ ...entry, name: "Other", kind: "journal" }],
+      [{ ...alias, actualName: "Other" }],
+    ).gaps[0].issue,
+    "missing",
+  );
+  // Ambiguous alias target stays a gap.
+  assert.equal(
+    audit(
+      [unit],
+      [
+        { ...entry, name: "Other" },
+        { ...entry, id: "z", name: "Other" },
+      ],
+      [{ ...alias, actualName: "Other" }],
+    ).gaps[0].issue,
+    "missing",
+  );
+});

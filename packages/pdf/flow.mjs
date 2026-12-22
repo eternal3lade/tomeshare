@@ -1,4 +1,25 @@
 // --- helpers -------------------------------------------------------------
+// ALL-CAPS item-run preservation (P20): entry names such as run-in virtue
+// headings survive in this book family only as separate ALL-CAPS text items;
+// after line/block merging they are buried inside paragraph prose (see the
+// item-level note in text-items.mjs and the P08 inventory report on the
+// dropped text-line layer). Record consecutive ALL-CAPS items per line
+// verbatim as `capsRuns` on body/small blocks — a raw structural fact with
+// zero semantics (emphasis words are recorded too; size and section gating is
+// the profile's job) so profiles can recover inline headings the merging
+// hides. Display-splash letters spaced one item per glyph ("C H A P T E R")
+// are not runs. CAP is ASCII + Latin-1 capitals, matching the profile lead
+// regexes.
+const CAP = "A-Z\\u00C0-\\u00D6\\u00D8-\\u00DE";
+const CAPS_ITEM = new RegExp(
+  `^[${CAP}][${CAP}0-9&+()'\\u2019-]*(?:[ \\u00A0]+[${CAP}0-9()&+'\\u2019-]+)*$`,
+);
+function isCapsRunText(joined) {
+  if (joined.length < 3) return false;
+  const tokens = joined.split(/[ \u00A0]+/);
+  return !tokens.every((tok) => tok.length === 1);
+}
+
 function lineGroups(items, yTol) {
   const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
   const lines = [];
@@ -17,6 +38,25 @@ function lineGroups(items, yTol) {
     l.x0 = Math.min(...l.items.map((i) => i.x));
     l.x1 = Math.max(...l.items.map((i) => i.x + i.w));
     l.size = Math.max(...l.items.map((i) => i.size));
+    // consecutive ALL-CAPS items on this line, in x order (see header note)
+    l.caps = [];
+    let openRun = null;
+    for (const i of l.items) {
+      const t = (i.str ?? "").replace(/\s+/g, " ").trim();
+      if (t.length > 0 && CAPS_ITEM.test(t)) {
+        if (openRun) {
+          openRun.parts.push(t);
+          openRun.size = Math.max(openRun.size, i.size);
+          openRun.x = Math.min(openRun.x, i.x);
+        } else {
+          openRun = { parts: [t], size: i.size, x: i.x, y: l.y };
+          l.caps.push(openRun);
+        }
+      } else openRun = null;
+    }
+    l.caps = l.caps
+      .filter((r) => isCapsRunText(r.parts.join(" ")))
+      .map((r) => ({ text: r.parts.join(" "), size: r.size, x: r.x, y: r.y }));
   }
   return lines;
 }
@@ -178,6 +218,7 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
             /\p{L}-$/u.test(left) && /^\p{L}/u.test(right)
               ? left.slice(0, -1) + right
               : `${left} ${right}`;
+          if (block._caps && l.caps.length) block._caps.push(...l.caps);
         } else if (l.kind !== "edge") {
           const block = {
             kind: l.kind,
@@ -187,6 +228,7 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
             size: l.size,
             text: l.text,
           };
+          if (prose) block._caps = l.caps.length ? [...l.caps] : [];
           blocks.push(block);
           if (prose) paras.push(block);
         }
@@ -219,7 +261,19 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
           width: HW,
           height: H,
           bodySize,
-          blocks,
+          blocks: blocks.map(({ _caps, ...b }) =>
+            _caps && _caps.length
+              ? {
+                  ...b,
+                  capsRuns: _caps.map((r) => ({
+                    text: r.text,
+                    size: r.size,
+                    x: Math.round((r.x - off) * 10) / 10,
+                    y: Math.round(r.y * 10) / 10,
+                  })),
+                }
+              : b,
+          ),
         });
       }
 

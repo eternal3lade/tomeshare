@@ -43,13 +43,41 @@ const rules = {
   adversary: ["adversary", "adversary"],
 };
 const key = (x) => x.name.trim().toLowerCase();
-export function audit(units, entries) {
+/**
+ * Declared aliases resolve frozen-inventory name artifacts (e.g. token
+ * rotations from the P08 extractor). Each alias must name exactly one
+ * candidate with the expected kind and tag; anything looser stays a gap.
+ */
+export function audit(units, entries, aliases = []) {
   assert(units.length);
   assert.equal(new Set(units.map(key)).size, units.length);
   assert.equal(new Set(entries.map((e) => e.id)).size, entries.length);
+  const aliasBy = new Map(
+    aliases.map((a) => [a.frozenKey.trim().toLowerCase(), a]),
+  );
   const rows = units.map((u, index) => {
     const [kind, tag] = rules[u.family];
-    const hits = entries.filter((e) => key(e) === key(u));
+    let hits = entries.filter((e) => key(e) === key(u));
+    let acceptedAlias = null;
+    if (!hits.length) {
+      const alias = aliasBy.get(String(u.key).trim().toLowerCase());
+      if (alias) {
+        const aliased = entries.filter(
+          (e) => key(e) === alias.actualName.trim().toLowerCase(),
+        );
+        if (
+          aliased.length === 1 &&
+          aliased[0].kind === kind &&
+          aliased[0].tags.includes(tag)
+        ) {
+          hits = aliased;
+          acceptedAlias = {
+            actualName: alias.actualName,
+            justification: alias.justification,
+          };
+        }
+      }
+    }
     const issue = !hits.length
       ? "missing"
       : hits.length > 1
@@ -64,6 +92,7 @@ export function audit(units, entries) {
       family: u.family,
       frozenKind: u.kind,
       issue,
+      acceptedAlias,
       hits: hits.map(({ id, kind, tags }) => ({ id, kind, tags })),
     };
   });

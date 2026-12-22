@@ -92,3 +92,39 @@ it("assigns text starting on the spread seam to the right half only", () => {
   expect(flow[1].blocks[0].x).toBe(0);
   expect(halves).toMatchObject([{ lineCount: 1 }, { lineCount: 1 }]);
 });
+
+// P20: run-in virtue headings are printed as separate ALL-CAPS text items
+// inside a paragraph line. Line merging joins the text but must ALSO keep the
+// isolated caps runs (capsRuns) so profile extractors can find run-in titles.
+it("preserves isolated ALL-CAPS item runs as capsRuns on body blocks", () => {
+  const { flow } = analyze([
+    [50, 700, "The hill-folk are fond of"],
+    [230, 700, "TOUGH AS OLD BOOTS"],
+    [350, 700, "company."],
+    // Control: ALL-CAPS words inside a longer item are emphasis, not runs.
+    [50, 688, "Beware the NORTH wind, said the Warden."],
+    // Control: spaced display-splash letters are not runs.
+    [50, 676, "C H A P T E R"],
+  ]);
+  const blocks = flow[0].blocks;
+  const body = blocks.find((b) => b.kind === "body");
+  expect(body).toBeTruthy();
+  expect(body.text).toContain("TOUGH AS OLD BOOTS");
+  expect(body.capsRuns ?? []).toHaveLength(1);
+  expect(body.capsRuns?.[0]).toMatchObject({
+    text: "TOUGH AS OLD BOOTS",
+    size: 10,
+    x: 230,
+  });
+});
+
+it("does not attach capsRuns to heading blocks", () => {
+  const { flow } = analyze([
+    [50, 750, "DOOM OF THE NORTH", 24],
+    [50, 700, "plain body text under the heading."],
+  ]);
+  const heading = flow[0].blocks.find((b) => b.kind === "heading");
+  expect(heading).toBeTruthy();
+  expect(heading.text).toBe("DOOM OF THE NORTH");
+  expect(heading.capsRuns).toBeUndefined();
+});

@@ -24,6 +24,11 @@ export type ExtractedVirtue = {
   pages: number[];
   /** Normalized title of the virtue section this entry came from (P12). */
   section: string;
+  /**
+   * Extra tags that REPLACE the default common/cultural classification
+   * (inline-region entries, P20). Always includes `section:<region>`.
+   */
+  entryTags?: string[];
   warnings: Warning[];
 };
 
@@ -86,10 +91,87 @@ export const LOTR_VIRTUE_SECTIONS = [
   ...DEFAULT_END_SECTIONS.filter((s) => s !== "cultural virtues"),
 ];
 
+/** Book knowledge (P20): rule-box regions that sit structurally adjacent to
+ * the virtue sections but do not open one with a section subhead, so their
+ * virtue headings are missed by the section scan. Only the inline heading
+ * forms are considered there — a run-in heading mid-paragraph, or a
+ * multi-line display heading; a single-line term lead like an entry lead is
+ * never promoted (this is what keeps adjacent reward term-lists out). */
+export type VirtueInlineRegion = { title: string; start: RegExp };
+export const LOTR_VIRTUE_INLINE_REGIONS: VirtueInlineRegion[] = [
+  { title: "items of superior worth", start: /^items of superior worth$/i },
+];
+
 function isEntryLead(block: FlowBlock, bodySize: number): boolean {
   if (block.kind !== "body" && block.kind !== "small") return false;
   if (block.size < bodySize + 0.4) return false;
   return ALL_CAPS_LEAD.test(block.text.trim());
+}
+
+/**
+ * Inline ALL-CAPS headings inside merged body/small blocks (P20). Entry names
+ * such as "run-in" virtue headings printed mid-paragraph survive only as
+ * isolated all-caps item runs (block.capsRuns, preserved by the flow layer);
+ * paragraph prose and mid-sentence emphasis never appear as an isolated run of
+ * entry size. A run starts a heading when (a) prose precedes it in the block
+ * (run-in heading), or (b) allowDisplayLead and it is a lead run continued on
+ * the next line at the same size and left edge — a box title, not a term
+ * lead. A run that only continues the heading just started (whitespace-only
+ * gap, e.g. a wrapped title line) never opens its own entry. Runs below the
+ * entry-size gate are emphasis/epigraph text, never headings.
+ */
+function findInlineHeads(
+  block: FlowBlock,
+  bodySize: number,
+  opts: { allowDisplayLead: boolean },
+): { name: string; start: number; end: number }[] {
+  const runs = block.capsRuns;
+  if (!runs || !runs.length) return [];
+  const text = block.text;
+  const leadAt = text.length - text.replace(/^\s+/, "").length;
+  const heads: { name: string; start: number; end: number }[] = [];
+  let cursor = 0;
+  for (const run of runs) {
+    if (run.size < bodySize + 0.4) continue;
+    const idx = text.indexOf(run.text, cursor);
+    if (idx < 0) continue; // not a verbatim substring: leave unjudged
+    cursor = idx + run.text.length;
+    const last = heads[heads.length - 1];
+    if (last && !text.slice(last.end, idx).trim()) {
+      last.end = cursor; // continuation line of the open title
+      continue;
+    }
+    const isLead = idx === leadAt;
+    let isHead = !isLead;
+    if (isLead && opts.allowDisplayLead) {
+      const next = runs[runs.indexOf(run) + 1];
+      isHead =
+        !!next &&
+        next.size - run.size < 0.5 &&
+        run.size - next.size < 0.5 &&
+        Math.abs(next.x - run.x) < 10;
+    }
+    if (isHead) heads.push({ name: displayName(run.text), start: idx, end: cursor });
+  }
+  return heads;
+}
+
+/** First block position matching any requested virtue-section title — the end
+ * bound of an inline region (regions are defined relative to the sections). */
+function firstSectionStart(
+  flow: FlowPage[],
+  wanted: string[],
+): { pi: number; bi: number } | null {
+  for (let pi = 0; pi < flow.length; pi++)
+    for (let bi = 0; bi < flow[pi]!.blocks.length; bi++) {
+      const b = flow[pi]!.blocks[bi]!;
+      if (
+        (b.kind === "heading" || b.kind === "subhead") &&
+        wanted.includes(normalizeName(b.text))
+      )
+        return { pi, bi };
+    }
+  return null;
 }
 
 /** toDisplayName extended for accented capitals ("BARUK KHAZÂD!" must title-
@@ -149,11 +231,19 @@ function findSection(
 
 /** Extract virtues from a LOTR Core flow document. By default only the
  * "Common virtues" section is scanned; pass `opts.sections` (see
- * LOTR_VIRTUE_SECTIONS) to extract the cultural virtue sections as well. */
+ * LOTR_VIRTUE_SECTIONS) to extract the cultural virtue sections as well, and
+ * `opts.inlineRegions` (see LOTR_VIRTUE_INLINE_REGIONS) to also recover
+ * run-in virtue headings printed in rule-box regions beside the sections
+ * (P20). */
 export function extractCommonVirtues(
   flow: FlowPage[],
   fingerprint: string,
-  opts: { endSections?: string[]; sections?: string[] } = {},
+  opts: {
+    endSections?: string[];
+    sections?: string[];
+    /** Inline-heading regions to scan in addition to the sections (P20). */
+    inlineRegions?: VirtueInlineRegion[];
+  } = {},
 ): ExtractResult {
   const warnings: Warning[] = [];
   const requested = opts.sections ?? ["common virtues"];
@@ -168,6 +258,7 @@ export function extractCommonVirtues(
     section: string;
     lines: string[];
     pages: Set<number>;
+    entryTags?: string[];
     warnings: Warning[];
   };
   const entries: Open[] = [];
@@ -210,7 +301,6 @@ export function extractCommonVirtues(
         entries.push(cur);
         continue;
       }
-      if (!cur) continue; // intro prose before the first virtue
       if (block.kind === "heading" || block.kind === "subhead") {
         // Any interior heading/epigraph-subhead closes the open entry: cross-heading
         // spillover is rarer than epigraph contamination in this book.
@@ -223,8 +313,81 @@ export function extractCommonVirtues(
         cur = null;
         continue;
       }
-      cur.lines.push(block.text);
-      cur.pages.add(page.page);
+      const heads = findInlineHeads(block, page.bodySize, {
+        allowDisplayLead: false,
+      });
+      if (!heads.length) {
+        if (cur) {
+          // intro prose before the first virtue is dropped
+          cur.lines.push(block.text);
+          cur.pages.add(page.page);
+        }
+        continue;
+      }
+      // Run-in headings printed inside paragraph prose (P20): text before a
+      // heading closes the current entry, each heading opens a new entry, and
+      // the remainder of the block continues the last one.
+      let cursor = 0;
+      for (const h of heads) {
+        const before = block.text.slice(cursor, h.start);
+        if (cur && before.trim()) cur.lines.push(before);
+        entryStarts++;
+        cur = {
+          name: h.name,
+          leadBlock: block,
+          leadPage: page.page,
+          section: normalizeName(title),
+          lines: [],
+          pages: new Set([page.page]),
+          warnings: [],
+        };
+        entries.push(cur);
+        cursor = h.end;
+      }
+      const rest = block.text.slice(cursor);
+      if (rest.trim() && cur) {
+        cur.lines.push(rest);
+        cur.pages.add(page.page);
+      }
+    }
+  }
+
+  // Inline regions (P20): rule-box regions structurally adjacent to the
+  // virtue chapters that open with a plain body block instead of a section
+  // subhead. Only inline heading forms count there (see findInlineHeads), and
+  // a region entry never carries prose across blocks — its body is the
+  // remainder of its own block.
+  for (const region of opts.inlineRegions ?? []) {
+    const endPos = firstSectionStart(flow, wanted);
+    if (!endPos) break; // regions are defined relative to a scanned section
+    let inRegion = false;
+    outerRegion: for (let pi = 0; pi < flow.length; pi++) {
+      const page = flow[pi]!;
+      for (let bi = 0; bi < page.blocks.length; bi++) {
+        if (pi === endPos.pi && bi >= endPos.bi) break outerRegion;
+        const block = page.blocks[bi]!;
+        if (!inRegion) {
+          if (region.start.test(block.text.trim())) inRegion = true;
+          continue; // the region start header itself is never an entry
+        }
+        if (block.kind === "heading" || block.kind === "subhead") continue;
+        if (block.size >= DISPLAY_MIN_SIZE) continue;
+        for (const h of findInlineHeads(block, page.bodySize, {
+          allowDisplayLead: true,
+        })) {
+          entryStarts++;
+          entries.push({
+            name: h.name,
+            leadBlock: block,
+            leadPage: page.page,
+            section: normalizeName(region.title),
+            lines: [block.text.slice(h.end)].filter((s) => s.trim()),
+            pages: new Set([page.page]),
+            warnings: [],
+            entryTags: [`section:${normalizeName(region.title)}`, "inline"],
+          });
+        }
+      }
     }
   }
 
@@ -249,6 +412,7 @@ export function extractCommonVirtues(
       effects: items,
       pages: [...e.pages].sort((a, b) => a - b),
       section: e.section,
+      ...(e.entryTags ? { entryTags: e.entryTags } : {}),
       warnings: e.warnings,
     };
   });

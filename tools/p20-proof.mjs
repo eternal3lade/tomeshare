@@ -7,6 +7,7 @@ import {
   readdirSync,
   mkdtempSync,
   mkdirSync,
+  existsSync,
 } from "node:fs";
 import {
   mapEntries,
@@ -27,6 +28,8 @@ assert.equal(
   hash(read(inv)),
   "dc3e0d199b74e38f8da673789a4d7cab9377ec7c5c69c733d45acbb6531c8abd",
 );
+const aliasFile = "tools/p08-frozen-1-aliases.json";
+const aliases = existsSync(aliasFile) ? json(aliasFile) : [];
 const root = mkdtempSync(join(w, "p20-proof-"));
 console.log(root);
 const save = (f, x) =>
@@ -58,6 +61,7 @@ function snapshot() {
         pdf,
         inv,
         profile,
+        ...(existsSync(aliasFile) ? [aliasFile] : []),
         "pnpm-lock.yaml",
         "tools/p20-proof.mjs",
         "tools/p20-proof-lib.mjs",
@@ -142,7 +146,7 @@ function run(label) {
   );
   assert.equal(entries.length, m.counts.entries);
   assert.equal(m.counts.chunks, m.chunks.length);
-  const coverage = audit(inventory.units, entries);
+  const coverage = audit(inventory.units, entries, aliases);
   const mapping = entries.map((raw) => {
     const parsed = validateEntry(raw);
     assert(parsed.ok);

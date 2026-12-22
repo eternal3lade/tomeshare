@@ -57,6 +57,7 @@ import {
   extractHeroicCultures,
   extractReferenceJournals,
   extractReferenceTables,
+  LOTR_VIRTUE_INLINE_REGIONS,
   LOTR_VIRTUE_SECTIONS,
   scanEquipmentTables,
   syntheticTables,
@@ -215,6 +216,7 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
   const o = { fingerprint, bookTitle: pd.bookTitle, edition };
   const virtues = extractCommonVirtues(flow, fingerprint, {
     sections: LOTR_VIRTUE_SECTIONS,
+    inlineRegions: LOTR_VIRTUE_INLINE_REGIONS,
   });
   const cultures = extractHeroicCultures(flow, fingerprint, {
     cultures: pd.cultures,

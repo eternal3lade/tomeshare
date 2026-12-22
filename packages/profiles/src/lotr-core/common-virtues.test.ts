@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { bundleId, stableId } from "@tomeshare/core";
 import { validateBundle } from "@tomeshare/schema";
 import type { FlowPage } from "../flow.js";
-import { extractCommonVirtues } from "./common-virtues.js";
+import {
+  extractCommonVirtues,
+  LOTR_VIRTUE_INLINE_REGIONS,
+} from "./common-virtues.js";
+import { assembleVirtues } from "./assemble.js";
 import { repairSpacing, splitBulletItems, toDisplayName } from "../text.js";
 
 const FP = "d".repeat(64);
@@ -462,5 +466,348 @@ describe("text repair helpers", () => {
     expect(res.virtues).toHaveLength(1);
     expect(JSON.stringify(res.virtues[0])).not.toMatch(/c h a p t e r/);
     expect(res.virtues[0]!.pages).toEqual([61]);
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * P20 run-in headings: virtues printed as small-caps titles INSIDE their
+ * paragraph. In the flow these appear as isolated ALL-CAPS item runs
+ * (capsRuns) buried in body blocks, not as entry-lead blocks. Fixtures below
+ * are synthetic, structured after the real pages (81, 90).
+ * ------------------------------------------------------------------------- */
+describe("run-in virtue headings (P20)", () => {
+  it("extracts run-in ALL-CAPS headings inside a paragraph as virtues", () => {
+    const pages: FlowPage[] = [
+      {
+        page: 90,
+        half: 0,
+        width: 306,
+        height: 790,
+        bodySize: 8.5,
+        blocks: [
+          {
+            kind: "subhead",
+            col: 0,
+            x: 317,
+            y: 686,
+            size: 12,
+            text: "virtues of the men of bree",
+          },
+          {
+            kind: "body",
+            col: 0,
+            x: 74,
+            y: 683,
+            size: 8.5,
+            text: '“We ought to stick together, and we will.” The hill-folk are a stout people, fond of a warm hearth and the company of TOUGH AS OLD TREE-ROOTS friends – you know there is something worth fighting for. They are content with simple things, and are allowed to BREE-PONY enjoy some peace and quiet.',
+            capsRuns: [
+              { text: "TOUGH AS OLD TREE-ROOTS", size: 9, x: 73.7, y: 649.4 },
+              { text: "BREE-PONY", size: 9, x: 317.5, y: 625.4 },
+            ],
+          },
+          {
+            kind: "body",
+            col: 0,
+            x: 74,
+            y: 503,
+            size: 8.5,
+            text: "They also value a good pony. ♦ Your pony counts as your companion.",
+          },
+        ],
+      },
+    ];
+    const res = extractCommonVirtues(pages, FP, {
+      sections: ["virtues of the men of bree"],
+    });
+    expect(res.virtues.map((v) => v.name)).toEqual([
+      "Tough As Old Tree-Roots",
+      "Bree-Pony",
+    ]);
+    expect(res.stats.entryStarts).toBe(2);
+    const [tree, pony] = res.virtues;
+    expect(tree!.section).toBe("virtues of the men of bree");
+    // The text between the two headings belongs to the first entry only.
+    expect(tree!.description).toContain("friends – you know");
+    expect(tree!.description).not.toContain("BREE-PONY");
+    expect(pony!.description).toContain("enjoy some peace");
+    expect(pony!.description).toContain("good pony");
+    expect(pony!.effects).toEqual(["Your pony counts as your companion."]);
+    expect(pony!.pages).toEqual([90]);
+  });
+
+  it("control: mid-sentence ALL-CAPS words never become entries", () => {
+    const mk = (blocks: FlowPage["blocks"]) =>
+      extractCommonVirtues(
+        [
+          {
+            page: 90,
+            half: 0,
+            width: 306,
+            height: 790,
+            bodySize: 8.5,
+            blocks: [
+              {
+                kind: "subhead",
+                col: 0,
+                x: 317,
+                y: 686,
+                size: 12,
+                text: "virtues of the men of bree",
+              },
+              ...blocks,
+            ],
+          },
+        ],
+        FP,
+        { sections: ["virtues of the men of bree"] },
+      );
+    // (a) ALL-CAPS words embedded in the paragraph text (emphasis): no runs.
+    expect(
+      mk([
+        {
+          kind: "body",
+          col: 0,
+          x: 74,
+          y: 683,
+          size: 8.5,
+          text: "You must beware the ONE RING, for SAURON watches the road. Nothing mechanical here.",
+        },
+      ]).virtues,
+    ).toHaveLength(0);
+    // (b) isolated runs recorded below the entry-size gate (epigraph print):
+    // size-gated, never headings.
+    expect(
+      mk([
+        {
+          kind: "body",
+          col: 0,
+          x: 74,
+          y: 683,
+          size: 8.5,
+          text: "The hill-folk remember. IN THE DARK TIMES they say, nothing more.",
+          capsRuns: [{ text: "IN THE DARK TIMES", size: 8.5, x: 214, y: 671 }],
+        },
+      ]).virtues,
+    ).toHaveLength(0);
+  });
+
+  it("a wrapped run-in title opens one entry, not two", () => {
+    const res = extractCommonVirtues(
+      [
+        {
+          page: 90,
+          half: 0,
+          width: 306,
+          height: 790,
+          bodySize: 8.5,
+          blocks: [
+            {
+              kind: "subhead",
+              col: 0,
+              x: 317,
+              y: 686,
+              size: 12,
+              text: "virtues of the men of bree",
+            },
+            {
+              kind: "body",
+              col: 0,
+              x: 74,
+              y: 683,
+              size: 8.5,
+              text: "The hill-folk sing of them. TALL AS OLD PINES BOLD AS OLD STONE you are brave. ♦ Increase your Valor by 1.",
+              capsRuns: [
+                { text: "TALL AS OLD PINES", size: 9, x: 250, y: 671 },
+                { text: "BOLD AS OLD STONE", size: 9, x: 250, y: 659 },
+              ],
+            },
+          ],
+        },
+      ],
+      FP,
+      { sections: ["virtues of the men of bree"] },
+    );
+    expect(res.virtues.map((v) => v.name)).toEqual(["Tall As Old Pines"]);
+    expect(res.virtues[0]!.description).toContain("you are brave");
+    expect(res.virtues[0]!.effects).toEqual(["Increase your Valor by 1."]);
+  });
+
+  it("inline region beside the sections: box titles yes, term leads no", () => {
+    const pages: FlowPage[] = [
+      {
+        page: 80,
+        half: 0,
+        width: 306,
+        height: 790,
+        bodySize: 8,
+        blocks: [
+          {
+            kind: "body",
+            col: 0,
+            x: 96,
+            y: 205,
+            size: 9,
+            text: "ITEMS OF SUPERIOR WORTH",
+            capsRuns: [{ text: "ITEMS OF SUPERIOR WORTH", size: 9, x: 96, y: 205 }],
+          },
+        ],
+      },
+      {
+        page: 81,
+        half: 0,
+        width: 306,
+        height: 790,
+        bodySize: 8,
+        blocks: [
+          // Single-line term lead printed like an entry lead — deliberately
+          // NOT promoted in a region (this is the reward-list boundary).
+          {
+            kind: "body",
+            col: 0,
+            x: 96,
+            y: 685,
+            size: 9,
+            text: "NAMED WEAPONS Warriors often name a fine blade after a deed.",
+            capsRuns: [{ text: "NAMED WEAPONS", size: 9, x: 96, y: 685 }],
+          },
+          {
+            kind: "body",
+            col: 1,
+            x: 340,
+            y: 229,
+            size: 9,
+            text: "KEEN WEAPONS USING THE ONE RING DICE If you are using special dice, a keen weapon scores better hits. ♦ Increase your Weapon skill by 1.",
+            capsRuns: [
+              { text: "KEEN WEAPONS USING", size: 9, x: 340.4, y: 229.4 },
+              { text: "THE ONE RING DICE", size: 9, x: 340.1, y: 217.4 },
+            ],
+          },
+        ],
+      },
+      {
+        page: 82,
+        half: 0,
+        width: 306,
+        height: 790,
+        bodySize: 8,
+        blocks: [
+          {
+            kind: "subhead",
+            col: 0,
+            x: 96,
+            y: 651,
+            size: 10,
+            text: "common virtues",
+          },
+          {
+            kind: "body",
+            col: 0,
+            x: 74,
+            y: 600,
+            size: 9,
+            text: "CONFIDENCE You trust in your own judgement. ♦ Increase your Perception by 1.",
+          },
+        ],
+      },
+    ];
+    const withRegion = extractCommonVirtues(pages, FP, {
+      sections: ["common virtues"],
+      inlineRegions: LOTR_VIRTUE_INLINE_REGIONS,
+    });
+    expect(withRegion.virtues.map((v) => v.name)).toEqual([
+      "Confidence",
+      "Keen Weapons Using",
+    ]);
+    const keen = withRegion.virtues[1]!;
+    expect(keen.section).toBe("items of superior worth");
+    expect(keen.entryTags).toEqual([
+      "section:items of superior worth",
+      "inline",
+    ]);
+    expect(keen.pages).toEqual([81]);
+    // Region entries never carry prose across blocks, and the region itself
+    // ends at the first virtue section start (the CONFIDENCE lead is the
+    // section path's job, provenance separate).
+    expect(keen.description).toContain("If you are using special dice");
+    // The region start header and the term lead never become entries:
+    const names = withRegion.virtues.map((v) => v.name);
+    expect(names).not.toContain("Named Weapons");
+    expect(names).not.toContain("Items Of Superior Worth");
+
+    // Default behavior is unchanged: without inlineRegions no region entries.
+    const withoutRegion = extractCommonVirtues(pages, FP, {
+      sections: ["common virtues"],
+    });
+    expect(withoutRegion.virtues.map((v) => v.name)).toEqual(["Confidence"]);
+  });
+
+  it("region entries carry the virtue tag without the cultural category", () => {
+    const pages: FlowPage[] = [
+      {
+        page: 80,
+        half: 0,
+        width: 306,
+        height: 790,
+        bodySize: 8,
+        blocks: [
+          {
+            kind: "body",
+            col: 0,
+            x: 96,
+            y: 300,
+            size: 9,
+            text: "BOX OF INVENTED RULES",
+            capsRuns: [{ text: "BOX OF INVENTED RULES", size: 9, x: 96, y: 300 }],
+          },
+          {
+            kind: "body",
+            col: 0,
+            x: 340,
+            y: 229,
+            size: 9,
+            text: "TALL AS OLD PINES USING THE TEST DICE If you roll, you win. ♦ Increase your Luck.",
+            capsRuns: [
+              { text: "TALL AS OLD PINES USING", size: 9, x: 340.4, y: 229.4 },
+              { text: "THE TEST DICE", size: 9, x: 340.1, y: 217.4 },
+            ],
+          },
+        ],
+      },
+      {
+        // Regions are bounded by the first scanned section start.
+        page: 85,
+        half: 0,
+        width: 306,
+        height: 790,
+        bodySize: 8,
+        blocks: [
+          {
+            kind: "subhead",
+            col: 0,
+            x: 96,
+            y: 651,
+            size: 10,
+            text: "common virtues",
+          },
+        ],
+      },
+    ];
+    const res = extractCommonVirtues(pages, FP, {
+      sections: ["common virtues"],
+      inlineRegions: [{ title: "box of invented rules", start: /^box of invented rules$/i }],
+    });
+    const entries = assembleVirtues(res, {
+      fingerprint: FP,
+      bookTitle: "Synthetic Test Book",
+      edition: "test",
+    });
+    const tall = entries.find((e) => e.name === "Tall As Old Pines Using")!;
+    expect(tall).toBeDefined();
+    expect(tall.tags).toContain("virtue");
+    expect(tall.tags).toContain("section:box of invented rules");
+    expect(tall.tags).toContain("inline");
+    expect(tall.tags).not.toContain("cultural");
+    expect(tall.tags).not.toContain("common");
+    expect(tall.kind).toBe("feature");
   });
 });
