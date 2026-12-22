@@ -87,6 +87,15 @@ async function remember(file, destination) {
 
 export function openDialog() {
   if (!game.user?.isGM) return;
+  // Opening the dialog must touch no server directory (picker contract).
+  // Offer the bundles path only when this world has demonstrably used one.
+  let showBundles = true;
+  try {
+    const stored = game.settings?.storage?.get?.("module.tomeshare-import");
+    if (stored && !stored.lastBundle) showBundles = false;
+  } catch {
+    /* unknown storage shape: keep the legacy path offered */
+  }
   new Dialog(
     {
       title: "TomeShare — Import a book",
@@ -99,11 +108,18 @@ export function openDialog() {
   <details><summary>Destination (optional)</summary><input type="text" name="pack" placeholder="Automatic by book · use the same ID for upgrades"></details></form>`,
       buttons: {
         preview: {
-          label: "Preview PDF",
-          icon: '<i class="fas fa-eye"></i>',
+          label: "Import PDF",
+          icon: '<i class="fas fa-file-import"></i>',
           callback: previewPdf,
         },
-        bundles: { label: "Server bundles", callback: () => openBundles() },
+        ...(showBundles
+          ? {
+              bundles: {
+                label: "Server bundles",
+                callback: () => openBundles(),
+              },
+            }
+          : {}),
         close: { label: "Cancel" },
       },
       default: "preview",
@@ -111,6 +127,7 @@ export function openDialog() {
     { width: 480 },
   ).render(true);
 }
+
 let reading = false;
 async function previewPdf(html) {
   if (!game.user?.isGM || reading) return;
@@ -206,8 +223,18 @@ export function openBundles() {
             callback: async (html) => {
               const file = html.find('[name="file"]').val();
               const packId = (html.find('[name="pack"]').val() || "").trim();
-              if (!file)
-                return notify("TomeShare: choose a bundle file first.", "warn");
+              if (!file) {
+                // An empty bundle list means the legacy path is dead here.
+                try {
+                  await game.settings.set("tomeshare-import", "lastBundle", "");
+                } catch {
+                  /* best effort */
+                }
+                return notify(
+                  "TomeShare: no server bundle available. Use Import PDF instead.",
+                  "warn",
+                );
+              }
               const r = await runImport(file, packId, {
                 dryRun: true,
                 showError: true,
@@ -222,8 +249,18 @@ export function openBundles() {
             callback: async (html) => {
               const file = html.find('[name="file"]').val();
               const packId = (html.find('[name="pack"]').val() || "").trim();
-              if (!file)
-                return notify("TomeShare: choose a bundle file first.", "warn");
+              if (!file) {
+                // An empty bundle list means the legacy path is dead here.
+                try {
+                  await game.settings.set("tomeshare-import", "lastBundle", "");
+                } catch {
+                  /* best effort */
+                }
+                return notify(
+                  "TomeShare: no server bundle available. Use Import PDF instead.",
+                  "warn",
+                );
+              }
               await importWithProgress(file, packId);
             },
           },
