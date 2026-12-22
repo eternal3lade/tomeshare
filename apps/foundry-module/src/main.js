@@ -423,6 +423,38 @@ async function resolveSlug(input) {
 }
 
 /** Delete hash-named packs from earlier builds once the book pack exists. */
+/** Put this run's packs into a per-book sidebar folder, unless the GM
+ * already organized a pack by hand (Foundry convention: defaults apply only
+ * to unfiled packs). */
+async function organizePacks(collections, bookTitle, slug) {
+  const folderName = String(bookTitle || "").trim() || slug;
+  if (typeof globalThis.Folder?.create !== "function") return [];
+  let folder =
+    globalThis.game?.folders?.find?.(
+      (f) => f.name === folderName && f.type === "pack",
+    ) ?? null;
+  if (!folder) {
+    try {
+      folder = await globalThis.Folder.create({ name: folderName, type: "pack" });
+    } catch {
+      return [];
+    }
+  }
+  const filed = [];
+  for (const collection of new Set(collections)) {
+    const pack = globalThis.game?.packs?.get?.(collection) ??
+      findWorldPack(String(collection).replace(/^world\./, ""));
+    if (!pack || typeof pack.configure !== "function" || pack.folder) continue;
+    try {
+      await pack.configure({ folder: folder.id ?? folder });
+      filed.push(collection);
+    } catch {
+      /* organization is cosmetic; never fail an import over it */
+    }
+  }
+  return filed;
+}
+
 async function retireLegacyPacks(libraryKey, slug) {
   const retired = [];
   for (const pack of worldPacks()) {
@@ -475,6 +507,11 @@ async function runImport(file, packId, opts = {}) {
       ? await execute()
       : await withWriter(game.world?.id ?? "test", execute);
     if (!dryRun && result?.ok) {
+      result.filedPacks = await organizePacks(
+        result.targets ?? [],
+        input.title,
+        slug,
+      );
       result.retiredPacks = await retireLegacyPacks(input.libraryKey, slug);
       if (result.retiredPacks.length)
         await remember(undefined, slug);

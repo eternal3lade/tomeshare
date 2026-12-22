@@ -72,9 +72,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function boot(preset: string[]) {
+async function boot(preset: string[], filed = false) {
   vi.resetModules();
   const rows: Row[] = [];
+  const configured: [string, unknown][] = [];
+  const created: { name: string; type: string }[] = [];
   const deleted: string[] = [];
   // Legacy hash-named packs from earlier builds hold foreign-looking ids.
   if (preset.length)
@@ -116,6 +118,7 @@ async function boot(preset: string[]) {
   const isJournal = (r: Row) => Boolean(r.pages);
   function pack(documentName: string, collection: string, legacy = false) {
     const mine = (r: Row) => r.pack === collection;
+    let packFolder: unknown = filed && !legacy ? "preexisting" : null;
     return {
       documentName,
       collection,
@@ -139,6 +142,13 @@ async function boot(preset: string[]) {
         return new Doc(clone(row));
       },
       deleteAll: async () => 0,
+      get folder() {
+        return packFolder;
+      },
+      configure: async ({ folder }) => {
+        configured.push([collection, folder]);
+        packFolder = folder;
+      },
       ...(legacy
         ? {
             delete: async () => {
@@ -151,9 +161,16 @@ async function boot(preset: string[]) {
   void isJournal;
   const config = { documentClass: Doc };
   vi.stubGlobal("CONFIG", { Item: config, JournalEntry: config });
+  vi.stubGlobal("Folder", {
+    create: async ({ name, type }: { name: string; type: string }) => {
+      created.push({ name, type });
+      return { id: "folder1", name };
+    },
+  });
   vi.stubGlobal("game", {
     world: { id: "synthetic" },
     user: { isGM: true },
+    folders: [],
     packs: [
       pack("Item", "world.tomeshare-synthetic"),
       pack("JournalEntry", "world.tomeshare-synthetic-journalentry"),
@@ -173,7 +190,7 @@ async function boot(preset: string[]) {
   );
   vi.spyOn(console, "error").mockImplementation((...a) => { if (process.env.TS_DEBUG) console.log("CAP", ...a); });
   const { runImport } = await import("../apps/foundry-module/src/main.js");
-  return { rows, deleted, run: () => runImport("manifest.json", undefined) };
+  return { rows, deleted, configured, created, run: () => runImport("manifest.json", undefined) };
 }
 
 it("derives book slugs that are lowercase, word-safe and capped", async () => {
@@ -194,7 +211,8 @@ it("derives book slugs that are lowercase, word-safe and capped", async () => {
 });
 
 it("imports under the book slug and retires hash-named legacy packs", async () => {
-  const { rows, deleted, run } = await boot(["world.tomeshare-33333333"]);
+  const { rows, deleted, configured, created, run } =
+    await boot(["world.tomeshare-33333333"]);
   const result = await run();
   if (process.env.TS_DEBUG) console.log("RES", JSON.stringify({slug:result.slug,retired:result.retiredPacks,actions:result.actions}));
   expect(result).toMatchObject({
@@ -209,6 +227,15 @@ it("imports under the book slug and retires hash-named legacy packs", async () =
     "world.tomeshare-33333333",
     "world.tomeshare-33333333-journalentry",
   ]);
+  expect(result.filedPacks).toEqual([
+    "world.tomeshare-synthetic",
+    "world.tomeshare-synthetic-journalentry",
+  ]);
+  expect(created).toEqual([{ name: "Synthetic", type: "pack" }]);
+  expect(configured.map(([c]) => c)).toEqual([
+    "world.tomeshare-synthetic",
+    "world.tomeshare-synthetic-journalentry",
+  ]);
   const written = rows.filter((r) => r.pack === "world.tomeshare-synthetic");
   expect(written.length).toBeGreaterThan(0);
   expect(
@@ -222,4 +249,12 @@ it("keeps legacy packs that hold documents from another book", async () => {
   const result = await run();
   expect(result.ok).toBe(true);
   expect(deleted).toEqual(["world.tomeshare-44444444-journalentry"]);
+});
+
+it("leaves packs the GM already filed by hand", async () => {
+  const { configured, run } = await boot([], true);
+  const result = await run();
+  expect(result.ok).toBe(true);
+  expect(configured).toEqual([]);
+  expect(result.filedPacks).toEqual([]);
 });
