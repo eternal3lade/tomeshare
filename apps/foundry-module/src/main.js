@@ -87,15 +87,6 @@ async function remember(file, destination) {
 
 export function openDialog() {
   if (!game.user?.isGM) return;
-  // Opening the dialog must touch no server directory (picker contract).
-  // Offer the bundles path only when this world has demonstrably used one.
-  let showBundles = true;
-  try {
-    const stored = game.settings?.storage?.get?.("module.tomeshare-import");
-    if (stored && !stored.lastBundle) showBundles = false;
-  } catch {
-    /* unknown storage shape: keep the legacy path offered */
-  }
   new Dialog(
     {
       title: "TomeShare — Import a book",
@@ -112,14 +103,6 @@ export function openDialog() {
           icon: '<i class="fas fa-file-import"></i>',
           callback: previewPdf,
         },
-        ...(showBundles
-          ? {
-              bundles: {
-                label: "Server bundles",
-                callback: () => openBundles(),
-              },
-            }
-          : {}),
         close: { label: "Cancel" },
       },
       default: "preview",

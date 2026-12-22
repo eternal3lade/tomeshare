@@ -25,6 +25,6 @@ it("offers a local PDF before touching any server directory, then previews witho
   expect(dialogs[0].content).toContain("Core Rulebook");
   expect(dialogs[0].content).toContain('type="file"');
   expect(dialogs[0].content).toContain('accept=".pdf,application/pdf"');
-  expect(dialogs[0].buttons.bundles).toBeDefined();
+  // GM dialog is PDF-only; the bundles flow stays a CLI/console path.
   expect(dialogs[0].buttons.import).toBeUndefined();
 });
