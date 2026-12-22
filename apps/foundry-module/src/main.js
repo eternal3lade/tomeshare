@@ -268,8 +268,20 @@ export function openBundles() {
         default: "preview",
       }).render(true);
     })
-    .catch((e) => {
+    .catch(async (e) => {
       console.error("TomeShare bundle listing failed", e);
+      if (/does not exist/i.test(String(e?.message ?? ""))) {
+        // The legacy bundles directory is gone: retire the menu entry.
+        try {
+          await game.settings.set("tomeshare-import", "lastBundle", "");
+        } catch {
+          /* best effort */
+        }
+        return notify(
+          "TomeShare: no server bundles available. Use Import PDF instead.",
+          "warn",
+        );
+      }
       notify(`TomeShare: could not list bundles (${e.message})`, "error");
     });
 }

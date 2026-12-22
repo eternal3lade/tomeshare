@@ -111,7 +111,7 @@ async function pending(actor,item){
 }
 function choose({name,options}){
  return foundry.applications.api.DialogV2.wait({window:{title:'Fighting Style'},position:{width:540},rejectClose:false,
- content:`<h3>${escape(name)} — choose one fighting style</h3>`+options.map(({key,text})=>`<p><label><input required type="radio" name="style" value="${key}"> <strong>${label(key)}</strong> — ${escape(text)}</label></p>`).join(''),buttons:[{action:'apply',label:'Choose',callback:(_,button)=>button.form.querySelector('input[name=style]:checked')?.value},{action:'cancel',label:'Later',callback:()=>null}]});
+ content:`<h3>${escape(name)} — choose one fighting style</h3>`+options.map(({key,text})=>`<p><label><input required type="radio" name="style" value="${key}"> <strong>${label(key)}</strong> — ${escape(text)}</label></p>`).join(''),buttons:[{action:'apply',label:'Choose',callback:(_,button)=>button.form.querySelector('input[name=style]:checked')?.value??false}]});
 }
 const running=new WeakMap();
 export function stylesStep(actor){
