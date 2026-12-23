@@ -5,7 +5,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const sampleActor: any = {
+type SampleActor = {
+  name: string;
+  img: string;
+  prototypeToken: { texture: { src: string } };
+  system: {
+    details: {
+      biography: { value: string };
+      physical: string;
+      narrative: string;
+    };
+  };
+};
+
+const sampleActor: SampleActor = {
   name: "Aragorn",
   img: "icons/svg/mystery-man.svg",
   prototypeToken: {

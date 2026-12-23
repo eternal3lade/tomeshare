@@ -124,6 +124,83 @@ function setup() {
   return { actor, calling, culture, rows, pack };
 }
 
+it.each(["group", "slot"])(
+  "refuses an out-of-range persisted %s selection before touching the actor",
+  async (which) => {
+    const { actor, rows, calling, culture } = setup();
+    const context = { calling, culture };
+    const selection =
+      which === "group" ? { group0: "99" } : { group0: "0", slot0_0_0: "99" };
+    await expect(applyGear(actor, rows, context, selection)).rejects.toThrow();
+    expect(actor.update).not.toHaveBeenCalled();
+    expect(actor.createEmbeddedDocuments).not.toHaveBeenCalled();
+  },
+);
+
+it("refuses to guess after the pending reservation was written but not acknowledged", async () => {
+  const { actor, rows, calling, culture } = setup();
+  const context = { calling, culture };
+  const write = actor.update.getMockImplementation()!;
+  actor.update.mockImplementationOnce(
+    async (patch: Record<string, unknown>) => {
+      await write(patch);
+      throw Error("lost acknowledgment");
+    },
+  );
+  await expect(applyGear(actor, rows, context, {})).rejects.toThrow(
+    "lost acknowledgment",
+  );
+  await expect(applyGear(actor, rows, context, {})).rejects.toThrow(
+    /interrupted/,
+  );
+  expect(actor.createEmbeddedDocuments).not.toHaveBeenCalled();
+  expect(actor.system.currency.sp).toBe(0);
+});
+it("keeps a lost completion acknowledgment from repeating the grant", async () => {
+  const { actor, rows, calling, culture } = setup();
+  const context = { calling, culture };
+  const write = actor.update.getMockImplementation()!;
+  let calls = 0;
+  actor.update.mockImplementation(async (patch: Record<string, unknown>) => {
+    calls += 1;
+    await write(patch);
+    if (calls === 2) throw Error("lost acknowledgment");
+  });
+  await expect(applyGear(actor, rows, context, {})).rejects.toThrow(
+    "lost acknowledgment",
+  );
+  expect(await applyGear(actor, rows, context, {})).toBe(true);
+  expect(actor.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
+  expect(actor.system.currency).toEqual({ sp: 17, gp: 4 });
+  expect((await gearModel(actor, rows, context)).summary).toContain(
+    "Already claimed",
+  );
+});
+it("lets a duplicate click wait out the first in-flight apply without a second write", async () => {
+  const { actor, rows, calling, culture } = setup();
+  const context = { calling, culture };
+  const first = applyGear(actor, rows, context, {});
+  await expect(applyGear(actor, rows, context, {})).rejects.toThrow(
+    /current gear choice/,
+  );
+  await expect(first).resolves.toBe(true);
+  expect(actor.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
+});
+it("skips items the actor already owns and leaves existing sheet items untouched", async () => {
+  const { actor, rows, calling, culture } = setup();
+  const context = { calling, culture };
+  const owned = { type: "weapon", name: "Pole", flags: {} };
+  actor.items.push(owned as unknown as (typeof actor.items)[number]);
+  expect(await applyGear(actor, rows, context, {})).toBe(true);
+  const created = actor.createEmbeddedDocuments.mock.calls[0]![1] as {
+    name: string;
+    system: { quantity: number };
+  }[];
+  expect(created.map((d) => d.name)).toEqual(["Cap", "Snacks (1 day)"]);
+  expect(created[1]!.system.quantity).toBe(3);
+  expect(actor.items.slice(0, 3)).toEqual([calling, culture, owned]);
+  expect(actor.system.currency.sp).toBe(17);
+});
 it("gearModel and applyGear API export validation", async () => {
   const { actor, rows, calling, culture } = setup();
   const context = { calling, culture };

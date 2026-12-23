@@ -199,7 +199,7 @@ it.each([
   expect(actor.items).toEqual([]);
 });
 it("offers a sheet action to owners only; review and cancel do not mutate", async () => {
-  const { actor, docs, item, pack } = setup();
+  const { actor, docs, item } = setup();
   const calling = item("class", "c".repeat(16));
   Object.assign(calling.system, {
     description: { value: "Synthetic details" },

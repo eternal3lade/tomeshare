@@ -78,6 +78,12 @@ function pick(form, name, options) {
   requireSource(/^\d+$/.test(value) && options[Number(value)]);
   return options[Number(value)];
 }
+function requireChoice(ok) {
+  if (!ok)
+    throw Error(
+      "Your saved gear selection is no longer valid. Reopen the equipment step and choose again.",
+    );
+}
 function pickFromSelection(options, val) {
   if (val == null) return options[0];
   if (/^\d+$/.test(val) && options[Number(val)]) {
@@ -85,7 +91,8 @@ function pickFromSelection(options, val) {
   }
   const found = options.find(o => o.name === val || o.id === val || o.entry === val);
   if (found) return found;
-  return options[0];
+  // A stale or tampered selection must never silently grant the first option.
+  requireChoice(false);
 }
 function display(s) {
   return (
@@ -237,8 +244,8 @@ export async function applyGear(actor, rows, context, selection = {}) {
   try {
     const chosen = ctx.groups.map((g, i) => {
       const groupVal = selection[`group${i}`] ?? "0";
-      const altIndex = Number(groupVal);
-      const alt = g[altIndex] ?? g[0];
+      requireChoice(/^\d+$/.test(groupVal) && Boolean(g[Number(groupVal)]));
+      const alt = g[Number(groupVal)];
       return alt.map((s) => {
         const slotVal = selection[s.key] ?? "0";
         const row = pickFromSelection(s.options, slotVal);
