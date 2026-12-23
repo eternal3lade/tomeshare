@@ -1,5 +1,13 @@
 # Project Status
 
+## P22.1 — Draft and advancement investigation
+
+P22.0 design approved. `creator-draft.js` is isolated, in memory only, and not registered. `plan` orders partial choices for review, not direct writes. Confirm dependency losses before replacing a draft. Do not serialize the sheet snapshot. Persistence and UI integration remain pending.
+
+Installed dnd5e 6.1.2, `advancement-manager.mjs` lines 892–940 and `actor.mjs` 3814 onward: completing a manager submits actor and embedded-item operations by ID. A clone with the same ID is not a safe sandbox. Local isolated completion probe with fake hooks and batch: veto closed without submission, success fired completion after batch, rejected batch emitted neither completion nor close. No proof of rollback. Only open native advancement after confirmation; checkpoint each verified operation, stop and reconcile uncertain writes rather than retrying automatically. Preserve existing source validation and owner checks.
+
+Live verification pending: require `tomeshare-dev` and a disposable actor. Check cancel before commit, cancel a later manager, interrupt a write, re-open and check for duplicate grants. No live writes or deployment.
+
 ## P21 — Free core and optional wizard (December 22, 2026)
 
 See [Phase 2 roadmap](ROADMAP.md) and DL-015. From the repository root after workspace build, `pnpm --dir apps/foundry-module build:free` emits `apps/foundry-module/build/free/`; normal `build` emits unlocked `dist/`. Both packaged entries booted under Node with stub Foundry hooks and network disabled; source maps contained zero wizard-only inputs in free and six in development. Both development controls reached the first dialog in synthetic tests. No live deployment, authentication, or data migration. Live dev-world smoke test remains before rollout.
