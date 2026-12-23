@@ -23,10 +23,41 @@ function ensureSettings() {
   if (!s) return;
   for (const key of ["lastBundle", "lastDestination"]) {
     if (s.settings?.has(`tomeshare-import.${key}`)) continue;
-    s.register("tomeshare-import", key, { scope: "WORLD", config: false, type: String, default: "" });
+    s.register("tomeshare-import", key, {
+      scope: "WORLD",
+      config: false,
+      type: String,
+      default: "",
+    });
+  }
+  if (!s.settings?.has("tomeshare-import.bundles")) {
+    s.register("tomeshare-import", "bundles", {
+      scope: "WORLD",
+      config: false,
+      type: Object,
+      default: {},
+    });
   }
 }
-if (typeof globalThis.Hooks?.once === "function") globalThis.Hooks.once("init", ensureSettings);
+// bundleId -> human book title, for source labels in the Creator. Imports
+// record it here; a title that was never recorded renders as nothing.
+export async function recordBundleTitle(result) {
+  const s = globalThis.game?.settings;
+  if (!s || !result?.libraryKey || !result.title) return;
+  const id = String(result.libraryKey);
+  const title = String(result.title);
+  if (title === id) return; // a title that fell back to the id proves nothing
+  try {
+    const map = { ...(s.get("tomeshare-import", "bundles") || {}) };
+    if (map[result.libraryKey] === result.title) return;
+    map[result.libraryKey] = String(result.title);
+    await s.set("tomeshare-import", "bundles", map);
+  } catch {
+    /* a failed title note must never fail an import */
+  }
+}
+if (typeof globalThis.Hooks?.once === "function")
+  globalThis.Hooks.once("init", ensureSettings);
 if (globalThis.game?.settings) ensureSettings();
 
 Hooks.on("ready", () => {
@@ -347,6 +378,7 @@ export function openCompletionBox(result) {
     return tail;
   };
   const packs = (result.targets || []).map(label);
+  recordBundleTitle(result);
   new Dialog({
     title: "TomeShare — Import complete",
     content: `<p><strong>${escapeHtml(result.title || result.libraryKey || "")}</strong> imported.</p>
@@ -486,7 +518,8 @@ async function organizePacks(collections, bookTitle, slug) {
   }
   const filed = [];
   for (const collection of new Set(collections)) {
-    const pack = globalThis.game?.packs?.get?.(collection) ??
+    const pack =
+      globalThis.game?.packs?.get?.(collection) ??
       findWorldPack(String(collection).replace(/^world\./, ""));
     if (!pack || pack.folder) continue;
     const fileInto =
@@ -565,8 +598,7 @@ async function runImport(file, packId, opts = {}) {
         slug,
       );
       result.retiredPacks = await retireLegacyPacks(input.libraryKey, slug);
-      if (result.retiredPacks.length)
-        await remember(undefined, slug);
+      if (result.retiredPacks.length) await remember(undefined, slug);
     }
     return { ...result, slug, elapsedMs: Math.round(performance.now() - t0) };
   } catch (e) {
@@ -624,7 +656,9 @@ const PACK_KIND_LABEL = {
 async function createPack(slug, documentName, restricted, bookTitle) {
   const label = bookTitle
     ? `TomeShare — ${bookTitle}${
-        documentName === "Item" ? "" : ` · ${PACK_KIND_LABEL[documentName] ?? documentName}`
+        documentName === "Item"
+          ? ""
+          : ` · ${PACK_KIND_LABEL[documentName] ?? documentName}`
       }`
     : `TomeShare (${slug})`;
   await CompendiumCollection.createCompendium({

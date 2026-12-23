@@ -441,10 +441,11 @@ function workspaceClass() {
       const rows =
         provided ?? s.rows.filter((r) => r.type === type && !taken(r));
       const cards = rows
-        .map(
-          (r) =>
-            `<article class="card${s.selected[step]?.uuid === r.uuid ? " picked" : ""}" data-card="${step}" data-name="${esc(r.name)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span><small>${esc(r.book)}</small><button type="button" class="choice" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}">${s.selected[step]?.uuid === r.uuid ? "Selected" : "Choose"}</button></header><details data-doc="${step}" ${s.docs[step] ? "open" : ""}><summary>Full entry</summary><div class="doc-body">${s.docs[step] && typeof s.docs[step] === "string" ? s.docs[step] : '<p class="hint">Loading…</p>'}</div></details></article>`,
-        )
+        .map((r) => {
+          const dkey = `${step}:${r.uuid}`;
+          const src = this.#sourceLabel(r);
+          return `<article class="card${s.selected[step]?.uuid === r.uuid ? " picked" : ""}" data-card="${step}" data-name="${esc(r.name)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}">${s.selected[step]?.uuid === r.uuid ? "Selected" : "Choose"}</button></header><details data-action="reviewDoc" data-doc="${esc(dkey)}" ${s.docs[dkey] ? "open" : ""}><summary>Full entry</summary><div class="doc-body">${s.docs[dkey] && typeof s.docs[dkey] === "string" ? s.docs[dkey] : '<p class="hint">Loading…</p>'}</div></details></article>`;
+        })
         .join("");
       return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p>${esc(hint)}</p><input type="search" placeholder="Filter…" aria-label="Filter ${esc(step)}"><div data-focus="${step}"></div>${cards || `<p class="hint">No imported ${type} options are available. Ask your GM to share the Items compendium.</p>`}</div>`;
     }
@@ -463,13 +464,30 @@ function workspaceClass() {
 
     async #loadDoc(key, slot) {
       const s = this.state;
-      const row = s.selected[key];
+      const row = s.rows.find((r) => key.endsWith(`:${r.uuid}`));
       if (!row) return;
       const pack = game.packs.get(row.collection);
       const doc = await pack?.getDocument(row.id);
       const html = doc ? await reviewHtml(doc) : "<p>Unavailable.</p>";
       s.docs[key] = html;
       slot.innerHTML = html;
+    }
+
+    // Rows carry the machine bundleId for matching; the UI shows the human
+    // book title recorded at import. An unresolved opaque id renders nothing
+    // rather than a hash.
+    #sourceLabel(row) {
+      const id = String(row?.book ?? "");
+      if (!id) return "";
+      const opaque = /^[0-9a-f]{12,}$/i.test(id);
+      if (!opaque) return id;
+      try {
+        const titles = game.settings.get("tomeshare-import", "bundles");
+        const title = titles && titles[id];
+        return typeof title === "string" && title && title !== id ? title : "";
+      } catch {
+        return "";
+      }
     }
 
     #abilities() {
@@ -486,10 +504,10 @@ function workspaceClass() {
       const s = this.state;
       if (!s.committed)
         return `<div>${this.#caps("features")}<h1>Features</h1><p>Your ability scores, culture, calling, and background are ready to be written to the sheet, in that order. Applying them opens any remaining advancement prompts once each.</p>${this.#planList()}<button type="button" class="primary" data-action="commit"><i class="fa-solid fa-feather"></i> Apply to sheet</button></div>`;
-      const rows = s.feats.map(
-        (r) =>
-          `<article class="card" data-card="features" data-name="${esc(r.name)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span><small>${esc(r.book)}</small><button type="button" class="choice" data-action="addFeat" data-uuid="${esc(r.uuid)}">Add to sheet</button></header></article>`,
-      );
+      const rows = s.feats.map((r) => {
+        const src = this.#sourceLabel(r);
+        return `<article class="card" data-card="features" data-name="${esc(r.name)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="addFeat" data-uuid="${esc(r.uuid)}">Add to sheet</button></header></article>`;
+      });
       return `<div>${this.#caps("features")}<h1>Features</h1><p>Only outstanding starting choices are shown. Each is added directly to the sheet.</p><input type="search" placeholder="Filter…" aria-label="Filter features">${rows.join("") || '<p class="hint">No additional level-one feature choices remain.</p>'}</div>`;
     }
 
@@ -698,6 +716,7 @@ function workspaceClass() {
     }
 
     static async #onReviewDoc(event, target) {
+      if (target && target.open === false) return;
       const key = target.dataset.doc;
       this.state.docs = { ...this.state.docs, [key]: true };
       await this.render();

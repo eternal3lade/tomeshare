@@ -44,7 +44,12 @@ function packDoc(
     type,
     name,
     flags: {
-      tomeshare: { entryId: entry, bundleId: "b", schemaVersion: 1, ...flags },
+      tomeshare: {
+        entryId: entry,
+        bundleId: "abababababababab",
+        schemaVersion: 1,
+        ...flags,
+      },
     },
     system: { advancement: {} },
   };
@@ -74,6 +79,37 @@ function fakeDom() {
       querySelectorAll: () => [],
       replaceChildren: () => {},
       focus: () => {},
+    };
+    // Support exactly the lookup the workspace's doc loader performs,
+    // against the flat innerHTML string: '[data-doc="k"] .doc-body'.
+    el.querySelector = (sel: string) => {
+      const m = /^\[data-doc="(.*)"\] \.doc-body$/.exec(String(sel));
+      if (!m) return null;
+      const locate = () => {
+        const html = String(el.innerHTML);
+        const attr = html.indexOf(`data-doc="${m[1]}"`);
+        if (attr < 0) return null;
+        const open = '<div class="doc-body">';
+        const s = html.indexOf(open, attr);
+        if (s < 0) return null;
+        return { html, start: s + open.length };
+      };
+      const self = el;
+      return {
+        get innerHTML() {
+          const r = locate();
+          if (!r) return "";
+          const end = r.html.indexOf("</details>", r.start);
+          return r.html.slice(r.start, end < 0 ? undefined : end);
+        },
+        set innerHTML(v: string) {
+          const r = locate();
+          if (!r) return;
+          const end = r.html.indexOf("</details>", r.start);
+          self.innerHTML =
+            r.html.slice(0, r.start) + v + (end < 0 ? "" : r.html.slice(end));
+        },
+      };
     };
     return el;
   };
@@ -121,11 +157,13 @@ interface SheetItem {
   [k: string]: unknown;
 }
 
-export function setup(opts: {
-  user?: string;
-  world?: string;
-  book?: boolean;
-} = {}) {
+export function setup(
+  opts: {
+    user?: string;
+    world?: string;
+    book?: boolean;
+  } = {},
+) {
   fakeDom();
   const confirm = vi.fn(async () => true);
   vi.stubGlobal("foundry", {
@@ -167,13 +205,7 @@ export function setup(opts: {
     // A book the GM imported: its rows live in their own collection and carry
     // the book's bundleId. The Creator must treat them like any other row.
     const bookDocs = [
-      packDoc(
-        "class",
-        "ward000000000000",
-        "Wardens",
-        "ward:calling",
-        {},
-      ),
+      packDoc("class", "ward000000000000", "Wardens", "ward:calling", {}),
     ].map((d) => ({
       ...d,
       uuid: `Compendium.${bookCollection}.Item.${d.id}`,
@@ -196,7 +228,7 @@ export function setup(opts: {
     user: { id: opts.user ?? "u1" },
     world: { id: world },
     packs,
-    settings: { get: () => false },
+    settings: { get: (..._args: unknown[]): unknown => false },
   };
   vi.stubGlobal("game", gameStub);
 
@@ -268,11 +300,7 @@ export function setup(opts: {
     app = await openCreatorWorkspace(actor);
     return app;
   };
-  const pick = async (
-    step: string,
-    id: string,
-    uuid = uuidOf(id),
-  ) =>
+  const pick = async (step: string, id: string, uuid = uuidOf(id)) =>
     actions().select.call(
       app,
       {},
@@ -365,7 +393,8 @@ describe("creator workspace", () => {
     await t.step("culture");
     expect(t.html()).toContain('<input type="search"');
     expect(t.html()).toContain("<details");
-    expect(t.html()).toContain(">b<"); // source label from the imported book
+    // An unrecorded opaque bundle id must NOT surface as a source label.
+    expect(t.html()).not.toContain("abababababababab");
     expect(t.html()).toContain("Bardings");
   });
 
@@ -510,7 +539,9 @@ describe("creator workspace", () => {
     t.actor.items.push({
       type: "race",
       name: "Bardings",
-      flags: { tomeshare: { entryId: "folk:culture", bundleId: "b" } },
+      flags: {
+        tomeshare: { entryId: "folk:culture", bundleId: "abababababababab" },
+      },
       system: { advancement: {} },
     });
     await t.commit();
@@ -689,8 +720,8 @@ describe("creator workspace", () => {
     expect(s.committed).toBe(true);
     const applied = t.actor.items.find((i) => i.type === "class");
     expect(applied?.name).toBe("Wardens");
-    expect((applied?.flags as object)).toMatchObject({
-      tomeshare: { entryId: "ward:calling", bundleId: "b" },
+    expect(applied?.flags as object).toMatchObject({
+      tomeshare: { entryId: "ward:calling", bundleId: "abababababababab" },
     });
     // A true reload: the draft is cleared after a successful commit (the
     // sheet is the authority), so resume must recover the imported grant from
@@ -710,5 +741,66 @@ describe("creator workspace", () => {
     expect(app2.element.innerHTML).toMatch(/already/i);
     const created = t.actor.events.filter((e: string) => e === "create:class");
     expect(created).toHaveLength(1);
+  });
+
+  it("loads the full entry of ANY card, not only the selected one", async () => {
+    const t = setup();
+    await t.open();
+    await t.step("culture");
+    const acts = t.app().constructor.DEFAULT_OPTIONS.actions;
+    const root = t.app().element as HTMLElement;
+    // Every card carries a per-card, action-bound details slot.
+    const key = `culture:${uuidOf(ids.race2)}`;
+    expect(root.innerHTML).toContain(
+      `data-action="reviewDoc" data-doc="${key}"`,
+    );
+    expect(
+      root.querySelector(`[data-doc="${key}"] .doc-body`)!.innerHTML,
+    ).toContain("Loading");
+    // The user opens the FULL ENTRY of a card they have NOT chosen.
+    await acts.reviewDoc.call(
+      t.app(),
+      {},
+      { dataset: { doc: key }, open: true },
+    );
+    const body = (t.app().element as HTMLElement).querySelector(
+      `[data-doc="${key}"] .doc-body`,
+    )!;
+    expect(body.innerHTML).not.toContain("Loading");
+    expect(body.innerHTML.length).toBeGreaterThan(0);
+    // The sibling card's untouched slot is unaffected.
+    const other = `culture:${uuidOf(ids.race)}`;
+    expect(
+      (t.app().element as HTMLElement).querySelector(
+        `[data-doc="${other}"] .doc-body`,
+      )!.innerHTML,
+    ).toContain("Loading");
+    // Closing the details must not re-open or refetch.
+    await acts.reviewDoc.call(
+      t.app(),
+      {},
+      { dataset: { doc: key }, open: false },
+    );
+    expect(t.app().state.docs[key]).toBeTypeOf("string");
+  });
+
+  it("labels cards with the imported book title, never the raw bundle id", async () => {
+    const t = setup();
+    t.game.settings.get = (...args: unknown[]): unknown =>
+      args[1] === "bundles"
+        ? { abababababababab: "Tales of the Fallen Kingdom" }
+        : false;
+    await t.open();
+    await t.step("culture");
+    const h = t.html();
+    expect(h).toContain("Tales of the Fallen Kingdom");
+    expect(h).not.toContain("abababababababab");
+  });
+
+  it("renders no source label when the bundle title was never recorded", async () => {
+    const t = setup();
+    await t.open();
+    await t.step("culture");
+    expect(t.html()).not.toContain("abababababababab");
   });
 });
