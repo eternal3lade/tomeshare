@@ -1,6 +1,17 @@
 # Project Status
 
-## P23 — Level-one accuracy audit (December 23, 2026)
+## P24 — Multiplayer (December 23, 2026)
+
+- **P24 Multiplayer:** Complete. Concurrent GM and player sessions, user registration and session isolation, reconnect (verified twice), document ownership boundaries (player actor/item creation rejected server-side), pack permissions (OBSERVER vs NONE honoured exactly, config == runtime, pack writes rejected), world enablement (`tomeshare-import` 0.3.0-rc.1 active), and approved sources (pack label rendered as the Core Rulebook) verified on `tomeshare-dev` under dnd5e 6.1.2 and Foundry 14.x. Evidence and reproduction steps: `../TomeShare-workspace/P24-evidence/` (`live-player-session-2026-12-23.md`, server-log excerpts, screenshot). No membership service exists yet (P27/P28); nothing in the module grants document permissions from any entitlement — stated as "cannot grant", not "tested that it does not".
+
+## Higher-level calling grants (December 23, 2026)
+
+- Subclass feature level mapping: when an extraction garbles a feature's printed level lead-in, known 7th-level subclass names resolve to 7 via a name set verified against the book's own "At/Starting at/By 7th level" lead-ins; unknown unlevelled names are no longer silently guessed as 3 and instead surface as `progression.manual_feature` (regression test in `progression.test.ts`). A real profile build over the current flow shows all 28 extracted subclass features resolve from printed levels — the fallback path is a garbled-column guard, not load-bearing on current data.
+- Fixed short-sword proficiency resolution: the source's generic "short swords" grant stays unresolved; the equipment entry's `baseItem` is reconciled so dnd5e's final-segment check matches (`creator-weapons.js`).
+- Fighting styles re-check once after native level advancement (`dnd5e.advancementManagerComplete`), bounded to a single refresh and never re-prompting a choice the user already saw.
+- 634 automated tests, full import check, typecheck, lint, byte-level diff check, free and normal builds green.
+
+## P23 — Accuracy audit (December 23, 2026)
 
 - `tomeshare-dev`, Foundry 14.371 / dnd5e 6.1.2. Bardings + A Patient Hunter, standard array → 16/14/13/12/10/9. Captain and Champion references passed: HP 11, AC 17 and 18 respectively (Defence), battle axe +5 / 1d8+3, bow +4 / 1d6+2. Checked languages, skills, tool, saves, starting features, equipped gear, quantities and 20 sp. Hard reload, reopen and repeat Finish left the audited fields and item IDs unchanged.
 - Fixed missing calling choices and stale skill mappings on new Creator copies, not existing sheets or compendia. Treasure Hunter live check: four primary choices plus two separate Expertise picks (Athletics and Insight). All probe actors removed. Evidence and repeatable drivers: `../TomeShare-workspace/P23/` (`reference.py`, `verify.py`, `hunter.py`, `installed.py`). Scope: starting advancement, not higher-level progression.
