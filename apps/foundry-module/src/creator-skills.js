@@ -1,3 +1,5 @@
+import { reconcileWeaponGrants } from "./creator-weapons.js";
+
 export function collectSkillKeys() {
   const out = {};
   const norm = (s) =>
@@ -60,7 +62,9 @@ export function reconcileSkills(data, keys = collectSkillKeys()) {
     cfg.grants = [...grants, ...cfg.grants.filter((v) => !skill(v))];
     return;
   }
-  if (data.type !== "class" || !Array.isArray(review.choices)) return;
+  if (data.type !== "class") return;
+  reconcileWeaponGrants(traits, review.proficiencies?.weapons);
+  if (!Array.isArray(review.choices)) return;
   const picks = review.choices.filter(
     (c) => c?.source === "Skills" && c.level === 1,
   );

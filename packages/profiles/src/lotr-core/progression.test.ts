@@ -174,3 +174,35 @@ it("keeps unlevelled features readable without granting them", () => {
     { role: "mentions", name: "Hush", target: entries[1]?.id },
   ]);
 });
+it("grants known 7th-level names when garbled columns hide the lead-in, warns on unknown ones", () => {
+  const entries = assembleProgression(
+    [
+      {
+        ...page,
+        blocks: [
+          ...page.blocks,
+          block(9, "HARRIER You hide."),
+          block(9, "MYSTERY You fade."),
+        ],
+      },
+    ],
+    options,
+  );
+  const rain = entries.find((e) => e.kind === "subclass" && e.name === "Rain");
+  expect(rain).toBeTruthy();
+  const grants = (rain?.links ?? [])
+    .filter((l) => l.role === "grants-feature")
+    .map((l) => [l.name, l.note]);
+  expect(grants).toEqual([
+    ["Light Feet", "3"],
+    ["Harrier", "7"],
+  ]);
+  expect(rain?.links).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ role: "mentions", name: "Mystery" }),
+    ]),
+  );
+  expect(rain?.warnings.map((w) => w.code)).toContain(
+    "progression.manual_feature",
+  );
+});

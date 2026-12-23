@@ -15,6 +15,11 @@ const notify = (message, type = "info") => {
 import { registerStyles, stylesStep } from "./creator-styles.js";
 registerStyles();
 Hooks.on("updateActor", (actor) => stylesStep(actor));
+// Native level changes may update embedded items only, with no sheet open.
+Hooks.on("dnd5e.advancementManagerComplete", ({ actor }) => {
+  if (actor?.items?.some((i) => i.type === "class" && i.system.levels > 1))
+    void stylesStep(actor, true);
+});
 Hooks.on("renderCharacterActorSheet", (sheet) => stylesStep(sheet.actor));
 Hooks.on("renderActorSheetV2", (sheet) => stylesStep(sheet.actor));
 // v14 manifests reject a "settings" key; registration is runtime-only.

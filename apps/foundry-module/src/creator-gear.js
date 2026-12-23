@@ -1,3 +1,4 @@
+import { reconcileWeaponType } from "./creator-weapons.js";
 import { norm } from "./enrich-gear.js";
 
 const types = new Set([
@@ -59,6 +60,7 @@ function sourceData({ row, quantity, pack, doc }) {
   data._stats = { compendiumSource: doc.uuid };
   data.flags.dnd5e = { ...data.flags.dnd5e, sourceId: doc.uuid };
   data.system.quantity = quantity;
+  reconcileWeaponType(data);
   // Mundane supplies also map to equipment, but should stay in the pack.
   if (["weapon", "equipment", "tool"].includes(row.type))
     data.system.equipped =

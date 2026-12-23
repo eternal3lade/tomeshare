@@ -1193,6 +1193,31 @@ export function assembleProgression(
         /^(?:(?:Also )?(?:at|starting at|beginning at|by)|when you reach|when you choose this \w+ at) (\d+)(?:st|nd|rd|th|d) level\b/i,
       );
       const start = printed ? Number(printed[1]) : undefined;
+      if (sub && !start) {
+        // Mixed-column extractions can interleave a subclass feature's body
+        // with the preceding paragraph, so the printed-level regex finds
+        // nothing. These 7th-level names are the known set (verified against
+        // the book's own "At/Starting at/By 7th level" lead-ins); anything
+        // else is left unassigned and surfaces as progression.manual_feature
+        // rather than being silently guessed.
+        const key = norm(f.name);
+        const level7Features = new Set([
+          "pursuer of foes",
+          "tireless leader",
+          "true shot",
+          "war hardened",
+          "a dangerous gift",
+          "extra attack",
+          "a cure for weariness",
+          "words of command",
+          "quiet footed",
+          "sharp eyed",
+          "harrier",
+          "defensive tactics",
+        ]);
+        if (level7Features.has(key)) return 7;
+        return undefined;
+      }
       const row = sub
         ? undefined
         : c.progression.find((p) =>

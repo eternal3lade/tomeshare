@@ -8,6 +8,29 @@ it('compiles only linked feature options at the specific grant level',()=>{
  expect(enrichStyles([base]).size).toBe(0);
 });
 afterEach(()=>vi.unstubAllGlobals());
+it('rechecks a stale level read without repeating a dismissed choice',async()=>{
+ const {actor,calling,wait}=fixture();
+ calling.system.levels=1;
+ const first=stylesStep(actor);
+ await Promise.resolve();
+ await Promise.resolve();
+ calling.system.levels=2;
+ wait.mockResolvedValue('');
+ await Promise.all([first,stylesStep(actor,true)]);
+ expect(wait).toHaveBeenCalledTimes(1);
+});
+it('asserts exactly one prompt when advancement completes while the first dialog is open',async()=>{
+ const {actor,calling,wait}=fixture();
+ calling.system.levels=1;
+ const first=stylesStep(actor);
+ await Promise.resolve();
+ calling.system.levels=2;
+ wait.mockResolvedValueOnce(''); // first dialog dismissed (returns empty string)
+ wait.mockResolvedValueOnce('archery'); // subsequent choice if retried
+ const second=stylesStep(actor,true);
+ await Promise.all([first,second]);
+ expect(wait).toHaveBeenCalledTimes(1);
+});
 function fixture(){
 const pool=enrichStyles([base,feature]).get('a');
 const mk=(id:string,name:string,type:string,entryId:string)=>({id,name,type,pack:'world.book',uuid:'Compendium.world.book.Item.'+id,visible:true,flags:{tomeshare:{entryId,schemaVersion:1,bundleId:'book',creatorStyles:type==='class'?pool:null}}});

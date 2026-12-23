@@ -113,15 +113,27 @@ function choose({name,options}){
  content:`<h3>${escape(name)} — choose one fighting style</h3>`+options.map(({key,text})=>`<p><label><input required type="radio" name="style" value="${key}"> <strong>${label(key)}</strong> — ${escape(text)}</label></p>`).join(''),buttons:[{action:'apply',label:'Choose',callback:(_,button)=>button.form.querySelector('input[name=style]:checked')?.value??false}]});
 }
 const running=new WeakMap();
-export function stylesStep(actor){
+export function stylesStep(actor,afterAdvancement=false){
  if(!owns(actor))return Promise.resolve();
- if(!running.has(actor))running.set(actor,repair(actor).finally(()=>running.delete(actor)));
- return running.get(actor);
+ const active=running.get(actor);
+ if(active){
+  if(afterAdvancement)active.refresh=true;
+  return active.promise;
+ }
+ // updateActor can precede the embedded class level change. Recheck a
+ // stale read once, but never repeat a prompt the user already saw.
+ const job={refresh:false,prompted:false};
+ job.promise=repair(actor,job).then(()=>{
+  if(job.refresh&&!job.prompted)return repair(actor,job);
+ }).finally(()=>running.delete(actor));
+ running.set(actor,job);
+ return job.promise;
 }
-async function repair(actor){
+async function repair(actor,job){
  for(const item of Array.from(actor.items)){
  const first=await pending(actor,item);if(!first)continue;
  const snapshot=JSON.stringify([first.uuid,first.level,first.options]);
+ job.prompted=true;
  const key=await choose(first);if(!key)return;
  const current=await pending(actor,item);
  if(!current||current.grant!==first.grant||snapshot!==JSON.stringify([current.uuid,current.level,current.options]))return;

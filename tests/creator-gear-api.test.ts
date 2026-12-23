@@ -127,6 +127,50 @@ function setup() {
   return { actor, calling, culture, rows, pack };
 }
 
+it.each([
+  ["Sword, Short", "sword-short", "", "shortsword"],
+  ["Sword", "sword", "", ""],
+  ["Sword, Long", "sword-long", "", ""],
+  ["Sword, Short", "sword", "", ""],
+  ["Sword, Short", "sword-short", "custom", "custom"],
+])(
+  "embeds %s (%s) with base item %j → %j",
+  async (name, key, baseItem, expected) => {
+    const { actor, rows, calling, culture, pack } = setup();
+    const row = rows[4]!;
+    row.name = name;
+    rows[0]!.name = "Zither"; // Keep the tested weapon first in the sorted picker.
+    const get = pack.getDocument.getMockImplementation()!;
+    pack.getDocument.mockImplementation(async (id) => {
+      const doc = await get(id);
+      if (id !== row.id) return doc;
+      const source = doc.toObject();
+      return {
+        ...doc,
+        toObject: () => ({
+          ...source,
+          system: { type: { value: "martialM", baseItem } },
+          flags: {
+            tomeshare: {
+              ...source.flags.tomeshare,
+              sourceKey: { version: 1, key: `equipment:weapon:${key}` },
+            },
+          },
+        }),
+      };
+    });
+    await applyGear(actor, rows, { calling, culture }, {});
+    expect(actor.createEmbeddedDocuments.mock.calls[0]![1]).toContainEqual(
+      expect.objectContaining({
+        name,
+        system: expect.objectContaining({
+          type: { value: "martialM", baseItem: expected },
+        }),
+      }),
+    );
+  },
+);
+
 it.each(["group", "slot"])(
   "refuses an out-of-range persisted %s selection before touching the actor",
   async (which) => {
