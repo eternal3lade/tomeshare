@@ -78,6 +78,7 @@ function workspaceClass() {
         commit: CreatorWorkspaceApp.#onCommit,
         addFeat: CreatorWorkspaceApp.#onAddFeat,
         skipIdentity: CreatorWorkspaceApp.#onSkip,
+        dismissRecovery: CreatorWorkspaceApp.#onDismissRecovery,
         saveExit: CreatorWorkspaceApp.#onSaveExit,
         finish: CreatorWorkspaceApp.#onFinish,
       },
@@ -121,6 +122,7 @@ function workspaceClass() {
       const rows = await catalog(actor);
       const scope = CreatorWorkspaceApp.#scope();
       let restored = false;
+      let droppedChoices = [];
       if (!states.has(actor)) {
         const state = {
           rows,
@@ -154,8 +156,9 @@ function workspaceClass() {
             state.scoresApplied = draft.scoresApplied;
             state.gearSel = draft.gearSel;
             state.identity = draft.identity;
-            if (draft.dropped.length)
-              state.error = `Saved choices are no longer available: ${draft.dropped.join(", ")}.`;
+            // P22.5: dropped choices and any grants already on the sheet are
+            // reported by the recovery notice, not the footer error.
+            droppedChoices = draft.dropped;
           }
         }
         states.set(actor, state);
@@ -168,6 +171,28 @@ function workspaceClass() {
       // including batches whose acknowledgement was lost, are never re-applied.
       const state = states.get(actor);
       reconcileApplied(state, actor);
+      if (restored) {
+        // Name exactly what reconciliation already finished, so the user can
+        // trust the notice: only steps that are truly applied are listed.
+        const labels = [
+          ["abilities", "Ability Scores"],
+          ["culture", "Heroic Culture"],
+          ["calling", "Calling"],
+          ["background", "Background"],
+        ];
+        const applied = labels
+          .filter(([step]) =>
+            step === "abilities"
+              ? state.scoresApplied
+              : state.applied.has(step),
+          )
+          .map(([step, label]) => ({
+            label,
+            name: state.selected[step]?.name ?? "",
+          }));
+        if (applied.length || droppedChoices.length)
+          state.recovery = { applied, dropped: droppedChoices };
+      }
       if (restored)
         for (
           let i = STEP_IDS.indexOf(state.step);
@@ -280,8 +305,27 @@ function workspaceClass() {
 
     /* ---------------------------------------------------------- chrome */
 
+    // The recovery notice states, once per session, what reconciliation found:
+    // grants already on the sheet (never re-applied) and saved choices that
+    // can no longer be resolved. Built only when a draft was restored, so a
+    // hand-added item can never fabricate a recovery message for a new user.
+    #recoveryNotice() {
+      const r = this.state.recovery;
+      if (!r) return "";
+      const applied = r.applied
+        .map(
+          (a) =>
+            `<li><b>${esc(a.label)}</b>${a.name ? `: ${esc(a.name)}` : ""}</li>`,
+        )
+        .join("");
+      const dropped = r.dropped.length
+        ? `<p class="error">Saved choices are no longer available: ${esc(r.dropped.join(", "))}. Choose them again.</p>`
+        : "";
+      return `<section class="card" data-recovery><p class="caps">Continuing this creation</p><p>These are already applied to this character's sheet. The Creator will not apply them again.</p><ul>${applied}</ul>${dropped}<p><button type="button" data-action="dismissRecovery">Continue</button></p></section>`;
+    }
+
     #frame() {
-      return `${this.#nav()}<main>${this.#stepHtml()}</main><aside class="aside">${this.#summary()}</aside>${this.#footer()}`;
+      return `${this.#nav()}<main>${this.#recoveryNotice()}${this.#stepHtml()}</main><aside class="aside">${this.#summary()}</aside>${this.#footer()}`;
     }
 
     #nav() {
@@ -644,6 +688,12 @@ function workspaceClass() {
     static async #onSkip() {
       this.state.skipped.add("identity");
       this.state.step = "review";
+      await this.render();
+    }
+
+    // The notice is per session: dismissing it does not touch the draft.
+    static async #onDismissRecovery() {
+      this.state.recovery = null;
       await this.render();
     }
 

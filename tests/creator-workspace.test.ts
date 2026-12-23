@@ -8,6 +8,9 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 
 const collection = "world.b";
+// Imported books land in their own world.<slug> collections (stream.js
+// destination()); the Creator must treat those rows like the core ones.
+const bookCollection = "world.fallenkingdom";
 const uuidOf = (id: string) => `Compendium.${collection}.Item.${id}`;
 
 const ids = {
@@ -118,7 +121,11 @@ interface SheetItem {
   [k: string]: unknown;
 }
 
-export function setup(opts: { user?: string; world?: string } = {}) {
+export function setup(opts: {
+  user?: string;
+  world?: string;
+  book?: boolean;
+} = {}) {
   fakeDom();
   const confirm = vi.fn(async () => true);
   vi.stubGlobal("foundry", {
@@ -155,11 +162,40 @@ export function setup(opts: { user?: string; world?: string } = {}) {
     getDocument: vi.fn(async (id: string) => docs.find((d) => d.id === id)),
   };
   const world = opts.world ?? "w1";
+  const packs: Map<string, unknown> = new Map([[collection, pack]]);
+  if (opts.book) {
+    // A book the GM imported: its rows live in their own collection and carry
+    // the book's bundleId. The Creator must treat them like any other row.
+    const bookDocs = [
+      packDoc(
+        "class",
+        "ward000000000000",
+        "Wardens",
+        "ward:calling",
+        {},
+      ),
+    ].map((d) => ({
+      ...d,
+      uuid: `Compendium.${bookCollection}.Item.${d.id}`,
+      pack: bookCollection,
+    }));
+    packs.set(bookCollection, {
+      collection: bookCollection,
+      metadata: { packageType: "world", label: "Fallen Kingdom" },
+      documentName: "Item",
+      visible: true,
+      testUserPermission: () => true,
+      getIndex: vi.fn(async () => bookDocs),
+      getDocument: vi.fn(async (id: string) =>
+        bookDocs.find((d) => d.id === id),
+      ),
+    });
+  }
   const gameStub = {
     system: { id: "dnd5e" },
     user: { id: opts.user ?? "u1" },
     world: { id: world },
-    packs: new Map([[collection, pack]]),
+    packs,
     settings: { get: () => false },
   };
   vi.stubGlobal("game", gameStub);
@@ -232,12 +268,16 @@ export function setup(opts: { user?: string; world?: string } = {}) {
     app = await openCreatorWorkspace(actor);
     return app;
   };
-  const pick = async (step: string, id: string) =>
+  const pick = async (
+    step: string,
+    id: string,
+    uuid = uuidOf(id),
+  ) =>
     actions().select.call(
       app,
       {},
       {
-        dataset: { step, uuid: uuidOf(id) },
+        dataset: { step, uuid },
       },
     );
   const step = async (to: string) =>
@@ -564,5 +604,111 @@ describe("creator workspace", () => {
     const s = fresh.workspaceState(t.actor);
     expect(Object.keys(s.selected)).toEqual([]);
     expect([...s.applied]).toEqual([]);
+  });
+
+  it("shows a dismissable recovery notice when resuming an interrupted creation", async () => {
+    const t = setup();
+    await t.open();
+    await t.pick("culture", ids.race);
+    await t.pick("calling", ids.cls);
+    const actions = t.app().constructor.DEFAULT_OPTIONS.actions;
+    await actions.saveExit.call(t.app(), {}, { disabled: false });
+    // A class grant that completed but lost its acknowledgement is on the sheet.
+    t.actor.items.push({
+      type: "class",
+      name: "Captains",
+      flags: { dnd5e: { sourceId: uuidOf(ids.cls) } },
+      system: { advancement: {} },
+    });
+    vi.resetModules();
+    const fresh =
+      await import("../apps/foundry-module/src/creator-workspace.js");
+    const app2 = await fresh.openCreatorWorkspace(t.actor);
+    const page = app2.element.innerHTML as string;
+    expect(page).toContain("data-recovery");
+    expect(page).toMatch(/Continuing this creation/i);
+    // Already-written grants are named and promised never to re-apply.
+    expect(page).toContain("Captains");
+    expect(page).toContain("Ability Scores");
+    expect(page).toMatch(/will not apply them again/i);
+    // Unapplied picks are not claimed.
+    expect(page).not.toMatch(/Heroic Culture<\/b>: Bardings/);
+    // Dismissing removes the notice but keeps the resumed draft and step.
+    const acts = app2.constructor.DEFAULT_OPTIONS.actions;
+    await acts.dismissRecovery.call(
+      app2,
+      {},
+      { dataset: { action: "dismissRecovery" } },
+    );
+    expect(app2.element.innerHTML).not.toContain("data-recovery");
+    expect(fresh.workspaceState(t.actor).selected.culture).toBeTruthy();
+  });
+
+  it("lists dropped saved choices in the recovery notice, not the footer", async () => {
+    const t = setup();
+    await t.open();
+    await t.pick("culture", ids.race);
+    const actions = t.app().constructor.DEFAULT_OPTIONS.actions;
+    await actions.saveExit.call(t.app(), {}, { disabled: false });
+    // The source disappears before the next session (e.g. the book was
+    // uninstalled), so the saved culture row can no longer be resolved.
+    t.pack.getIndex.mockImplementation(async () =>
+      t.docs.filter((d) => d.type !== "race"),
+    );
+    vi.resetModules();
+    const fresh =
+      await import("../apps/foundry-module/src/creator-workspace.js");
+    const app2 = await fresh.openCreatorWorkspace(t.actor);
+    const page = app2.element.innerHTML as string;
+    expect(page).toContain("data-recovery");
+    expect(page).toMatch(/no longer available/i);
+    const s = fresh.workspaceState(t.actor);
+    expect(s.error).toBe("");
+    expect(s.step).toBe("culture"); // lands on the first step needing a re-pick
+  });
+
+  it("shows no recovery notice on a fresh actor", async () => {
+    const t = setup();
+    await t.open();
+    expect(t.html()).not.toContain("data-recovery");
+  });
+
+  it("applies, resumes, and never re-grants a choice from an imported book", async () => {
+    // The class row lives in the GM-imported book's own collection, not the
+    // core one: selection, apply, persistence, and reconciliation must all
+    // treat it exactly like a Core Rules row.
+    const t = setup({ book: true });
+    const s = await pickCore(t); // core culture + background
+    await t.pick(
+      "calling",
+      "ward000000000000",
+      `Compendium.${bookCollection}.Item.ward000000000000`,
+    );
+    expect(s.selected.calling).toMatchObject({ entry: "ward:calling" });
+    await t.commit();
+    expect(s.committed).toBe(true);
+    const applied = t.actor.items.find((i) => i.type === "class");
+    expect(applied?.name).toBe("Wardens");
+    expect((applied?.flags as object)).toMatchObject({
+      tomeshare: { entryId: "ward:calling", bundleId: "b" },
+    });
+    // A true reload: the draft is cleared after a successful commit (the
+    // sheet is the authority), so resume must recover the imported grant from
+    // the sheet flags alone and never re-create it.
+    vi.resetModules();
+    const fresh =
+      await import("../apps/foundry-module/src/creator-workspace.js");
+    const app2 = await fresh.openCreatorWorkspace(t.actor);
+    const s2 = fresh.workspaceState(t.actor);
+    expect([...s2.applied]).toContain("calling");
+    const acts = app2.constructor.DEFAULT_OPTIONS.actions;
+    await acts.step.call(
+      app2,
+      { target: { dataset: { value: "calling" } } },
+      { dataset: { action: "step", value: "calling" } },
+    );
+    expect(app2.element.innerHTML).toMatch(/already/i);
+    const created = t.actor.events.filter((e: string) => e === "create:class");
+    expect(created).toHaveLength(1);
   });
 });
