@@ -205,6 +205,29 @@ describe("safe save flush and clear", () => {
     expect(await persistDraft(actor, {})).toBe(false);
     expect(await clearDraft(actor)).toBe(false);
   });
+  it("defers the write while a dnd5e advancement dialog is on screen", async () => {
+    // A draft flag write during an open advancement manager discards the
+    // whole dnd5e advancement ("Sheet changed during advancement"), so the
+    // write must wait for the dialog to close.
+    const calls: object[] = [];
+    const actor = {
+      update: vi.fn(async (patch: object) => calls.push(patch)),
+    } as never;
+    let probes = 0;
+    const doc = {
+      querySelector: (sel: string) =>
+        sel === ".advancement.manager" && ++probes <= 2 ? {} : null,
+    };
+    const prev = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      expect(await persistDraft(actor, { v: 1 })).toBe(true);
+    } finally {
+      (globalThis as { document?: unknown }).document = prev;
+    }
+    expect(probes).toBe(3);
+    expect(calls).toEqual([{ "flags.tomeshare.creatorDraft": { v: 1 } }]);
+  });
 });
 
 describe("draftScope", () => {

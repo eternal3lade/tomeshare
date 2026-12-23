@@ -722,6 +722,10 @@ function workspaceClass() {
       s.busy = true;
       s.error = "";
       target.disabled = true;
+      // A pending debounced draft write must not fire mid-advancement;
+      // the commit tail performs the authoritative save.
+      clearTimeout(this.#saveTimer);
+      this.#saveTimer = undefined;
       try {
         if (s.snapshot && s.snapshot !== this.#core())
           throw Error(

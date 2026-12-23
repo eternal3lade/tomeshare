@@ -143,8 +143,30 @@ export function reconcileApplied(state, actor, { inferScores = true } = {}) {
   return applied;
 }
 
+// A dnd5e advancement dialog snapshots the actor on open and rejects its
+// own write ("Sheet changed during advancement") if anything mutates the
+// actor before the user confirms — including our draft flag. The live pass
+// proved that one debounced draft write during the class advancement dialog
+// silently discards the whole advancement, so a draft save defers until no
+// advancement manager is on screen.
+function advancementOpen() {
+  try {
+    return Boolean(
+      globalThis.document?.querySelector?.(".advancement.manager"),
+    );
+  } catch {
+    return false;
+  }
+}
+async function awaitAdvancementClose(limitMs = 120000) {
+  const deadline = Date.now() + limitMs;
+  while (advancementOpen() && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 300));
+}
+
 export async function persistDraft(actor, payload) {
   try {
+    await awaitAdvancementClose();
     await actor.update({ [DRAFT_PATH]: payload });
     return true;
   } catch {
