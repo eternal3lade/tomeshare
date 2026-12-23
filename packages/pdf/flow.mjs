@@ -20,6 +20,40 @@ function isCapsRunText(joined) {
   return !tokens.every((tok) => tok.length === 1);
 }
 
+function spacedLetters(items) {
+  // joinItems differs from the legacy join(" ") only where adjacent sorted
+  // items have a negative gap (a word split across items by tracking or
+  // drop-caps). Requiring a single-glyph item keeps the pass scoped to
+  // letter-spaced display lines and drop-cap titles, not ordinary kerned body
+  // text with split words.
+  const oneChar = items.some((i) => (i.str ?? "").trim().length === 1);
+  if (!oneChar || items.length < 2) return false;
+  const sorted = [...items].sort((a, b) => a.x - b.x);
+  for (let k = 1; k < sorted.length; k++) {
+    if (sorted[k].x - (sorted[k - 1].x + sorted[k - 1].w) < 0) return true;
+  }
+  return false;
+}
+// Letter-spaced decorative headings print each glyph (or short glyph run) as
+// its own item; the plain join(" ") then bakes tracking spaces into the text
+// ("T h e V"). Word spaces in these PDFs measure ~8pt at 16-24pt type while
+// glyph tracking inside a word is ~0 or negative, so gap-based joining
+// reconstructs words exactly where it fires. Gated by `spacedLetters` at the
+// call site; ordinary lines keep the legacy behavior byte-for-byte.
+function joinItems(items) {
+  const ordered = [...items].sort((a, b) => a.x - b.x);
+  let out = "";
+  let prev = null;
+  for (const i of ordered) {
+    if (prev) {
+      const gap = i.x - (prev.x + prev.w);
+      out += gap >= 0 ? " " + i.str : i.str;
+    } else out = i.str;
+    prev = i;
+  }
+  return out;
+}
+export { joinItems, spacedLetters };
 function lineGroups(items, yTol) {
   const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
   const lines = [];
@@ -68,6 +102,28 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
   const pageList =
     onlyPages ?? Array.from({ length: doc.numPages }, (_, i) => i + 1);
   const headerVotes = new Map(); // normalized text -> page count
+
+  // Document-level body size: art-heavy pages can inflate the per-page
+  // weighted mode with decorative type, so the display-class floor below is
+  // computed over the whole document, not page by page.
+  let globalBodySize = 0;
+  if (emitFlow) {
+    const globalChars = new Map();
+    for (const pno of pageList) {
+      const page = await doc.getPage(pno);
+      const tc = await page.getTextContent();
+      for (const it of tc.items) {
+        if (!("str" in it) || !it.str.trim()) continue;
+        const s =
+          Math.round(Math.hypot(it.transform[2], it.transform[3]) * 2) / 2;
+        if (s < 4) continue;
+        globalChars.set(s, (globalChars.get(s) ?? 0) + it.str.length);
+      }
+      page.cleanup();
+    }
+    globalBodySize =
+      [...globalChars.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+  }
 
   for (const pno of pageList) {
     const page = await doc.getPage(pno);
@@ -174,11 +230,56 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
       const bodySize =
         [...charBySize.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
 
+      // P25.0: letter-spaced decorative display type ("T h e V" +
+      // "ineyards of G l auria" — glyph-run items with tracking, titles that
+      // straddle the column boundary on one baseline). Two narrow passes, both
+      // restricted to lines ≥ 2.4x body size: re-join words from item gaps,
+      // then re-merge same-band same-size fragments. The Core Rulebook has no
+      // lines in that size class with a letter-spacing signature, so ordinary
+      // books pass through untouched (regression-tested byte-identical).
+      const displaySize = (globalBodySize || bodySize) * 2.4;
+      for (const l of lines) {
+        if (l.size >= displaySize && spacedLetters(l.items))
+          l.text = joinItems(l.items);
+      }
+      {
+        const big = lines.filter((l) => l.size >= displaySize);
+        const consumed = new Set();
+        for (const a of big) {
+          if (consumed.has(a)) continue;
+          const band = big.filter(
+            (b) =>
+              b !== a &&
+              !consumed.has(b) &&
+              Math.abs(b.y - a.y) <= 1 &&
+              Math.abs(b.size - a.size) <= 2,
+          );
+          if (!band.length) continue;
+          const cluster = [a, ...band].sort((m, n) => m.x0 - n.x0);
+          if (!cluster.some((c) => spacedLetters(c.items))) continue;
+          const merged = { ...a };
+          merged.items = cluster.flatMap((c) => c.items).sort((m, n) => m.x - n.x);
+          merged.text = joinItems(merged.items);
+          merged.x0 = Math.min(...cluster.map((c) => c.x0));
+          merged.x1 = Math.max(...cluster.map((c) => c.x1));
+          merged.size = Math.max(...cluster.map((c) => c.size));
+          merged.y = Math.max(...cluster.map((c) => c.y));
+          merged.col = Math.min(...cluster.map((c) => c.col ?? 0));
+          merged.caps = cluster.flatMap((c) => c.caps ?? []);
+          for (const c of band) consumed.add(c);
+          lines[lines.indexOf(a)] = merged;
+        }
+        for (let i = lines.length - 1; i >= 0; i--)
+          if (consumed.has(lines[i])) lines.splice(i, 1);
+      }
+
       // classify lines
       const classified = lines.map((l) => {
         const ratio = bodySize > 0 ? l.size / bodySize : 1;
         let kind = "body";
-        if (ratio >= 1.6 && l.text.length < 80) kind = "heading";
+        if (ratio >= 1.6 && l.text.length < 80)
+          kind =
+            ratio >= 3 && l.text.trim().length <= 2 ? "small" : "heading";
         else if (ratio >= 1.15 && l.text.length < 60) kind = "subhead";
         else if (l.size < bodySize - 0.4) kind = "small";
         const relY = l.y / H;

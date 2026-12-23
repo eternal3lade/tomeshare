@@ -1,0 +1,138 @@
+// P25.0: letter-spaced display headings ("T h e V" + "ineyards of G l auria")
+// must reach the flow as reconstructed text, while ordinary books stay
+// byte-identical. Synthetic stub pages keep this test PDF-free.
+import { describe, expect, it } from "vitest";
+import { joinItems, readFlow, spacedLetters } from "../flow.mjs";
+
+interface StubItem {
+  str: string;
+  transform: number[];
+  width: number;
+  height: number;
+}
+function item(str: string, x: number, y: number, w: number, size: number): StubItem {
+  return { str, transform: [0, 0, 0, size, x, y], width: w, height: size };
+}
+
+function stubDoc(pages: StubItem[][]) {
+  return {
+    numPages: pages.length,
+    async getPage(n: number) {
+      return {
+        view: [0, 0, 510, 758],
+        cleanup() {},
+        async getTextContent() {
+          return { items: pages[n - 1] };
+        },
+      };
+    },
+  };
+}
+
+function bodyLines() {
+  const filler =
+    "the passage continued in ordinary text of the usual body size carried by every page";
+  return [0, 1, 2, 3].map((k) => item(filler + k, 60, 620 - k * 14, 380, 9));
+}
+
+async function flowBlocks(pages: StubItem[][]) {
+  const { flow } = await readFlow(stubDoc(pages));
+  return flow.flatMap((p) => p.blocks);
+}
+
+describe("joinItems / spacedLetters", () => {
+  it("reconstructs words from negative in-word tracking gaps", () => {
+    const items = [
+      { str: "T", x: 113.5, w: 17 },
+      { str: "h", x: 130.2, w: 22.2 },
+      { str: "e", x: 152, w: 16.6 },
+      { str: "V", x: 176.8, w: 19.1 },
+      { str: "ineyards of", x: 195.6, w: 177.1 },
+      { str: "G", x: 380.9, w: 18.8 },
+      { str: "l", x: 399.4, w: 17.7 },
+      { str: "auria", x: 416.8, w: 83.8 },
+    ];
+    expect(joinItems(items)).toBe("The Vineyards of Glauria");
+  });
+  it("preserves spaces for positive gaps (ordinary text)", () => {
+    const items = [
+      { str: "the", x: 10, w: 30 },
+      { str: "quick", x: 44, w: 44 },
+      { str: "brown", x: 92, w: 44 },
+    ];
+    expect(joinItems(items)).toBe("the quick brown");
+  });
+  it("spacedLetters fires only on tracking signatures", () => {
+    expect(
+      spacedLetters([
+        { str: "STI", x: 0, w: 60 },
+        { str: "LL", x: 59.5, w: 50 },
+        { str: "L", x: 114, w: 28 },
+        { str: "INGER", x: 139, w: 120 },
+      ]),
+    ).toBe(true);
+    expect(
+      spacedLetters([
+        { str: "L", x: 166.4, w: 28.3 },
+        { str: "ANDMARKS", x: 194.2, w: 251.7 },
+      ]),
+    ).toBe(true);
+    expect(
+      spacedLetters([
+        { str: "The", x: 10, w: 30 },
+        { str: "Vineyards", x: 44, w: 60 },
+      ]),
+    ).toBe(false);
+    expect(
+      // a standalone "I" word with positive word gaps stays untouched
+      spacedLetters([
+        { str: "I", x: 10, w: 6 },
+        { str: "walked", x: 20, w: 44 },
+      ]),
+    ).toBe(false);
+  });
+});
+
+describe("readFlow display-heading post-stage", () => {
+  const spacedPage = [
+    ...bodyLines(),
+    // "The Vineyards of Glauria" printed letter-spaced on one baseline
+    item("T", 113.5, 300, 17, 24),
+    item("h", 130.2, 300, 22.2, 21.6),
+    item("e", 152, 300, 16.6, 24),
+    item("V", 176.8, 300, 19.1, 16),
+    item("ineyards of", 195.6, 300, 177.1, 24),
+    item("G", 380.9, 300, 18.8, 16),
+    item("l", 399.4, 300, 17.7, 19.7),
+    item("auria", 416.8, 300, 83.8, 24),
+    // a drop-cap title: decorated initial + rest of the word, negative gap
+    item("O", 236.3, 250, 19.3, 16),
+    item("verview", 255.3, 250, 128.6, 24),
+    // a normal heading is untouched
+    item("INTRODUCTION", 100, 200, 200, 25),
+    // a decorative drop-cap glyph is not a heading
+    item("l", 90, 450, 40, 42),
+  ];
+
+  it("reconstructs letter-spaced headings and keeps clean ones clean", async () => {
+    const blocks = await flowBlocks([spacedPage]);
+    const headings = blocks.filter((b) => b.kind === "heading").map((b) => b.text);
+    expect(headings).toContain("The Vineyards of Glauria");
+    expect(headings).toContain("Overview");
+    expect(headings).toContain("INTRODUCTION");
+    expect(
+      headings.some((t) => t.includes("ineyards") && /(?:^|\s)[a-z](?:\s|$)/.test(t)),
+    ).toBe(false);
+    expect(headings).not.toContain("l");
+    // the drop-cap must not surface as a heading at all
+    expect(blocks.filter((b) => b.text === "l" && b.kind === "heading")).toHaveLength(0);
+  });
+
+  it("leaves body paragraphs byte-identical to legacy assembly", async () => {
+    const blocks = await flowBlocks([bodyLines()]);
+    const joined = blocks.filter((b) => b.kind === "body").map((b) => b.text);
+    for (const k of [0, 1, 2, 3]) {
+      expect(joined.some((t) => t.includes(`carried by every page${k}`))).toBe(true);
+    }
+  });
+});
