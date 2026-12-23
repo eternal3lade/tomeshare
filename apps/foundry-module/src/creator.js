@@ -1,3 +1,4 @@
+import { classify,version } from "./creator-books.js";
 import { openCreatorWorkspace } from "./creator-workspace.js";
 import { reconcileSkills } from "./creator-skills.js";
 const stages = [
@@ -49,7 +50,8 @@ function describe(pack, item) {
     flags = item?.flags?.tomeshare;
   if (
     !/^[a-zA-Z0-9]{16}$/.test(id) ||
-    flags?.schemaVersion !== 1 ||
+    item.visible===false || flags?.schemaVersion !== 1 || flags.creatorAllowed===false || (flags.gmOnly===true && !game.user.isGM) ||
+ (flags.requiresBooks!=null && (!Array.isArray(flags.requiresBooks)||!flags.requiresBooks.every(x=>typeof x==='string'&&x))) ||
     ![flags.entryId, flags.bundleId, item.name].every(
       (v) => typeof v === "string" && v.trim(),
     ) ||
@@ -63,6 +65,7 @@ function describe(pack, item) {
     type: item.type,
     entry: flags.entryId,
     book: flags.bundleId,
+ hash: flags.contentHash,mapper:flags.mapperVersion,patron:flags.patron===true,requires:flags.requiresBooks??[],
     label: pack.metadata.label,
     uuid: `Compendium.${pack.collection}.Item.${id}`,
   };
@@ -77,6 +80,7 @@ export async function catalog(actor) {
         "flags.tomeshare.entryId",
         "flags.tomeshare.bundleId",
         "flags.tomeshare.schemaVersion",
+...['contentHash','mapperVersion','creatorAllowed','gmOnly','patron','requiresBooks'].map(k=>'flags.tomeshare.'+k),
       ],
     });
     if (!accessible(pack)) continue;
@@ -86,7 +90,7 @@ export async function catalog(actor) {
     }
   }
   requireOwner(actor);
-  return rows.sort((a, b) => a.name.localeCompare(b.name));
+  return classify(rows);
 }
 
 function duplicate(actor, row) {
@@ -108,9 +112,7 @@ function validate(pack, doc, row) {
     !doc.visible ||
     doc.pack !== pack.collection ||
     doc.uuid !== actual.uuid ||
-    !["id", "entry", "book", "uuid", "type", "name"].every(
-      (k) => row[k] === actual[k],
-    )
+    row.id!==actual.id || version(row)!==version(actual)
   )
     throw Error("Source changed or is unavailable. Reopen the creator.");
 }
@@ -141,6 +143,14 @@ async function applyLanguages(actor, data) {
   if (next !== null)
     await actor.update({ "system.traits.languages.custom": next });
 }
+export async function checkedSource(actor,row){
+ requireOwner(actor);
+ const pack=game.packs.get(row.collection);
+ if(!accessible(pack)||!/^[a-zA-Z0-9]{16}$/.test(row.id))throw Error('Unavailable source.');
+ const doc=await pack.getDocument(row.id);
+ if(row.requires?.length){const current=(await catalog(actor)).find(r=>r.uuid===row.uuid);if(!current||current.blocked)throw Error('Missing required book.');}
+ requireOwner(actor);validate(pack,doc,row);return doc;
+}
 const busy = new WeakSet();
 export async function applyChoice(actor, row) {
   requireOwner(actor);
@@ -148,10 +158,9 @@ export async function applyChoice(actor, row) {
   busy.add(actor);
   try {
     const pack = game.packs.get(row.collection);
-    if (!accessible(pack) || !/^[a-zA-Z0-9]{16}$/.test(row.id))
-      throw Error("Unavailable source.");
-    const doc = await pack.getDocument(row.id);
-    validate(pack, doc, row);
+    const doc=await checkedSource(actor,row);
+ const [current]=classify([{...row,requires:[]}]);
+ if(current.blocked || current.patron)throw Error(current.blocked||'Select patrons in Identity.');
     const data = doc.toObject();
     reconcileSkills(data);
     delete data._id;

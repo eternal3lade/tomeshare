@@ -1,0 +1,225 @@
+import { existsSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { FlowBlock, FlowPage } from "../flow.js";
+import { actors, __test } from "./actors.js";
+
+const FP = "c".repeat(64);
+const opts = {
+  fingerprint: FP,
+  bookTitle: "Keepers of the Elven Rings",
+  edition: "one",
+};
+
+/* All names/content below are invented for this test file; the layout
+ * patterns mirror the real Keepers flow (see PROJECT_STATUS P25.1 notes). */
+const b = (
+  kind: FlowBlock["kind"],
+  x: number,
+  y: number,
+  size: number,
+  text: string,
+): FlowBlock => ({ kind, col: 0, y, x, size, text });
+
+const body = (x: number, y: number, text: string): FlowBlock => b("body", x, y, 8, text);
+
+const page = (n: number, blocks: FlowBlock[]): FlowPage => ({
+  page: n,
+  half: 0,
+  width: 306,
+  height: 790,
+  bodySize: 8,
+  blocks,
+});
+
+const pages: FlowPage[] = [
+  // standard: heading above a social-format block; interleaved prose
+  page(30, [
+    b("heading", 79, 600, 13, "Test Hero"),
+    body(
+      79,
+      400,
+      "Medium humanoid (Elf) A biography sentence that must not reach stats. INT 14 (+2) WIS 16 (+3) CHA 12 (+1) OCCUPATION Scout, Warden ARMOUR CLASS 14 (studded leather) HIT POINTS 22 (4d8 + 4) SPEED 30 ft. An intrusion inside the block. SENSES passive Perception 12 LANGUAGES Elvish, Westron CHALLENGE 2 (450 XP) TEST TRAIT. This hero endures. ACTIONS TEST STRIKE. Melee Weapon Attack: +5 to hit, reach 5 ft., one target. Hit: 8 (1d8 + 4) slashing damage.",
+    ),
+  ]),
+  // heading is chapter chrome (a size-20 title echoes it): the index names the block
+  page(44, [
+    b("heading", 79, 700, 20, "Test Villain"),
+    b("heading", 79, 650, 13, "Test Villain"),
+    body(
+      79,
+      400,
+      "Large beast (Yeth Hound) STR DEX CON INT WIS CHA 20 (+5) 12 (+1) 18 (+4) 6 (-2) 14 (+2) 8 (-1) OCCUPATION Guardian ARMOUR CLASS 16 (natural armour) HIT POINTS 100 (15d10) S AVING THROWS Str +7 SPEED 30 ft. ACTIONS MAUL. Melee Weapon Attack: +7 to hit, one target.",
+    ),
+  ]),
+  // lead-name + orphan social row: the split heading sits in the LEFT
+  // column (no block below it); the real block starts with prose naming
+  // the NPC and lives in the right column.
+  page(57, [
+    b("heading", 79, 650, 12, "INT 18 (+4) WIS 18 (+4) CHA 20 (+5) Split Name"),
+    body(
+      323,
+      400,
+      "Split Name belongs to the royalty of the Grey Elves. OCCUPATION Ruler DISTINCTIVE FEATURES Lordly, Wary SENSES truesight 120 ft., passive Perception 20 LANGUAGES Elvish",
+    ),
+  ]),
+  page(150, [
+    b(
+      "body",
+      79,
+      400,
+      6,
+      "Test Hero 26 T Test Villain 40 T Split Name 53 Forgotten Hall 30 Nenya, the Ring of Water 20 The 21",
+    ),
+  ]),
+];
+
+describe("keepers actors", () => {
+  it("names a heading-attached social block and keeps prose out of stats", () => {
+    const es = actors(pages, opts);
+    const hero = es.find((e) => e.name === "Test Hero");
+    expect(hero).toBeDefined();
+    if (!hero || hero.kind !== "adversary") throw new Error("unreachable");
+    expect(hero.scores).toMatchObject({ int: 14, wis: 16, cha: 12 });
+    expect(hero.stats.occupation).toBe("Scout, Warden");
+    expect(hero.stats.armour_class).toMatch(/^14/);
+    expect(hero.stats.senses).toContain("passive Perception 12");
+    expect(hero.attacks[0]?.name).toBe("TEST STRIKE");
+    expect(hero.stats.challenge).toBe("2 (450 XP)");
+    expect(hero.traits[0]?.name).toBe("TEST TRAIT");
+    // prose stays in body, never inside a stats field
+    const text = JSON.stringify(hero.stats);
+    expect(text).not.toContain("biography sentence");
+    expect(text).not.toContain("intrusion");
+    expect(hero.body.map((p) => p.type)).toContain("paragraph");
+    expect(JSON.stringify(hero.body)).toContain("biography sentence");
+    expect(hero.provenance.pages[0]?.start).toBe(30);
+  });
+
+  it("rejects chapter-chrome headings and falls back to the index", () => {
+    const es = actors(pages, opts);
+    const v = es.find((e) => e.name === "Test Villain");
+    expect(v).toBeDefined();
+    if (!v || v.kind !== "adversary") throw new Error("unreachable");
+    expect(v.scores).toMatchObject({ str: 20, dex: 12, con: 18, int: 6, wis: 14, cha: 8 });
+    expect(v.stats.occupation).toBe("Guardian");
+    expect(v.stats.speed).toBe("30 ft.");
+    expect(v.stats.saving_throws).toBe("Str +7");
+    expect(v.attacks[0]?.name).toBe("MAUL");
+    // index-only locations and items never name a block
+    expect(es.some((e) => e.name.startsWith("Forgotten Hall"))).toBe(false);
+    expect(es.some((e) => e.name.includes("Nenya"))).toBe(false);
+    expect(es.some((e) => e.name === "The")).toBe(false);
+  });
+
+  it("names a lead-identified block and injects the orphan social row", () => {
+    const es = actors(pages, opts);
+    const s = es.find((e) => e.name === "Split Name");
+    expect(s).toBeDefined();
+    if (!s || s.kind !== "adversary") throw new Error("unreachable");
+    expect(s.scores).toMatchObject({ int: 18, wis: 18, cha: 20 });
+    expect(s.stats.occupation).toBe("Ruler");
+    expect(JSON.stringify(s.stats)).not.toContain("royalty");
+    expect(JSON.stringify(s.body)).toContain("royalty of the Grey Elves");
+  });
+
+  it("tags patron entries", () => {
+    const es = actors(
+      [
+        page(60, [
+          b("heading", 79, 600, 13, "Lady Galadriel"),
+          body(79, 400, "Medium humanoid (Elf) INT 20 (+5) WIS 20 (+5) CHA 20 (+5) OCCUPATION Ruler ARMOUR CLASS 15"),
+        ]),
+      ],
+      opts,
+    );
+    expect(es.map((e) => [e.name, e.tags.includes("patron")] as const)).toEqual([
+      ["Lady Galadriel", true],
+    ]);
+  });
+
+  it("trims glued prose tails and detects tracking noise", () => {
+    expect(
+      __test.trimHeadingTail(
+        "Zagruk, the Voice From Beyond on a staff topped with an owl skull for support.",
+      ),
+    ).toBe("Zagruk, the Voice From Beyond");
+    expect(__test.trimHeadingTail("Osklhûg cover the presence of the Dragon.")).toBe("Osklhûg");
+    expect(__test.trimHeadingTail("Nenya, the Ring of Water")).toBe("Nenya, the Ring of Water");
+    expect(__test.isTrackedNoise("W ay l ayers and P i l grims")).toBe(true);
+    expect(__test.isTrackedNoise("Glorfindel")).toBe(false);
+  });
+
+  it("drops unnamed blocks with a warning instead of mislabelling them", () => {
+    const orphan = page(90, [
+      body(
+        79,
+        400,
+        "Medium humanoid (Elf) INT 10 (+0) WIS 10 (+0) CHA 10 (+0) OCCUPATION Nobody ARMOUR CLASS 10",
+      ),
+    ]);
+    const es = actors([orphan, ...pages], opts);
+    const w = es.flatMap((e) => e.warnings).find((x) => x.code === "adversary.not_found");
+    expect(w?.message).toContain("p. 90");
+  });
+});
+
+describe("keepers actors against the real flow", () => {
+  const candidates = [
+    process.env.KEEPERS_FLOW,
+    "../TomeShare-workspace/P25-keepers/audit-c611fd8/flow.json",
+  ].filter((p): p is string => Boolean(p));
+  const flowPath = candidates.find((p) => existsSync(p));
+  it.skipIf(!flowPath)(
+    "names every expected figure on the real audit flow",
+    async () => {
+      const { readFile } = await import("node:fs/promises");
+      const flow = JSON.parse(
+        await readFile(flowPath as string, "utf8"),
+      ) as { flow: FlowPage[] };
+      const es = actors(flow.flow, opts);
+      const names = es.map((e) => e.name);
+      for (const want of [
+        "Celeborn",
+        "Galadriel",
+        "Glorfindel",
+        "Elladan and Elrohir",
+        "Arwen Undómiel",
+        "Morlhoss, the Dark Whisper",
+        "Zagruk, the Voice From Beyond",
+        "Daegûr, the Shadow of Death",
+        "Dorlas the Messenger",
+        "Edrain, Steward of the Dwarf House",
+      ]) expect(names).toContain(want);
+      // no degenerate names and no sentence-shaped names
+      for (const n of names) expect(n.length, `degenerate name ${n}`).toBeGreaterThan(2);
+      expect(names.some((n) => /[a-z]{4,}\s+[a-z]{4,}\s+[a-z]{4,}\s+\./.test(n))).toBe(false);
+      // patrons tagged
+      expect(es.filter((e) => e.tags.includes("patron")).length).toBeGreaterThanOrEqual(2);
+      // stat integrity: most entries carry ability scores
+      const scored = es.filter(
+        (e) => e.kind === "adversary" && Object.keys(e.scores).length >= 3,
+      ).length;
+      expect(scored).toBeGreaterThanOrEqual(Math.floor(es.length * 0.8));
+      // ALL-CAPS multi-word attack names survive intact
+      const elladan = es.find(
+        (e): e is Extract<(typeof es)[number], { kind: "adversary" }> =>
+          e.kind === "adversary" && e.name === "Elladan and Elrohir",
+      );
+      const attackNames = (elladan?.attacks ?? []).map((a) => a.name);
+      expect(attackNames).toContain("MAGIC GREAT BOW");
+      const elladanStats = (elladan as { stats: Record<string, string> }).stats;
+      expect(elladanStats["speed"]).toBe("40 ft.");
+      expect(elladanStats["saving_throws"]).toContain("Con +5");
+      expect((elladan?.traits ?? []).map((t) => t.name)).toContain("AGAINST THE UNSEEN");
+      // column-interleaved prose must not bleed into stat values
+      const celeborn = es.find((e) => e.name === "Celeborn");
+      const cstats = (celeborn as { stats: Record<string, string> }).stats;
+      expect(cstats["distinctive_features"]).toBe("Lordly, Wary");
+      const osk = es.find((e) => e.name === "Osklhûg");
+      const ostats = (osk as { stats: Record<string, string> }).stats;
+      expect(ostats["speed"]).toBe("40 ft., burrow 20 ft.");
+      expect(ostats["saving_throws"]).toBe("Str +7, Con +7");
+      expect(attackNames.some((n) => n === "IKE" || n === "BOW")).toBe(false);
+    },
+  );
+});

@@ -71,6 +71,7 @@ async function creatorIndex(input, signal){
  const index=new Map();
  for(const e of entries){
  const fields={};
+ if (e.tags?.includes('patron')) fields.patron = true;
  for(const [field,plan] of Object.entries(plans)){
  const value=field==='creatorReview' ? (plan.get(e.id) ?? plan.get(e.id+':native') ?? plan.get(e.id+':culture') ?? plan.get(e.id+':background')):plan.get(e.id);
  if(value!=null)fields[field]=value;

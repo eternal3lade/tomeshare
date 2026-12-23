@@ -56,12 +56,13 @@ it("previews the selected PDF without upload and imports that same snapshot only
   );
   const { openDialog } = await import("../apps/foundry-module/src/main.js");
   openDialog();
+  expect(dialogs[0].content).toContain('value="keepers-elven-rings">Keepers of the Elven Rings');
   const file = new File(["synthetic"], "local.pdf");
   await dialogs[0].buttons.preview.callback({
     find: (sel: string) =>
-      sel.includes("pdf") ? [{ files: [file] }] : { val: () => "audit" },
+      sel.includes("pdf") ? [{ files: [file] }] : { val: () => sel.includes("book") ? "keepers-elven-rings" : "audit" },
   });
-  expect(extractPdf).toHaveBeenCalledWith(file, expect.any(Function));
+  expect(extractPdf).toHaveBeenCalledWith(file, expect.any(Function), "keepers-elven-rings");
   expect(dialogs[1].content).toContain("Create: 2");
   expect(dialogs[1].content).toContain("Remove: 0");
   expect(item.importDocument).not.toHaveBeenCalled();

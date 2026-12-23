@@ -1,0 +1,768 @@
+/**
+ * Keepers of the Elven Rings — "Adversaries and Allies" stat-block profile
+ * (P25.1). The book prints ~42 NPC/creature blocks: a Title-Case sz13
+ * heading, a biography paragraph, then a stat block beginning with a
+ * size+type line. Two score formats appear: social-only inline triples
+ * ("INT 14 (+2) WIS 16 (+3) …") for NPCs and paired six-ability header+value
+ * lines ("STR DEX CON INT WIS CHA" / "14 (+2) 18 (+4) …") for warriors and
+ * beasts. Biography prose interleaves inside stat blocks (pp. 26, 69, 84) and
+ * must never land in scores/stats fields; it becomes the entry biography.
+ *
+ * Name resolution is a documented four-pass cascade over the real flow
+ * (audit-c611fd8):
+ *  P1 headings — nearest sz12–14 heading above the block in the same column
+ *     (rejects chapter labels and score-bearing split rows); wrapped-column
+ *     continuation: a heading ending one column (bottom, pp. x≈323) labels
+ *     the block starting the top of the next page's first column (Elladan
+ *     and Elrohir, p. 43→44), and a bottom-of-page x79 heading labels the
+ *     x323 block top above it (Glorfindel, p. 44).
+ *  P2 split social rows — the name trailing the score line of a heading
+ *     block ("INT 18 (+4) … Lord Celeborn", p. 58).
+ *  P3 index registry — pp. 147+ name the NPCs with printed page numbers
+ *     (PDF pages = printed + offset, derived from heading agreement); an
+ *     unused record whose aligned page range covers the block names it.
+ *     Also canonicalises prose-tailed glued headings ("Zagruk, the Voice
+ *     From Beyond on a staff …", p. 66).
+ *  P4 spread continuation — an unnamed block joins a column-exclusive
+ *     P1/P2-named host in the same column within one page.
+ * Unnamed blocks that fail every pass are dropped with a warning; the entry
+ * is never silently mislabelled.
+ */
+import { stableId } from "@tomeshare/core";
+import type { ContentEntry, Warning } from "@tomeshare/schema";
+import type { Flow, FlowBlock, FlowPage } from "../flow.js";
+import type { AssembleOpts } from "../lotr-core/assemble.js";
+
+const PATRONS = ["galadriel", "celeborn"];
+
+const SIZE_TYPE =
+  /\b(Tiny|Small|Medium|Large|Huge|Gargantuan)\s+([a-z][a-z]*(?:\([^)]*\))?(?:\s+[a-z][a-z ]*)?)/;
+const ABILITY_HEADER = /STR\s+DEX\s+CON(?:\s+INT(?:\s+WIS(?:\s+CHA)?)?)?/;
+const SCORE_CELL = /(\d+)\s*\(([+−-]\d+)\)/g;
+const VALUE_RUN = /^((?:\s*\d+\s*\([+−-]\d+\))+\s*)/;
+const INLINE_SCORES =
+  /(?:^|\s)(?:STR|DEX|CON|INT|WIS|CHA)\s+\d+\s*\([+−-]\d+\)(?:\s+(?:STR|DEX|CON|INT|WIS|CHA)\s+\d+\s*\([+−-]\d+\))*/g;
+const TRAIT_LEAD = /^([A-Z][A-Z'’][A-Z'’\-, ]{1,38}?)[.:]\s+(?=\S)/;
+/** An item (trait/attack) name starts a segment or follows sentence-ending
+ * punctuation; anything else — even ALL-CAPS runs inside a name — stays
+ * attached. (A plain `(?=[A-Z]…[.:]\s)` lookahead splits mid-name:
+ * "MAGIC GREAT BOW." would also split at "GREAT BOW.".) */
+const ITEM_SPLIT =
+  /(?:(?<=^)|(?<=[.!?]['"\u201d]?\s))(?=[A-Z][A-Z'’\-][A-Z'’\-, ]*?[.:]\s)/g;
+
+const VALUE_MARK = /(?:\+\d|\d+d\d+|\bft\.?\b|\bm\b|\b(?:gp|sp|cp|xp)\b|%)/;
+const BARE = (t: string): string => t.replace(/[^\p{L}\p{N}'’.-]/gu, "");
+const isLowerTok = (t: string): boolean => /^\p{Ll}/u.test(BARE(t));
+const isUpperTok = (t: string): boolean => /^\p{Lu}\p{Ll}/u.test(BARE(t));
+
+/** Split biography prose that interleaved with stat values (the right-hand
+ * text column shares extraction lines with the stat box). Values are kept
+ * as everything that is not prose: proper-noun/skill/unit tokens. A prose
+ * run starts at a lowercase token with no number/unit within two tokens
+ * ("was born in", "of his great age"), or at a comma-less Capitalised word
+ * followed by two lowercase words ("Celeborn is very tall"). Value tokens
+ * resume after a prose run (Westron… -> "Westron, telepathy 60 ft.",
+ * "Nature +16"). Parenthesised fragments and comma-separated capital lists
+ * are always value. */
+function proseSplit(seg: string): [string, string[]] {
+  const toks = seg.split(/\s+/);
+  const value: string[] = [];
+  const prose: string[] = [];
+  let run: string[] = [];
+  let depth = 0;
+  const flushRun = (): void => {
+    if (run.length) prose.push(run.join(" "));
+    run = [];
+  };
+  const isGrade = (i: number): boolean => {
+    const t = toks[i] ?? "";
+    if (VALUE_MARK.test(t)) return true;
+    if (/^\+?\d[\d,.]*$/.test(t))
+      // "N." immediately followed by a Capitalised heading is page chrome
+      return !(
+        /^\d+\.$/.test(t) &&
+        /^\p{Lu}/u.test(BARE(toks[i + 1] ?? ""))
+      );
+    return false;
+  };
+  const adjacent = (i: number): boolean =>
+    [0, 1, 2].some((k) => isGrade(i + k));
+  // conjunctions never open a stat value, even when followed by one
+  const CONNECTIVE =
+    /^(?:until|before|after|since|while|though|although|whenever)$/;
+  const proseStart = (i: number): boolean => {
+    if (depth > 0) return false;
+    const bare = BARE(toks[i] ?? "");
+    if (CONNECTIVE.test(bare)) return true;
+    // "7. THE EAST GATE" — a numbered page heading is never a value
+    if (/^\d+\.$/.test(bare) && /^\p{Lu}/u.test(BARE(toks[i + 1] ?? "")))
+      return true;
+    if (isLowerTok(toks[i] ?? ""))
+      return (
+        !adjacent(i) &&
+        (i > 0 ||
+          (isLowerTok(toks[1] ?? "") && isLowerTok(toks[2] ?? "")))
+      );
+    const prevTok = toks[i - 1] ?? "";
+    if (
+      /[,:]$/.test(prevTok) &&
+      isUpperTok(prevTok) &&
+      !/,$/.test(bare)
+    )
+      return false; // last item of a comma-separated capital list
+    if (/,$/.test(bare)) return false; // list member
+    return (
+      isUpperTok(toks[i] ?? "") &&
+      isLowerTok(toks[i + 1] ?? "") &&
+      isLowerTok(toks[i + 2] ?? "")
+    );
+  };
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i] ?? "";
+    depth = Math.max(
+      0,
+      depth - ((toks[i - 1] ?? "").match(/\)/g)?.length ?? 0),
+    );
+    depth += t.match(/\(/g)?.length ?? 0;
+    if (run.length) {
+      const resumes =
+        !proseStart(i) &&
+        (adjacent(i) ||
+          (isUpperTok(t) &&
+            !isLowerTok(toks[i + 1] ?? "") &&
+            !/,$/.test(BARE(t)) &&
+            adjacent(i + 1)));
+      if (!resumes) {
+        run.push(t);
+        continue;
+      }
+      flushRun();
+    }
+    if (proseStart(i)) {
+      flushRun();
+      run = [t];
+      continue;
+    }
+    value.push(t);
+  }
+  flushRun();
+  return [value.join(" ").trim(), prose];
+}
+
+/** ALL-CAPS stat labels; each cut ends the previous field. */
+const FIELD_LABELS: [string, string][] = [
+  ["occupation", "OCCUPATION"],
+  ["distinctive_features", "DISTINCTIVE FEATURES"],
+  ["armour_class", "ARMOUR CLASS"],
+  ["hit_points", "HIT POINTS"],
+  ["speed", "SPEED"],
+  ["saving_throws", "S ?(?:SA)?AVING THROWS"],
+  ["skills", "S ?(?:SK?ILLS|KILLS)"],
+  ["damage_vulnerabilities", "DAMAGE VULNERABILITIES"],
+  ["damage_resistances", "DAMAGE RESISTANCES"],
+  ["damage_immunities", "DAMAGE IMMUNITIES"],
+  ["condition_immunities", "CONDITION IMMUNITIES"],
+  ["senses", "SENSES"],
+  ["languages", "LANGUAGES"],
+  ["treasure", "TREASURE"],
+
+];
+const ITEM_BUCKET = new Set(["actions", "reactions", "traits"]);
+
+const clean = (s: string): string =>
+  s
+    .replace(/\u2019/g, "'")
+    .replace(/\s+/g, " ")
+    .replace(/([a-zA-ZÀ-ÿ])- ?([a-z])/g, "$1-$2")
+    .trim();
+const norm = (s: string): string =>
+  clean(s)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}'’ ]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+const tokens = (s: string): string[] =>
+  norm(s)
+    .split(" ")
+    .filter((t) => t && !["lady", "lord", "the"].includes(t));
+const entityKey = (s: string): string => tokens(s).join(" ");
+const STOP = new Set(["the", "of", "a", "an", "and", "on", "in", "at", "to", "for", "with", "his", "her", "its"]);
+/** Cut a glued prose tail off a heading name ("Zagruk, the Voice From
+ * Beyond on a staff topped with an owl skull for support." -> "Zagruk, the
+ * Voice From Beyond"; "Osklhûg cover the presence of the Dragon." ->
+ * "Osklhûg"): the name ends at the first multi-letter lowercase word that
+ * is not a function word, then trailing function words are dropped. */
+function trimHeadingTail(name: string): string {
+  const toks = name.split(" ");
+  let end = toks.length;
+  for (let i = 1; i < toks.length; i++) {
+    const t = (toks[i] ?? "").replace(/[^\p{L}]/gu, "");
+    if (t.length >= 4 && t === t.toLowerCase() && !STOP.has(t)) {
+      end = i;
+      break;
+    }
+  }
+  while (end > 2 && STOP.has((toks[end - 1] ?? "").replace(/[^\p{L}]/gu, "").toLowerCase())) end--;
+  return toks.slice(0, end).join(" ").replace(/[.,;:]+$/, "").trim();
+}
+
+type NameRecord = { name: string; page: number; page2: number };
+
+/** The book's index (pp. 147+) names every indexed NPC with printed page
+ * numbers/spans. Locations ("Lothlórien 43 – 54") carry long spans; keep
+ * only records that can address a single stat block (span ≤ 2). */
+function indexRegistry(pages: FlowPage[]): NameRecord[] {
+  const out: NameRecord[] = [];
+  for (const p of pages) {
+    if (p.page < 146) continue;
+    for (const b of p.blocks) {
+      if (b.size > 7 || b.text.length < 40) continue;
+      const re =
+        /([A-Z][A-Za-zÀ-ÿ'’Ũäëïöû][A-Za-zÀ-ÿ'’Ũäëïöû ,.\\-–—]*?)\s(\d{1,3})(?:\s*[–-]\s*(\d{1,3}))?(?=\s+[A-Z]|$)/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(b.text))) {
+        const name = clean(m[1] ?? "");
+        const page = Number(m[2]);
+        const page2 = Number(m[3] ?? m[2]);
+        if (page < 11 || page > 146 || name.length < 3) continue;
+        if (tokens(name).length === 0) continue;
+        // Locations and magic items are indexed too; they never head a stat
+        // block ("Library of Elrond, The 39", "Nenya, the Ring of Water 46").
+        if (/(?:\b(ring|sword|blade|amulet|torc|cloak| dagger|shield|helm)\b|, the$)/i.test(name))
+          continue;
+        if (
+          /^(?:the\s+)?(?:library|hall|halls|cave|caves|tower|towers|forest|woods|lake|river|vale|valley|mountains?|isle|city|citadel|bridge|gates?|haven|harbou?r|shores?|fields?|plains?|roads?|glen|waterfall|spring|pools?|orchard|garden|chambers?|steps?|stair)\b/i.test(
+            name,
+          )
+        )
+          continue;
+        if (page2 - page > 2) continue;
+        out.push({ name, page, page2 });
+      }
+    }
+  }
+  // PDF page = printed page + offset. Derive the offset as the mode of
+  // (heading page − printed page) over records whose name appears verbatim
+  // as a heading somewhere in the book.
+  const votes = new Map<number, number>();
+  const headings = pages
+    .filter((p) => p.page < 146)
+    .flatMap((p) => p.blocks.filter((b) => b.size >= 12 && b.size < 15).map((b) => ({ pg: p.page, key: entityKey(b.text) })));
+  for (const r of out)
+    for (const h of headings) {
+      const d = h.pg - r.page;
+      // The offset is the unnumbered front-matter count: non-negative and
+      // bounded; unconstrained voting lets section-title coincidences win.
+      if (d < 0 || d > 30) continue;
+      if (h.key && (h.key === entityKey(r.name) || h.key.startsWith(entityKey(r.name)) + " "))
+        votes.set(d, (votes.get(d) ?? 0) + 1);
+    }
+  const offset = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 4;
+  return out.map((r) => ({ ...r, page: r.page + offset, page2: r.page2 + offset }));
+}
+
+/** Letterspaced chapter/special-matter titles survive extraction as
+ * tracking noise ("W ay l ayers"); names never look like this. */
+export function isTrackedNoise(text: string): boolean {
+  const toks = text.split(/\s+/).filter(Boolean);
+  if (toks.length < 3) return false;
+  return toks.filter((t) => t.length === 1).length / toks.length > 0.25;
+}
+
+function isNameHeading(b: FlowBlock): boolean {
+  return (
+    (b.kind === "heading" || b.kind === "subhead") &&
+    b.size >= 12 &&
+    b.size < 15 &&
+    b.text.trim().length >= 3 &&
+    !new RegExp(INLINE_SCORES.source).test(b.text) &&
+    !isTrackedNoise(b.text) &&
+    !/S C H E M|SCHEMES AND TROUBLE|CONTENTS|INDEX|SPECIAL MATTER/.test(
+      norm(b.text).toUpperCase(),
+    )
+  );
+}
+
+/** A label that also appears ≥sz20 on the page is chapter art, not a name. */
+function isChapterLabel(name: string, p: FlowPage): boolean {
+  const key = norm(name).replace(/[^a-zà-ÿ ]/g, "");
+  return p.blocks.some(
+    (b) =>
+      b.size >= 20 &&
+      norm(b.text).replace(/[^a-zà-ÿ ]/g, "").includes(key) &&
+      key.length > 3,
+  );
+}
+
+function isStatBlock(b: FlowBlock): boolean {
+  if (b.kind === "heading" || b.kind === "subhead" || b.size > 9.5 || b.text.length < 80)
+    return false;
+  if (
+    new RegExp(INLINE_SCORES.source).test(b.text) ||
+    ABILITY_HEADER.test(b.text)
+  )
+    return true;
+  // Prose-first blocks (Lord Celeborn, p. 58) lack the size/type anchor.
+  return /OCCUPATION/.test(b.text) && /ARMOUR CLASS|HIT POINTS|DISTINCTIVE FEATURES/.test(b.text);
+}
+
+type Item = { name: string; text: string };
+type Parsed = {
+  type: string;
+  scores: Record<string, number>;
+  stats: Record<string, string>;
+  traits: Item[];
+  actions: Item[];
+  reactions: Item[];
+  prose: string[];
+};
+
+function parseScores(text: string): Record<string, number> {
+  const scores: Record<string, number> = {};
+  const inline = /(?:^|\s)(STR|DEX|CON|INT|WIS|CHA)\s+(\d+)\s*\(([+−-]\d+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = inline.exec(text))) if (m[1]) scores[m[1].toLowerCase()] = Number(m[2]);
+  const hdr = ABILITY_HEADER.exec(text);
+  if (hdr?.index !== undefined) {
+    const keys = hdr[0].trim().split(/\s+/).map((k) => k.toLowerCase());
+    const values = VALUE_RUN.exec(text.slice(hdr.index + hdr[0].length));
+    if (values?.[1]) {
+      const cells = [...values[1].matchAll(SCORE_CELL)].slice(0, keys.length);
+      cells.forEach((c, i) => {
+        const k = keys[i];
+        if (k) scores[k] = Number(c[1]);
+      });
+    }
+  }
+  return scores;
+}
+
+type Cut = {
+  /** Index just past the cut text — where the next segment begins. */
+  at: number;
+  /** Where this cut's own marker text begins (label text must not bleed
+   * into the previous field's value). Equal to `at` for anonymous cuts. */
+  from: number;
+  label: string | null;
+};
+
+function cutsFor(text: string): Cut[] {
+  const cuts: Cut[] = [];
+  const size = SIZE_TYPE.exec(text);
+  if (size?.index !== undefined)
+    cuts.push({ at: size.index + size[0].length, from: size.index, label: null });
+  for (const m of text.matchAll(INLINE_SCORES))
+    if (m.index !== undefined)
+      cuts.push({ at: m.index + m[0].length, from: m.index, label: null });
+  const hdr = ABILITY_HEADER.exec(text);
+  if (hdr?.index !== undefined) {
+    const values = VALUE_RUN.exec(text.slice(hdr.index + hdr[0].length));
+    cuts.push({
+      at: hdr.index + hdr[0].length + (values?.[1]?.length ?? 0),
+      from: hdr.index,
+      label: null,
+    });
+  }
+  for (const [key, label] of FIELD_LABELS) {
+    const re = new RegExp(`(?:^|\\s)(?:${label})\\s+`, "g");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)))
+      if (m.index !== undefined)
+        cuts.push({
+          at: m.index + m[0].length,
+          from: m.index + (/^\s/.test(m[0]) ? 1 : 0),
+          label: key,
+        });
+  }
+  const chal = /(?:^|\s)CHALLENGE\s+\d+(?:\/\d+)?(?:\s*\([^)]*\))?/.exec(text);
+  if (chal?.index !== undefined)
+    cuts.push({
+      at: chal.index + chal[0].length,
+      from: chal.index + (/^\s/.test(chal[0]) ? 1 : 0),
+      label: null,
+    });
+  for (const sec of ["ACTIONS", "REACTIONS"]) {
+    const re = new RegExp(`(?:^|\\s)${sec}\\s+`, "g");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)))
+      if (m.index !== undefined)
+        cuts.push({
+          at: m.index + m[0].length,
+          from: m.index + (/^\s/.test(m[0]) ? 1 : 0),
+          label: sec.toLowerCase(),
+        });
+  }
+  return cuts
+    .sort((a, b) => a.at - b.at)
+    .filter((c, i, arr) => i === 0 || c.at > (arr[i - 1]?.at ?? -1));
+}
+
+function parseItems(text: string): Item[] {
+  const out: Item[] = [];
+  for (const part of text.split(ITEM_SPLIT)) {
+    const lead = part.trim();
+    if (!lead) continue;
+    const m = TRAIT_LEAD.exec(lead);
+    if (m?.[1] && m.index !== undefined)
+      out.push({ name: m[1].trim(), text: lead.slice(m[0].length).trim() });
+    else {
+      const last = out[out.length - 1];
+      if (last) last.text += " " + lead;
+    }
+  }
+  return out;
+}
+
+function parseStatBlock(text: string): Parsed {
+  const out: Parsed = {
+    type: "",
+    scores: parseScores(text),
+    stats: {},
+    traits: [],
+    actions: [],
+    reactions: [],
+    prose: [],
+  };
+  const size = SIZE_TYPE.exec(text);
+  if (size?.[1] && size[2])
+    out.type = `${size[1]} ${size[2].trim()}`.replace(/\s+/g, " ").trim();
+  const challenge = /(?:^|\s)CHALLENGE\s+(\d+(?:\/\d+)?(?:\s*\([^)]*\))?)/.exec(text);
+  if (challenge?.[1]) out.stats["challenge"] = challenge[1].replace(/\s+/g, " ").trim();
+  let prev = 0;
+  let current: string | null = null;
+  const flush = (raw: string) => {
+    const seg = raw.replace(/\s+/g, " ").trim();
+    if (!seg) return;
+    if (!current) {
+      const m = TRAIT_LEAD.exec(seg);
+      if (m?.[1] && m[0].length < seg.length)
+        out.traits.push({ name: m[1].trim(), text: seg.slice(m[0].length).trim() });
+      else out.prose.push(seg);
+      return;
+    }
+    if (ITEM_BUCKET.has(current))
+      (out[current as "traits" | "actions" | "reactions"] as Item[]).push(...parseItems(seg));
+    else {
+      const [value, tails] = proseSplit(seg);
+      if (value)
+        out.stats[current] = out.stats[current]
+          ? `${out.stats[current]} ${value}`
+          : value;
+      out.prose.push(...tails);
+    }
+  };
+  for (const c of cutsFor(text)) {
+    flush(text.slice(prev, Math.max(prev, c.from)));
+    prev = c.at;
+    current = c.label;
+  }
+  flush(text.slice(prev));
+  return out;
+}
+
+type Candidate = {
+  page: number;
+  block: FlowBlock;
+  parsed?: Parsed;
+  name?: string;
+  nameSource: string;
+};
+
+export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[] {
+  const pages = Array.isArray(input) ? input : input.flow;
+  const registry = indexRegistry(pages);
+  const byPage = new Map<number, FlowPage>(pages.map((p) => [p.page, p]));
+  const blocks: Candidate[] = [];
+  for (const p of pages)
+    for (const b of p.blocks)
+      if (isStatBlock(b)) blocks.push({ page: p.page, block: b, nameSource: "" });
+
+  const canonical = (name: string, page: number): string => {
+    const base = name.replace(/^\d+\s*[:–-]?\s*/, "").trim() || name;
+    const trimmed = trimHeadingTail(base);
+    const tkey = entityKey(trimmed);
+    if (!tkey) return trimmed || name;
+    // Index records near the page are authoritative for split heads
+    // ("Edrain, Steward" -> "Edrain, Steward of the Dwarf House"), chapter-
+    // glued headings ("2977: ATTACK ON DWARFERRY Dorlas the Messenger") and
+    // prose-tailed glue ("Zagruk, the Voice From Beyond on a staff …").
+    // The more complete name wins: a heading that STARTS with the record
+    // ("Galdor of the Quill" vs index "Galdor") keeps the heading.
+    const reg = registry.find(
+      (r) =>
+        Math.abs(r.page - page) <= 2 &&
+        (tkey === entityKey(r.name) ||
+          (entityKey(r.name).startsWith(tkey) && !tkey.startsWith(entityKey(r.name))) ||
+          (!tkey.startsWith(entityKey(r.name)) && tkey.includes(entityKey(r.name)))),
+    );
+    return reg ? reg.name : trimmed;
+  };
+
+  // Split social-row names: heading blocks whose text is scores plus a name
+  // tail ("INT 18 (+4) … Lord Celeborn").
+  const splitNames: {
+    page: number;
+    y: number;
+    x: number;
+    name: string;
+    scores: Record<string, number>;
+  }[] = [];
+  for (const p of pages)
+    for (const b of p.blocks)
+      if (b.kind === "heading" && b.size >= 12 && new RegExp(INLINE_SCORES.source).test(b.text)) {
+        const tail = clean(b.text.replace(new RegExp(INLINE_SCORES.source, "g"), " "));
+        if (tail.length >= 3 && tail.length <= 60 && /^[A-Z]/.test(tail))
+          splitNames.push({
+            page: p.page,
+            y: b.y,
+            x: b.x,
+            name: canonical(tail, p.page),
+            scores: parseScores(b.text),
+          });
+      }
+
+  const used = new Set<string>();
+  const claim = (name: string, extra: string | null = null): boolean => {
+    const keys = [entityKey(name), ...(extra ? [entityKey(extra)] : [])];
+    if (keys.some((k) => k === "" || STOP.has(k))) return false;
+    if (keys.some((k) => used.has(k) || !k)) return false;
+    keys.forEach((k) => used.add(k));
+    return true;
+  };
+  const headingAbove = (p: FlowPage, c: Candidate, minY: number): FlowBlock[] =>
+    p.blocks
+      .filter(
+        (h) =>
+          Math.abs(h.x - c.block.x) < 60 &&
+          isNameHeading(h) &&
+          h.y > minY &&
+          !p.blocks.some(
+            (s) => isStatBlock(s) && Math.abs(s.x - c.block.x) < 60 && s.y < h.y && s.y > minY,
+          ),
+      )
+      .sort((a, b) => a.y - b.y);
+
+  const resolveP1 = (c: Candidate): { name: string; source: string } | null => {
+    // Standard: nearest heading above in the same column, same page, then
+    // previous page (top-of-page blocks only).
+    for (const [pg] of [
+      [c.page, c.block.y] as const,
+      [c.page - 1, 550] as const,
+    ]) {
+      const p = byPage.get(pg);
+      if (!p) continue;
+      if (pg < c.page && c.block.y < 550) continue;
+      for (const h of headingAbove(p, c, pg === c.page ? c.block.y : 550)) {
+        const raw = clean(h.text);
+        if (isChapterLabel(raw, p) || /^[a-z]/.test(raw)) continue;
+        const name = canonical(raw, pg);
+        if (!name || tokens(name).length === 0 || STOP.has(name.toLowerCase())) continue;
+        if (!registry.some((r) => entityKey(r.name) === entityKey(name))) {
+          const covering = [
+            ...new Map(
+              registry
+                .filter(
+                  (r) =>
+                    r.page - 1 <= c.page && r.page2 + 1 >= c.page && !used.has(entityKey(r.name)),
+                )
+                .map((r) => [entityKey(r.name), r] as const),
+            ).values(),
+          ];
+          if (covering.length === 1 && covering[0]) {
+            const rec = covering[0];
+            if (claim(rec.name)) return { name: rec.name, source: "index" };
+          }
+        }
+        if (claim(name, raw)) return { name, source: "heading" };
+      }
+    }
+    // Wrapped-column continuation, part 1: a block at the top of a page is
+    // labelled by the last heading ending the same column on the previous
+    // page (Elladan and Elrohir p. 43→44; Lady Galadriel p. 58→59).
+    if (c.block.y >= 550) {
+      const p = byPage.get(c.page - 1);
+      if (p)
+        for (const h of [...p.blocks]
+          .filter(
+            (h) =>
+              isNameHeading(h) &&
+              h.y < 560 &&
+              !p.blocks.some((s) => isStatBlock(s) && Math.abs(s.x - h.x) < 60 && s.y < h.y),
+          )
+          .sort(
+            (a, b) =>
+              Math.abs(a.x - c.block.x) - Math.abs(b.x - c.block.x) || b.y - a.y,
+          )) {
+          const raw = clean(h.text);
+          if (isChapterLabel(raw, p) || /^[a-z]/.test(raw)) continue;
+          const name = canonical(raw, c.page - 1);
+          if (claim(name, raw)) return { name, source: "heading-wrap" };
+        }
+    }
+    // Wrapped-column continuation, part 2: block at the top of a page's
+    // second column is labelled by a heading at the bottom of page N's
+    // first column (Glorfindel spread, p. 44).
+    if (c.block.x >= 260 && c.block.y >= 550) {
+      const p = byPage.get(c.page);
+      if (p)
+        for (const h of [...p.blocks]
+          .filter((h) => h.x < 200 && isNameHeading(h) && h.y < 300)
+          .sort((a, b) => b.y - a.y)) {
+          if (p.blocks.some((s) => isStatBlock(s) && s.x < 200 && s.y < h.y)) continue;
+          const raw = clean(h.text);
+          if (isChapterLabel(raw, p) || /^[a-z]/.test(raw)) continue;
+          const name = canonical(raw, c.page);
+          if (claim(name, raw)) return { name, source: "heading-wrap" };
+        }
+    }
+    return null;
+  };
+
+  const resolveP2 = (c: Candidate): { name: string; source: string } | null => {
+    for (const s of splitNames)
+      if (
+        Math.abs(s.page - c.page) <= 1 &&
+        Math.abs(s.x - c.block.x) < 60 &&
+        s.y >= c.block.y
+      ) {
+        const name = canonical(s.name, s.page);
+        if (claim(name, s.name)) return { name, source: "split-heading" };
+      }
+    return null;
+  };
+
+  const resolveLead = (c: Candidate): { name: string; source: string } | null => {
+    const head = c.block.text.split(/\s+/).slice(0, 10).join(" ").toLowerCase();
+    const rec = registry.find(
+      (r) =>
+        r.page - 1 <= c.page &&
+        r.page2 + 1 >= c.page &&
+        !used.has(entityKey(r.name)) &&
+        entityKey(r.name).length > 2 &&
+        head.includes(entityKey(r.name) + " "),
+    );
+    if (rec && claim(rec.name)) return { name: rec.name, source: "lead-name" };
+    return null;
+  };
+
+  const resolveP3 = (c: Candidate): { name: string; source: string } | null => {
+    const covering = registry.filter(
+      (r) => r.page - 1 <= c.page && r.page2 + 1 >= c.page,
+    );
+    const free = [...new Map(covering.filter((r) => !used.has(entityKey(r.name))).map((r) => [entityKey(r.name), r] as const)).values()];
+    if (free.length === 1 && free[0]) {
+      claim(free[0].name);
+      return { name: free[0].name, source: "index" };
+    }
+    return null;
+  };
+
+  for (const pass of [resolveP2, resolveLead, resolveP1, resolveP1, resolveP3])
+    for (const c of blocks)
+      if (!c.name && (c.parsed ??= parseStatBlock(c.block.text))) {
+        const r = pass(c);
+        if (r) {
+          c.name = r.name;
+          c.nameSource = r.source;
+        }
+      }
+
+  // P4: spread continuation — chain into a column-exclusive named host.
+  for (const c of blocks.filter((x) => !x.name)) {
+    const sameCol = blocks.filter(
+      (x) => x.name && x.parsed && Math.abs(x.block.x - c.block.x) < 60 && Math.abs(x.page - c.page) <= 1,
+    );
+    const hosts = sameCol.filter(
+      (x) =>
+        !sameCol.some(
+          (y) => y !== x && Math.abs(y.page - x.page) <= 1 && !y.nameSource.startsWith("merged"),
+        ),
+    );
+    hosts.sort((a, b) => Math.abs(a.page - c.page) - Math.abs(b.page - c.page));
+    const host = hosts[0];
+    const hp = host?.parsed;
+    const cp = c.parsed;
+    if (!host?.name || !hp || !cp || host.nameSource === "index") continue;
+    for (const [k, v] of Object.entries(cp.scores)) hp.scores[k] ??= v;
+    for (const [k, v] of Object.entries(cp.stats)) hp.stats[k] ??= v;
+    hp.traits.push(...cp.traits);
+    hp.actions.push(...cp.actions);
+    hp.reactions.push(...cp.reactions);
+    c.name = host.name;
+    c.nameSource = "merged:" + host.name;
+  }
+
+  // Orphan split social rows (e.g. Lord Celeborn's INT/WIS/CHA line, whose
+  // real block sits in the next column): inject scores into that entry.
+  const orphans = splitNames.filter(
+    (s) =>
+      !blocks.some(
+        (b) =>
+          b.nameSource === "split-heading" &&
+          b.name !== undefined &&
+          entityKey(b.name) === entityKey(s.name),
+      ),
+  );
+
+  const entries: ContentEntry[] = [];
+  for (const c of blocks) {
+    if (!c.name || !c.parsed || c.nameSource.startsWith("merged:")) continue;
+    const norm0 = c.name.toLowerCase();
+    const tags = ["adversary", "keepers-elven-rings"];
+    if (PATRONS.some((p) => norm0.includes(p))) tags.push("patron");
+    const parsed = c.parsed;
+    for (const s of orphans)
+      if (entityKey(s.name) === entityKey(c.name))
+        for (const [k, v] of Object.entries(s.scores)) parsed.scores[k] ??= v;
+    const warnings: Warning[] = [];
+    if (Object.keys(parsed.scores).length < 3)
+      warnings.push({
+        code: "adversary.incomplete_scores",
+        message: `Stat block on p.${c.page} x${Math.round(c.block.x)} yielded fewer than three ability scores.`,
+        page: c.page,
+      });
+    entries.push({
+      id: stableId(o.fingerprint, "adversary", c.name),
+      kind: "adversary",
+      name: c.name,
+      body: parsed.prose.length
+        ? parsed.prose.map((text) => ({ type: "paragraph" as const, text }))
+        : [],
+      scores: parsed.scores,
+      stats: parsed.stats,
+      traits: parsed.traits.map((t) => ({
+        name: t.name,
+        body: [{ type: "paragraph" as const, text: t.text }],
+        warnings: [],
+      })),
+      attacks: parsed.actions.map((a) => ({
+        name: a.name,
+        body: [{ type: "paragraph" as const, text: a.text }],
+      })),
+      activities: [],
+      reactions: parsed.reactions.map((a) => ({
+        name: a.name,
+        body: [{ type: "paragraph" as const, text: a.text }],
+        warnings: [],
+      })),
+      tags,
+      provenance: {
+        book: { fingerprint: o.fingerprint, title: o.bookTitle, edition: o.edition },
+        pages: [{ start: c.page }],
+        sectionPath: ["Adversaries and Allies", c.name],
+      },
+      warnings,
+    } as unknown as ContentEntry);
+  }
+  const dropped = blocks.filter((c) => !c.name || c.nameSource.startsWith("merged:"));
+  if (dropped.length) {
+    const w: Warning = {
+      code: "adversary.not_found",
+      message: `${dropped.length} stat block(s) could not be assigned a name and were dropped (p. ${dropped.map((d) => d.page).join(", ")}).`,
+    };
+    entries[entries.length - 1]?.warnings.push(w);
+  }
+  return entries;
+}
+/** @internal test seam */
+export const __test = { indexRegistry, trimHeadingTail, isTrackedNoise };

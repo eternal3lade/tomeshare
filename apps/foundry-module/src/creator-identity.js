@@ -1,6 +1,13 @@
 import { escapeHtml } from "@tomeshare/foundry-adapter";
 
-export function identityHtml(actor, identity = {}) {
+export function identityHtml(actor, identity = {}, patrons = []) {
+  const selected = identity.patron ?? actor?.flags?.tomeshare?.patron ?? "";
+  const choices = patrons.filter(p => p.patron && p.uuid);
+  const picker = choices.length || selected ? `<label>Patron <select data-identity="patron">
+    <option value="">None</option>
+    ${selected && !choices.some(p => p.uuid === selected) ? '<option selected disabled>Source unavailable</option>' : ''}
+    ${choices.map(p => `<option value="${escapeHtml(p.uuid)}"${p.uuid === selected ? ' selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+  </select></label>` : "";
   const name = String(identity.name ?? actor?.name ?? "");
   const portrait = String(identity.portrait ?? actor?.img ?? "");
   const token = String(identity.token ?? actor?.prototypeToken?.texture?.src ?? "");
@@ -9,6 +16,7 @@ export function identityHtml(actor, identity = {}) {
   const narrative = String(identity.narrative ?? actor?.system?.details?.narrative ?? "");
 
   return `<div class="ts22-identity">
+  ${picker}
   <label>Name <input type="text" data-identity="name" value="${escapeHtml(name)}"/></label>
   <label>Portrait <input type="text" data-identity="portrait" value="${escapeHtml(portrait)}"/> <button type="button" data-image="portrait">Browse…</button></label>
   <label>Token <input type="text" data-identity="token" value="${escapeHtml(token)}"/> <button type="button" data-image="token">Browse…</button></label>
@@ -18,7 +26,7 @@ export function identityHtml(actor, identity = {}) {
 </div>`;
 }
 
-export function identityPatch(actor, identity = {}) {
+export function identityPatch(actor, identity = {}, patrons = []) {
   if (!actor) return {};
   const patch = {};
   
@@ -84,6 +92,13 @@ export function identityPatch(actor, identity = {}) {
     }
   }
 
+  if (Object.hasOwn(identity, "patron")) {
+    const next = identity.patron || null;
+    if (next && !patrons.some(p => p.patron && p.uuid === next))
+      throw new Error("Patron unavailable. Choose an approved patron or clear the selection.");
+    if (next !== (actor?.flags?.tomeshare?.patron ?? null))
+      patch["flags.tomeshare.patron"] = next;
+  }
   return patch;
 }
 

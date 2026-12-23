@@ -6,6 +6,8 @@
  *   tomeshare extract  --pdf <book.pdf> --flow <flow.json> --out <dir>
  *                      --book lotr-core --edition one --profile-data <json>
  *                      [--chunk-size N] [--synthetic-tables N] [--inventory <inv>]
+ *   tomeshare extract  --book keepers-elven-rings --edition one --pdf <book.pdf>
+ *                      --flow <flow.json> --out <dir> [--chunk-size N] [--inventory <inv>]
  *   tomeshare validate <bundle.json|manifest.json|dir> [--inventory <inv>]
  *
  * Checks before doing work: edition is known for the book, the output
@@ -66,7 +68,6 @@ import {
 
 /* ------------------------------- utilities -------------------------------- */
 
-const PROFILE_VERSION = "lotr-core-p10-1";
 const MAPPER_VERSION = "dnd5e-p07-1";
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 
@@ -143,8 +144,15 @@ function count(
   return n;
 }
 
-const KNOWN_BOOKS: Record<string, { editions: string[] }> = {
-  "lotr-core": { editions: ["one"] },
+const KNOWN_BOOKS: Record<
+  string,
+  { editions: string[]; profileVersion: string }
+> = {
+  "lotr-core": { editions: ["one"], profileVersion: "lotr-core-p10-1" },
+  "keepers-elven-rings": {
+    editions: ["one"],
+    profileVersion: "keepers-elven-rings-p25-1",
+  },
 };
 
 /* -------------------------------- inspect --------------------------------- */
@@ -196,23 +204,13 @@ type ProfileData = {
   crafts?: string[];
 };
 
-async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
-  const t0 = performance.now();
-  const { out } = checkCommon(opts);
-  const book = String(opts.book);
-  const edition = String(opts.edition);
-  const flowPath = String(opts.flow ?? "");
-  const pdfPath = String(opts.pdf ?? "");
-  const pdPath = String(opts["profile-data"] ?? "");
-  if (!flowPath || !pdfPath) fail("extract requires --flow and --pdf");
-  const pd: ProfileData = pdPath
-    ? JSON.parse(readFileSync(pdPath, "utf8"))
-    : fail(
-        `extract --book ${book} requires --profile-data <json> (book knowledge stays out of the repository)`,
-      );
-  const fingerprint = await sha256File(pdfPath);
-  const flow = readFlow(flowPath, fingerprint);
-
+function assembleCore(
+  flow: FlowPage[],
+  fingerprint: string,
+  edition: string,
+  pd: ProfileData,
+  opts: Opts,
+) {
   const o = { fingerprint, bookTitle: pd.bookTitle, edition };
   const virtues = extractCommonVirtues(flow, fingerprint, {
     sections: LOTR_VIRTUE_SECTIONS,
@@ -284,6 +282,44 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
   // Canonical links require final, collision-resolved IDs.
   entries.push(...extractReferenceTables({ flow }, o));
   entries.push(...extractReferenceJournals(flow, o, entries));
+  return { entries, profileWarnings };
+}
+
+async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
+  const t0 = performance.now();
+  const { out } = checkCommon(opts);
+  const book = String(opts.book);
+  const edition = String(opts.edition);
+  const flowPath = String(opts.flow ?? "");
+  const pdfPath = String(opts.pdf ?? "");
+  const pdPath = String(opts["profile-data"] ?? "");
+  if (!flowPath || !pdfPath) fail("extract requires --flow and --pdf");
+  if (book === "lotr-core" && !pdPath)
+    fail(
+      `extract --book ${book} requires --profile-data <json> (book knowledge stays out of the repository)`,
+    );
+  const fingerprint = await sha256File(pdfPath);
+  const flow = readFlow(flowPath, fingerprint);
+  const profileVersion = KNOWN_BOOKS[book]!.profileVersion;
+  let bookTitle: string;
+  let entries: ContentEntry[];
+  let profileWarnings: { code: string }[] = [];
+  if (book === "keepers-elven-rings") {
+    // Keepers already resolves IDs and emits references. Only transport is shared.
+    const { assembleKeepers } = await import("@tomeshare/profiles");
+    bookTitle = "Keepers of the Elven Rings";
+    entries = assembleKeepers(flow, { fingerprint, bookTitle, edition });
+  } else {
+    const pd: ProfileData = JSON.parse(readFileSync(pdPath, "utf8"));
+    bookTitle = pd.bookTitle;
+    ({ entries, profileWarnings } = assembleCore(
+      flow,
+      fingerprint,
+      edition,
+      pd,
+      opts,
+    ));
+  }
   if (new Set(entries.map((e) => e.id)).size !== entries.length)
     fail("reference identity collision");
   for (const e of entries) {
@@ -352,7 +388,7 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
       schemaVersion: 1,
       bundleId: cid,
       generatedAt: new Date().toISOString(),
-      book: { fingerprint, title: pd.bookTitle, edition },
+      book: { fingerprint, title: bookTitle, edition },
       entries: ids.map((id) => byId.get(id)!),
     };
     const file = join(runDir, "chunks", `chunk-${cid}.json`);
@@ -367,8 +403,8 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
   const manifest = {
     manifestVersion: 1,
     libraryKey: libKey,
-    book: { fingerprint, title: pd.bookTitle, edition },
-    profileVersion: PROFILE_VERSION,
+    book: { fingerprint, title: bookTitle, edition },
+    profileVersion,
     schemaVersion: 1,
     mapperVersion: MAPPER_VERSION,
     generatedAt: new Date().toISOString(),
@@ -398,7 +434,7 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
     book,
     edition,
     fingerprint: fingerprint.slice(0, 12) + "…",
-    profileVersion: PROFILE_VERSION,
+    profileVersion,
     libraryKey: libKey,
     chunks: manifestChunks.length,
     entries: sortedIds.length,
@@ -565,6 +601,8 @@ const HELP = `usage:
   tomeshare extract --book lotr-core --edition one --pdf <book.pdf> --flow <flow.json>
                     --out <dir> --profile-data <json> [--chunk-size 24]
                     [--synthetic-tables N] [--inventory <inv.json>]
+  tomeshare extract --book keepers-elven-rings --edition one --pdf <book.pdf>
+                    --flow <flow.json> --out <dir> [--chunk-size 24] [--inventory <inv.json>]
   tomeshare validate <bundle.json|manifest.json|dir> [--inventory <inv.json>]`;
 
 const [cmd, ...rest] = process.argv.slice(2);

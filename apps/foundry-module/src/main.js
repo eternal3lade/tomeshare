@@ -1,3 +1,4 @@
+import { BOOKS } from "./books.js";
 import { privateOwnership } from "./references.js";
 import { streamImport } from "./stream.js";
 import { localInput, openInput } from "./input.js";
@@ -125,7 +126,7 @@ export function openDialog() {
       title: "TomeShare — Import a book",
       content: `<form>
   <label><strong>1 · Choose a supported book</strong>
-  <select name="book" style="width:100%;margin:6px 0 14px"><option value="core">The Lord of the Rings Roleplaying — Core Rulebook</option></select></label>
+  <select name="book" style="width:100%;margin:6px 0 14px">${BOOKS.map(({ id, label, title }) => `<option value="${id}">${escapeHtml(label ?? title)}</option>`).join("")}</select></label>
   <label><strong>2 · Browse this computer</strong>
   <input type="file" name="pdf" accept=".pdf,application/pdf" style="display:block;width:100%;margin:8px 0"></label>
   <p>The PDF stays on this computer. Review the results before sending any extracted records to your world.</p>
@@ -152,6 +153,7 @@ async function previewPdf(html) {
     notify("Choose a local PDF first.", "warn");
     return openDialog();
   }
+  const book = html.find('[name="book"]').val();
   const packId = html.find('[name="pack"]').val().trim();
   const status = document.createElement("aside");
   status.setAttribute("role", "status");
@@ -165,7 +167,7 @@ async function previewPdf(html) {
   reading = true;
   try {
     const { extractPdf } = await import("./pdf.js");
-    const input = await localInput(await extractPdf(pdf, progress));
+    const input = await localInput(await extractPdf(pdf, progress, book));
     progress("Checking destinations…");
     const result = await runImport(input, packId, {
       dryRun: true,
@@ -176,7 +178,7 @@ async function previewPdf(html) {
   } catch (error) {
     new Dialog({
       title: "TomeShare — Cannot read PDF",
-      content: `<p>No changes made. Choose the supported, unlocked Core Rulebook PDF.</p><p>${escapeHtml(String(error.message))}</p>`,
+      content: `<p>No changes made. Choose an unlocked PDF matching the selected book.</p><p>${escapeHtml(String(error.message))}</p>`,
       buttons: {
         retry: { label: "Choose again", callback: () => openDialog() },
         close: { label: "Close" },

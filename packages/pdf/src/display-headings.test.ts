@@ -136,3 +136,36 @@ describe("readFlow display-heading post-stage", () => {
     }
   });
 });
+
+it("splits mixed-size rows across a missed gutter in either direction", async () => {
+  const blocks = await flowBlocks([[
+    ...bodyLines().map((i, k) => item(i.str, 60, 620 - k * 14, 380, 8)),
+    item("ABC 12", 80, 300, 60, 8),
+    item("DEF 14", 170, 300, 60, 8),
+    item("Right Name", 280, 298, 80, 13),
+    item("Left Name", 60, 200, 80, 13),
+    item("other prose", 280, 200, 90, 8),
+  ]]);
+  expect(blocks.filter((b) => b.kind === "heading").map((b) => b.text))
+    .toEqual(["Right Name", "Left Name"]);
+  expect(blocks.map((b) => b.text)).toEqual(expect.arrayContaining(["ABC 12 DEF 14", "other prose"]));
+});
+
+it("keeps independent display columns and two-letter headings", async () => {
+  const columns = Array.from({ length: 20 }, (_, k) => [
+    item(`left body line ${k}`, 50, 650 - k * 12, 120, 9),
+    item(`right body line ${k}`, 330, 650 - k * 12, 120, 9),
+  ]).flat();
+  const blocks = await flowBlocks([[
+    ...columns,
+    item("N", 50, 300, 20, 24), item("orth", 69, 300, 65, 24),
+    item("South", 330, 300, 80, 24), item("IV", 60, 200, 35, 32),
+  ]]);
+  expect(blocks.filter((b) => b.kind === "heading").map((b) => b.text))
+    .toEqual(["North", "IV", "South"]);
+});
+
+it("joins tracked subheads below display size", async () => {
+  const blocks = await flowBlocks([[...bodyLines(), item("S", 60, 230, 9, 12), item("hore", 68.8, 230, 30, 12)]]);
+  expect(blocks.some((b) => b.text === "Shore")).toBe(true);
+});

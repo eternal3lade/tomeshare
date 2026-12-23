@@ -230,6 +230,33 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
       const bodySize =
         [...charBySize.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
 
+      // A missed gutter can put a title and unrelated prose on one row.
+      // Split only at a wide gap with a strong size step, or between
+      // distant display runs. Rebuild geometry and caps from each side.
+      const displaySize = (globalBodySize || bodySize) * 2.4;
+      for (let n = lines.length - 1; n >= 0; n--) {
+        const line = lines[n];
+        if (line.size < bodySize * 1.15) continue;
+        if (line.size < bodySize * 1.5 && !spacedLetters(line.items)) continue;
+        const parts = [[]];
+        for (const i of line.items) {
+          const prev = parts.at(-1).at(-1);
+          if (prev) {
+            const gap = i.x - prev.x - prev.w;
+            const high = Math.max(prev.size, i.size);
+            const low = Math.min(prev.size, i.size);
+            if ((gap > 2 * high && high >= 1.4 * low) ||
+                (gap > high * 0.6 && low >= displaySize)) parts.push([]);
+          }
+          parts.at(-1).push(i);
+        }
+        if (parts.length > 1) {
+          const rebuilt = parts.flatMap((part) => lineGroups(part, 3));
+          for (const l of rebuilt) l.col = line.col;
+          lines.splice(n, 1, ...rebuilt);
+        }
+      }
+
       // P25.0: letter-spaced decorative display type ("T h e V" +
       // "ineyards of G l auria" — glyph-run items with tracking, titles that
       // straddle the column boundary on one baseline). Two narrow passes, both
@@ -237,9 +264,8 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
       // then re-merge same-band same-size fragments. The Core Rulebook has no
       // lines in that size class with a letter-spacing signature, so ordinary
       // books pass through untouched (regression-tested byte-identical).
-      const displaySize = (globalBodySize || bodySize) * 2.4;
       for (const l of lines) {
-        if (l.size >= displaySize && spacedLetters(l.items))
+        if (l.size >= bodySize * 1.15 && spacedLetters(l.items))
           l.text = joinItems(l.items);
       }
       {
@@ -249,7 +275,8 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
           if (consumed.has(a)) continue;
           const band = big.filter(
             (b) =>
-              b !== a &&
+              b.col !== a.col &&
+              Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1) <= a.size * 0.6 &&
               !consumed.has(b) &&
               Math.abs(b.y - a.y) <= 1 &&
               Math.abs(b.size - a.size) <= 2,
@@ -279,7 +306,7 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
         let kind = "body";
         if (ratio >= 1.6 && l.text.length < 80)
           kind =
-            ratio >= 3 && l.text.trim().length <= 2 ? "small" : "heading";
+            ratio >= 3 && [...l.text.trim()].length === 1 ? "small" : "heading";
         else if (ratio >= 1.15 && l.text.length < 60) kind = "subhead";
         else if (l.size < bodySize - 0.4) kind = "small";
         const relY = l.y / H;

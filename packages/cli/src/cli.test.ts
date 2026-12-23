@@ -6,6 +6,7 @@
  * so the only nondeterminism is generated timestamps — proven away by
  * diffing two runs after stripping `generatedAt`.
  */
+import { libraryKey } from "@tomeshare/core";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -19,7 +20,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { syntheticTables } from "@tomeshare/profiles";
+import { vi, afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const CLI = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -223,6 +225,78 @@ describe("tomeshare CLI (P10)", () => {
     "--out",
     root,
   ];
+  it("extracts Keepers without profile data and preserves assembled IDs", async () => {
+    const book = "keepers-elven-rings";
+    const edition = "one";
+    const fingerprint = createHash("sha256")
+      .update(readFileSync(pdf))
+      .digest("hex");
+    const title = "Keepers of the Elven Rings";
+    const options = { fingerprint, bookTitle: title, edition };
+    // Use synthetic entries at the profile boundary: the real assembler
+    // requires book-specific landmarks and all content families.
+    const entries = syntheticTables(options, 2);
+    entries.forEach((entry, i) => {
+      entry.id = String(i + 1).repeat(entry.id.length);
+    });
+    const assembleKeepers = vi.fn(() => structuredClone(entries));
+    vi.doMock("@tomeshare/profiles", async (original) => ({
+      ...(await original<typeof import("@tomeshare/profiles")>()),
+      assembleKeepers,
+    }));
+    const argv = process.argv;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      process.argv = [
+        process.execPath,
+        CLI,
+        "extract",
+        "--book",
+        book,
+        "--edition",
+        edition,
+        "--pdf",
+        pdf,
+        "--flow",
+        flowPath,
+        "--out",
+        root,
+        "--chunk-size",
+        "1",
+      ];
+      await import("./main.js");
+      expect(assembleKeepers).toHaveBeenCalledWith(syntheticFlow(), options);
+      const result = JSON.parse(log.mock.calls[0]![0]);
+      expect(result).toMatchObject({
+        book,
+        edition,
+        libraryKey: libraryKey(fingerprint, book, edition),
+      });
+      expect(result.profileVersion).toContain(book);
+      expect(readJson(join(result.runDir, "manifest.json"))).toMatchObject({
+        book: { fingerprint, title, edition },
+        profileVersion: result.profileVersion,
+        chunks: entries.map(({ id }) => ({ entries: [id] })),
+      });
+      expect(JSON.parse(runCli(["validate", result.runDir]))).toMatchObject({
+        ok: true,
+        entries: 2,
+        chunks: 2,
+      });
+    } finally {
+      process.argv = argv;
+      log.mockRestore();
+      vi.doUnmock("@tomeshare/profiles");
+    }
+  });
+  it("limits Keepers to edition one", () => {
+    expect(
+      runCli(
+        ["extract", "--book", "keepers-elven-rings", "--edition", "two"],
+        true,
+      ),
+    ).toContain("not known");
+  });
   it("rejects unrelated or unbound flows", () => {
     for (const fingerprint of [FINGERPRINT, undefined]) {
       const wrong = join(root, "wrong.json");
