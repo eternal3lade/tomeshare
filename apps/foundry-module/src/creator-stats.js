@@ -235,9 +235,15 @@ export function scoreModel(actor, state) {
 
   const html = `<div class="tabs">${tabsHtml}</div><div class="note">${noteText}</div>${rowsHtml}`;
 
+  let valid = true;
+  try {
+    validateScores(state ?? initialScores(actor));
+  } catch {
+    valid = false;
+  }
   return {
     html,
-    valid: true,
+    valid,
     values,
     locked: false,
   };

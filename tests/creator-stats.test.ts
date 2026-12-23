@@ -268,6 +268,10 @@ it("implements P22 inline score methods (initialScores, scoreModel, changeScores
 
   const pointModel = scoreModel(actor, pointState);
   expect(pointModel.html).toContain("Point buy");
+  for (const fourth of [8, 9]) {
+    const state = { ...pointState, values: [15, 15, 15, fourth, 8, 8] };
+    expect(scoreModel(actor, state).valid).toBe(fourth === 8);
+  }
 
   const res = await applyScores(actor, pointState);
   expect(res).toBe(true);
