@@ -1,5 +1,10 @@
 # Project Status
 
+## P23 — Level-one accuracy audit (December 23, 2026)
+
+- `tomeshare-dev`, Foundry 14.371 / dnd5e 6.1.2. Bardings + A Patient Hunter, standard array → 16/14/13/12/10/9. Captain and Champion references passed: HP 11, AC 17 and 18 respectively (Defence), battle axe +5 / 1d8+3, bow +4 / 1d6+2. Checked languages, skills, tool, saves, starting features, equipped gear, quantities and 20 sp. Hard reload, reopen and repeat Finish left the audited fields and item IDs unchanged.
+- Fixed missing calling choices and stale skill mappings on new Creator copies, not existing sheets or compendia. Treasure Hunter live check: four primary choices plus two separate Expertise picks (Athletics and Insight). All probe actors removed. Evidence and repeatable drivers: `../TomeShare-workspace/P23/` (`reference.py`, `verify.py`, `hunter.py`, `installed.py`). Scope: starting advancement, not higher-level progression.
+
 ## P22.1 — Draft and advancement investigation
 
 P22.0 design approved. `creator-draft.js` is isolated, in memory only, and not registered. `plan` orders partial choices for review, not direct writes. Confirm dependency losses before replacing a draft. Do not serialize the sheet snapshot. Persistence and UI integration remain pending.

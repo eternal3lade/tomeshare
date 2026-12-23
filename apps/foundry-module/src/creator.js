@@ -1,4 +1,5 @@
 import { openCreatorWorkspace } from "./creator-workspace.js";
+import { reconcileSkills } from "./creator-skills.js";
 const stages = [
   [
     "Callings",
@@ -152,6 +153,7 @@ export async function applyChoice(actor, row) {
     const doc = await pack.getDocument(row.id);
     validate(pack, doc, row);
     const data = doc.toObject();
+    reconcileSkills(data);
     delete data._id;
     delete data.folder;
     delete data.ownership;
