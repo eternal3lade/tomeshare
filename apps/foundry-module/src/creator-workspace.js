@@ -129,6 +129,7 @@ function workspaceClass() {
           step: STEP_IDS[0],
           selected: {},
           docs: {},
+          openDocs: new Set(),
           scores: null,
           committed: false,
           feats: [],
@@ -282,11 +283,6 @@ function workspaceClass() {
           this.#image(button.dataset.image),
         ),
       );
-      for (const [key, value] of Object.entries(this.state.docs)) {
-        if (value !== true) continue;
-        const slot = el.querySelector(`[data-doc="${key}"] .doc-body`);
-        if (slot) await this.#loadDoc(key, slot);
-      }
       const focus = this.state.focus;
       if (focus) {
         this.state.focus = "";
@@ -444,7 +440,7 @@ function workspaceClass() {
         .map((r) => {
           const dkey = `${step}:${r.uuid}`;
           const src = this.#sourceLabel(r);
-          return `<article class="card${s.selected[step]?.uuid === r.uuid ? " picked" : ""}" data-card="${step}" data-name="${esc(r.name)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}">${s.selected[step]?.uuid === r.uuid ? "Selected" : "Choose"}</button></header><details data-action="reviewDoc" data-doc="${esc(dkey)}" ${s.docs[dkey] ? "open" : ""}><summary>Full entry</summary><div class="doc-body">${s.docs[dkey] && typeof s.docs[dkey] === "string" ? s.docs[dkey] : '<p class="hint">Loading…</p>'}</div></details></article>`;
+          return `<article class="card${s.selected[step]?.uuid === r.uuid ? " picked" : ""}" data-card="${step}" data-name="${esc(r.name)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}">${s.selected[step]?.uuid === r.uuid ? "Selected" : "Choose"}</button></header><details data-doc="${esc(dkey)}"${s.openDocs.has(dkey) ? " open" : ""}><summary data-action="reviewDoc">Full entry</summary><div class="doc-body">${s.docs[dkey] ?? '<p class="hint">Loading…</p>'}</div></details></article>`;
         })
         .join("");
       return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p>${esc(hint)}</p><input type="search" placeholder="Filter…" aria-label="Filter ${esc(step)}"><div data-focus="${step}"></div>${cards || `<p class="hint">No imported ${type} options are available. Ask your GM to share the Items compendium.</p>`}</div>`;
@@ -460,17 +456,6 @@ function workspaceClass() {
       const pack = game.packs.get(culture.collection);
       const doc = await pack?.getDocument(culture.id);
       s.bgRows = doc ? await backgroundRows(s.rows, doc) : [];
-    }
-
-    async #loadDoc(key, slot) {
-      const s = this.state;
-      const row = s.rows.find((r) => key.endsWith(`:${r.uuid}`));
-      if (!row) return;
-      const pack = game.packs.get(row.collection);
-      const doc = await pack?.getDocument(row.id);
-      const html = doc ? await reviewHtml(doc) : "<p>Unavailable.</p>";
-      s.docs[key] = html;
-      slot.innerHTML = html;
     }
 
     // Rows carry the machine bundleId for matching; the UI shows the human
@@ -669,7 +654,6 @@ function workspaceClass() {
       const lost = lostChoices(step, s);
       if (lost.length && !(await this.#confirmChange(lost))) return;
       s.selected = { ...s.selected, [step]: row };
-      s.docs = { ...s.docs, [step]: true };
       if (step === "features") {
         await this.#addFeat(row);
         return;
@@ -716,10 +700,30 @@ function workspaceClass() {
     }
 
     static async #onReviewDoc(event, target) {
-      if (target && target.open === false) return;
-      const key = target.dataset.doc;
-      this.state.docs = { ...this.state.docs, [key]: true };
-      await this.render();
+      // Native summary clicks fire before the browser toggles open. Never
+      // replace the card here: its descendant disclosures own their toggles.
+      const details = target.parentElement;
+      const key = details.dataset.doc;
+      const s = this.state;
+      if (details.open) {
+        s.openDocs.delete(key);
+        return;
+      }
+      s.openDocs.add(key);
+      if (s.docs[key]) return;
+      const row = s.rows.find((r) => key.endsWith(`:${r.uuid}`));
+      let html;
+      try {
+        const doc =
+          row && (await game.packs.get(row.collection)?.getDocument(row.id));
+        if (doc) html = s.docs[key] = await reviewHtml(doc);
+      } catch (error) {
+        console.warn("TomeShare | Unable to load full entry", error);
+      }
+      const slot = this.element.querySelector(`[data-doc="${key}"] .doc-body`);
+      if (slot)
+        slot.innerHTML =
+          html ?? "<p>Unavailable. Close and reopen to retry.</p>";
     }
 
     async #score(action, value) {

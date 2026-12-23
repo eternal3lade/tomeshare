@@ -749,10 +749,10 @@ describe("creator workspace", () => {
     await t.step("culture");
     const acts = t.app().constructor.DEFAULT_OPTIONS.actions;
     const root = t.app().element as HTMLElement;
-    // Every card carries a per-card, action-bound details slot.
+    // Only the outer summary dispatches; nested toggles remain native.
     const key = `culture:${uuidOf(ids.race2)}`;
     expect(root.innerHTML).toContain(
-      `data-action="reviewDoc" data-doc="${key}"`,
+      `<details data-doc="${key}"><summary data-action="reviewDoc">`,
     );
     expect(
       root.querySelector(`[data-doc="${key}"] .doc-body`)!.innerHTML,
@@ -761,7 +761,7 @@ describe("creator workspace", () => {
     await acts.reviewDoc.call(
       t.app(),
       {},
-      { dataset: { doc: key }, open: true },
+      { parentElement: { dataset: { doc: key }, open: false } },
     );
     const body = (t.app().element as HTMLElement).querySelector(
       `[data-doc="${key}"] .doc-body`,
@@ -779,9 +779,11 @@ describe("creator workspace", () => {
     await acts.reviewDoc.call(
       t.app(),
       {},
-      { dataset: { doc: key }, open: false },
+      { parentElement: { dataset: { doc: key }, open: true } },
     );
     expect(t.app().state.docs[key]).toBeTypeOf("string");
+    await t.app().render();
+    expect(t.app().element.innerHTML).toContain(`<details data-doc="${key}">`);
   });
 
   it("labels cards with the imported book title, never the raw bundle id", async () => {
