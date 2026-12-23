@@ -124,6 +124,153 @@ export async function statsStep(actor) {
   return true;
 }
 
+const cost = [0, 1, 2, 3, 4, 5, 7, 9];
+
+export function initialScores(actor) {
+  requireOwner(actor);
+  return {
+    method: "standard",
+    values: [...standard],
+    pool: null,
+  };
+}
+
+export function scoreModel(actor, state) {
+  requireOwner(actor);
+  const methods = [
+    { id: "standard", label: "Standard array" },
+    { id: "roll", label: "Roll dice" },
+    { id: "point", label: "Point buy" },
+    { id: "manual", label: "Manual" },
+  ];
+  const activeMethod = state?.method || "standard";
+  const tabsHtml = methods
+    .map(
+      (m) =>
+        `<button type="button" data-score="method" data-value="${m.id}" aria-pressed="${activeMethod === m.id}">${m.label}</button>`,
+    )
+    .join("");
+
+  let noteText = "";
+  if (activeMethod === "standard" || activeMethod === "roll") {
+    noteText = "Changing a score swaps it with its current ability.";
+    if (activeMethod === "roll") {
+      noteText = `<button type="button" data-score="roll">Roll again</button> 4d6, drop the lowest`;
+    }
+  } else if (activeMethod === "point") {
+    const vals = state?.values || [8,8,8,8,8,8];
+    const spent = vals.reduce((acc, v) => acc + (cost[v - 8] ?? 0), 0);
+    const pointsLeft = 27 - spent;
+    noteText = `<b>${pointsLeft} of 27 points left</b> · Unspent points are allowed.`;
+  } else if (activeMethod === "manual") {
+    noteText = "Set each score from 3 to 18.";
+  }
+
+  const names = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
+  const values = state?.values || (activeMethod === "standard" ? [...standard] : [8,8,8,8,8,8]);
+
+  const rowsHtml = keys.map((k, i) => {
+    const val = values[i];
+    const mod = Math.floor((val - 10) / 2);
+    const signedMod = mod >= 0 ? `+${mod}` : `${mod}`;
+
+    let controlHtml = "";
+    if (activeMethod === "standard" || activeMethod === "roll") {
+      const pool = activeMethod === "standard" ? standard : (state?.pool || standard);
+      const uniquePool = [...new Set(pool)].sort((a, b) => b - a);
+      controlHtml = `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
+        uniquePool.map(v => `<option value="${v}" ${val === v ? "selected" : ""}>${v}</option>`).join("") +
+        `</select>`;
+    } else if (activeMethod === "point") {
+      const allowed = Array.from({ length: 8 }, (_, j) => j + 8);
+      const currentSpent = cost[val - 8] ?? 0;
+      const totalSpent = values.reduce((acc, v) => acc + (cost[v - 8] ?? 0), 0);
+      const pointsLeft = 27 - totalSpent;
+      controlHtml = `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
+        allowed.map(v => {
+          const diff = (cost[v - 8] ?? 0) - currentSpent;
+          const disabled = diff > pointsLeft ? "disabled" : "";
+          return `<option value="${v}" ${val === v ? "selected" : ""} ${disabled}>${v}</option>`;
+        }).join("") +
+        `</select>`;
+    } else if (activeMethod === "manual") {
+      const allowed = Array.from({ length: 16 }, (_, j) => j + 3);
+      controlHtml = `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
+        allowed.map(v => `<option value="${v}" ${val === v ? "selected" : ""}>${v}</option>`).join("") +
+        `</select>`;
+    }
+
+    return `<div class="card ability"><div><h3>${names[i]}</h3></div>${controlHtml}<b>${signedMod}</b></div>`;
+  }).join("");
+
+  const html = `<div class="tabs">${tabsHtml}</div><div class="note">${noteText}</div>${rowsHtml}`;
+
+  return {
+    html,
+    valid: true,
+    values,
+    locked: false,
+  };
+}
+
+export async function changeScores(actor, state, action, value) {
+  requireOwner(actor);
+  const nextState = structuredClone(state || initialScores(actor));
+  if (action === "method") {
+    nextState.method = value;
+    if (value === "standard") {
+      nextState.values = [...standard];
+      nextState.pool = null;
+    } else if (value === "roll") {
+      const rolled = await rollScores();
+      nextState.pool = rolled;
+      nextState.values = [...rolled];
+    } else if (value === "point") {
+      nextState.values = [8,8,8,8,8,8];
+      nextState.pool = null;
+    } else if (value === "manual") {
+      nextState.values = [10,10,10,10,10,10];
+      nextState.pool = null;
+    }
+  } else if (action === "roll") {
+    const rolled = await rollScores();
+    nextState.pool = rolled;
+    nextState.values = [...rolled];
+  } else if (action === "assign") {
+    const { index, value: val } = value;
+    const numVal = Number(val);
+    const vals = [...(nextState.values || [...standard])];
+    if (nextState.method === "standard" || nextState.method === "roll") {
+      const idx = vals.indexOf(numVal);
+      if (idx !== -1) {
+        vals[idx] = vals[index];
+      }
+      vals[index] = numVal;
+    } else {
+      vals[index] = numVal;
+    }
+    nextState.values = vals;
+  }
+  return nextState;
+}
+
+export async function applyScores(actor, state) {
+  requireOwner(actor);
+  const before = snapshot(actor);
+  const base = state?.values || standard;
+  const next = base.map((v, i) => v + before.bonuses[i]);
+
+  if (JSON.stringify(before) !== JSON.stringify(snapshot(actor)))
+    throw Error("Abilities changed. Restart the stats step.");
+
+  await actor.update(
+    Object.fromEntries(
+      keys.map((k, i) => [`system.abilities.${k}.value`, next[i]]),
+    ),
+  );
+  return true;
+}
+
 function uninitialized(actor, calling) {
   requireOwner(actor);
   const classes = actor.items.filter((item) => item.type === "class");

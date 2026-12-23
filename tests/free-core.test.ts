@@ -40,6 +40,10 @@ it("unlocked development composition opens the wizard from both controls", async
   vi.stubGlobal("foundry", { applications: { api: { DialogV2: { wait } } } });
   vi.stubGlobal("ui", { notifications: { error } });
   vi.stubGlobal("document", { createElement: () => button });
+  const openWorkspace = vi.fn(async () => {});
+  vi.doMock("../apps/foundry-module/src/creator-workspace.js", () => ({
+    openCreatorWorkspace: openWorkspace,
+  }));
   try {
     await import("../apps/foundry-module/src/with-creator.js");
     const sheet = {
@@ -53,16 +57,17 @@ it("unlocked development composition opens the wizard from both controls", async
     expect(controls).toHaveLength(1);
     await controls[0].onClick();
     expect(error).not.toHaveBeenCalled();
-    expect(wait).toHaveBeenCalledTimes(1);
+    expect(openWorkspace).toHaveBeenCalledTimes(1);
     const header = { querySelector: () => null, insertBefore: vi.fn() };
     hooks.get("renderCharacterActorSheet")(sheet, {
       querySelector: () => header,
     });
     expect(header.insertBefore).toHaveBeenCalledWith(button, null);
     button.addEventListener.mock.calls[0][1]({ stopPropagation: vi.fn() });
-    await vi.waitFor(() => expect(wait).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(openWorkspace).toHaveBeenCalledTimes(2));
     expect(error).not.toHaveBeenCalled();
   } finally {
+    vi.doUnmock("../apps/foundry-module/src/creator-workspace.js");
     vi.unstubAllGlobals();
     vi.resetModules();
   }

@@ -1,4 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
+const { openWorkspace } = vi.hoisted(() => ({
+  openWorkspace: vi.fn(async () => {}),
+}));
+vi.mock("../apps/foundry-module/src/creator-workspace.js", () => ({
+  openCreatorWorkspace: openWorkspace,
+}));
 import {
   catalog,
   applyChoice,
@@ -202,8 +208,6 @@ it("offers a sheet action to owners only; review and cancel do not mutate", asyn
   expect((await catalog(actor)).some((r) => r.type === "spell")).toBe(false);
   const on = vi.fn();
   vi.stubGlobal("Hooks", { on });
-  const wait = vi.fn().mockResolvedValueOnce(0).mockResolvedValueOnce(null);
-  vi.stubGlobal("foundry", { applications: { api: { DialogV2: { wait } } } });
   registerCreator();
   const [key, add] = on.mock.calls[0]!;
   expect(key).toBe("getHeaderControlsActorSheetV2");
@@ -214,11 +218,8 @@ it("offers a sheet action to owners only; review and cancel do not mutate", asyn
   add({ actor }, controls);
   await controls[0]!.onClick();
   expect(controls[0]).toMatchObject({ label: "Character Creator" });
-  expect(wait).toHaveBeenCalledTimes(2);
-  expect(wait.mock.calls[0]![0].content).toContain("Callings");
-  expect(wait.mock.calls[0]![0].content).not.toContain(" · Book");
-  expect(pack.getDocument).toHaveBeenCalledWith(calling.id);
-  expect(wait.mock.calls[1]![0].content).toContain("Synthetic details");
+  expect(openWorkspace).toHaveBeenCalledTimes(1);
+  expect(openWorkspace).toHaveBeenCalledWith(actor);
   expect(actor.items).toEqual([]);
 });
 it.each(["good", "revoked", "duplicate", "wrongSource"])(

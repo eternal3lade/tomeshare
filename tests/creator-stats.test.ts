@@ -2,6 +2,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   statsStep,
   syncVitals,
+  initialScores,
+  scoreModel,
+  changeScores,
+  applyScores,
 } from "../apps/foundry-module/src/creator-stats.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -199,4 +203,31 @@ it("rejects detached classes and nonowners", async () => {
   actor.isOwner = false;
   await expect(syncVitals(actor, calling)).rejects.toThrow();
   await expect(statsStep(actor)).rejects.toThrow();
+});
+
+it("implements P22 inline score methods (initialScores, scoreModel, changeScores, applyScores)", async () => {
+  const { actor } = setup();
+  const init = initialScores(actor);
+  expect(init).toEqual({
+    method: "standard",
+    values: [15, 14, 13, 12, 10, 8],
+    pool: null,
+  });
+
+  const model = scoreModel(actor, init);
+  expect(model.html).toContain("Standard array");
+  expect(model.valid).toBe(true);
+  expect(model.values).toEqual([15, 14, 13, 12, 10, 8]);
+  expect(model.locked).toBe(false);
+
+  const pointState = await changeScores(actor, init, "method", "point");
+  expect(pointState.method).toBe("point");
+  expect(pointState.values).toEqual([8, 8, 8, 8, 8, 8]);
+
+  const pointModel = scoreModel(actor, pointState);
+  expect(pointModel.html).toContain("Point buy");
+
+  const res = await applyScores(actor, pointState);
+  expect(res).toBe(true);
+  expect(actor.update).toHaveBeenCalled();
 });

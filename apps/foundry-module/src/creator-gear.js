@@ -70,13 +70,22 @@ function sourceData({ row, quantity, pack, doc }) {
   return data;
 }
 function select(name, labels) {
-  return `<select name="${name}" style="width:100%">${labels.map((l, i) => `<option value="${i}">${escape(l)}</option>`).join("")}</select>`;
+  return `<select data-gear="${name}" name="${name}" style="width:100%">${labels.map((l, i) => `<option value="${i}">${escape(l)}</option>`).join("")}</select>`;
 }
 function pick(form, name, options) {
   if (options.length === 1) return options[0];
   const value = form.querySelector(`[name="${name}"]`)?.value;
   requireSource(/^\d+$/.test(value) && options[Number(value)]);
   return options[Number(value)];
+}
+function pickFromSelection(options, val) {
+  if (val == null) return options[0];
+  if (/^\d+$/.test(val) && options[Number(val)]) {
+    return options[Number(val)];
+  }
+  const found = options.find(o => o.name === val || o.id === val || o.entry === val);
+  if (found) return found;
+  return options[0];
 }
 function display(s) {
   return (
@@ -117,6 +126,171 @@ function settled(actor) {
     );
   return false;
 }
+function computeGearContext(actor, rows, { calling, culture, background }) {
+  const sources = [calling, culture, background].filter(Boolean);
+  const embedded = sources.map((d) =>
+    actor.items.find(
+      (i) =>
+        i === d ||
+        (d.id &&
+          i.id === d.id &&
+          i.type === d.type &&
+          flag(i)?.entryId === flag(d)?.entryId &&
+          flag(i)?.bundleId === flag(d)?.bundleId),
+    ),
+  );
+  const snapshot = () => JSON.stringify([...sources, ...embedded].map(flag));
+  const initial = snapshot();
+  function check() {
+    requireSource(
+      game.system.id === "dnd5e" &&
+        actor.type === "character" &&
+        actor.isOwner === true &&
+        !actor.pack &&
+        embedded.every((d) => d && actor.items.some((i) => i === d)) &&
+        initial === snapshot(),
+    );
+  }
+  check();
+  if (settled(actor)) return { settled: true, check };
+  const sp = flag(culture)?.creatorGear?.currency?.sp ?? 0;
+  requireSource(Number.isSafeInteger(sp) && sp >= 0 && sp <= 999);
+  const emptySilver = () => actor.system?.currency?.sp === 0;
+  const grant = sp > 0 && emptySilver();
+  const groups = [],
+    missing = new Set();
+  let content = "";
+  for (const d of sources) {
+    const f = flag(d),
+      plan = f?.creatorGear;
+    if (!plan) {
+      if (d !== background) missing.add(d.name);
+      continue;
+    }
+    requireSource(f.schemaVersion === 1 && f.bundleId && f.entryId);
+    const available = new Map();
+    for (const row of rows)
+      if (
+        types.has(row.type) &&
+        row.book === f.bundleId &&
+        !available.has(row.entry)
+      )
+        available.set(row.entry, row);
+    content += `<h3>${escape(d.name)}</h3>`;
+    for (const alternatives of plan.groups) {
+      const group = alternatives
+        .map((alt, j) =>
+          alt.map(({ label, ids, quantity }, k) => {
+            requireSource(
+              Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 999,
+            );
+            const options = ids
+              .map((id) => available.get(id))
+              .filter(Boolean)
+              .sort((a, b) => a.name.localeCompare(b.name));
+            if (!options.length) missing.add(label);
+            return {
+              options,
+              label,
+              quantity,
+              key: `slot${groups.length}_${j}_${k}`,
+            };
+          }),
+        )
+        .filter((alt) => alt.length && alt.every((s) => s.options.length));
+      if (group.length) {
+        content += groupHtml(group, groups.length);
+        groups.push(group);
+      }
+    }
+  }
+  if (missing.size)
+    throw Error(
+      `Starting gear unavailable. Reimport before claiming: ${[...missing].map(escape).join(", ")}`,
+    );
+  let summary = "";
+  if (sp)
+    summary = `Starting money: ${sp} sp. ${grant ? "Only added to an empty silver balance." : "Silver balance already set or unavailable; no change."}`;
+  content += sp ? `<p>${summary}</p>` : "";
+  content += groups.length
+    ? "<p>Already owned items are skipped. Weapons, armour and shields will be equipped. Starting benefits can be claimed only once.</p>"
+    : "<p>No automatic starting gear available.</p>";
+  return { settled: false, check, groups, sp, grant, emptySilver, content, summary };
+}
+
+export async function gearModel(actor, rows, context) {
+  const ctx = computeGearContext(actor, rows, context);
+  if (ctx.settled) return { html: "<p>Already claimed.</p>", valid: true, summary: "Already claimed." };
+  return {
+    html: `<div style="max-height:65vh;overflow:auto">${ctx.content}</div>`,
+    valid: true,
+    summary: ctx.summary || "No monetary grant.",
+  };
+}
+
+export async function applyGear(actor, rows, context, selection = {}) {
+  const ctx = computeGearContext(actor, rows, context);
+  if (ctx.settled) return true;
+  ctx.check();
+  if (busy.has(actor)) throw Error("Finish the current gear choice first.");
+  busy.add(actor);
+  try {
+    const chosen = ctx.groups.map((g, i) => {
+      const groupVal = selection[`group${i}`] ?? "0";
+      const altIndex = Number(groupVal);
+      const alt = g[altIndex] ?? g[0];
+      return alt.map((s) => {
+        const slotVal = selection[s.key] ?? "0";
+        const row = pickFromSelection(s.options, slotVal);
+        return { row, quantity: s.quantity };
+      });
+    });
+    const selected = chosen.flat();
+    const pending = new Map();
+    for (const { row, quantity } of selected) {
+      if (actor.items.some((i) => duplicate(i, row))) continue;
+      const key = JSON.stringify([row.type, norm(row.name)]);
+      const prior = pending.get(key);
+      if (prior) prior.quantity += quantity;
+      else pending.set(key, { row, quantity });
+    }
+    const loaded = await Promise.all(
+      [...pending.values()].map(async (item) => {
+        const { row } = item,
+          pack = game.packs.get(row.collection);
+        requireSource(accessible(pack) && /^[a-zA-Z0-9]{16}$/.test(row.id));
+        return { ...item, pack, doc: await pack.getDocument(row.id) };
+      }),
+    );
+    ctx.check();
+    if (settled(actor)) return true;
+    if (!selected.length) return true;
+    const prepare = () =>
+      loaded
+        .filter(({ row }) => !actor.items.some((i) => duplicate(i, row)))
+        .map(sourceData);
+    prepare();
+    await actor.update({ [receiptPath]: "pending" });
+    ctx.check();
+    requireSource(receipt(actor) === "pending");
+    const data = prepare();
+    if (data.length) {
+      const created = await actor.createEmbeddedDocuments("Item", data);
+      if (created.length !== data.length)
+        throw Error("Some starting gear was not added. Review inventory.");
+    }
+    ctx.check();
+    requireSource(receipt(actor) === "pending");
+    const update = { [receiptPath]: "done" };
+    if (ctx.grant && ctx.emptySilver()) update["system.currency.sp"] = ctx.sp;
+    await actor.update(update);
+    requireSource(receipt(actor) === "done");
+    return true;
+  } finally {
+    busy.delete(actor);
+  }
+}
+
 export async function gearStep(actor, rows, { calling, culture, background }) {
   const sources = [calling, culture, background].filter(Boolean);
   // Hydration may proxy the embedded Item, not replace its identity.
