@@ -205,6 +205,48 @@ it("rejects detached classes and nonowners", async () => {
   await expect(statsStep(actor)).rejects.toThrow();
 });
 
+it("refuses to write tampered or out-of-method score arrays to the sheet", async () => {
+  const { actor } = setup();
+  const tampered = [
+    // Not a permutation of the standard array.
+    { method: "standard", values: [18, 18, 18, 18, 18, 18], pool: null },
+    { method: "standard", values: [15, 14, 13, 12, 10, 7], pool: null },
+    // Wrong count.
+    { method: "standard", values: [15, 14, 13, 12, 10], pool: null },
+    // Point buy past the 27-point budget (options were tampered with).
+    { method: "point", values: [15, 15, 15, 15, 15, 15], pool: null },
+    // Manual outside the printed 3–18 range.
+    { method: "manual", values: [20, 10, 10, 10, 10, 10], pool: null },
+    // Rolled values must still match the rolled pool.
+    {
+      method: "roll",
+      values: [17, 12, 12, 12, 12, 10],
+      pool: [16, 12, 12, 12, 12, 10],
+    },
+    // Unknown method.
+    { method: "bogus", values: [15, 14, 13, 12, 10, 8], pool: null },
+  ];
+  for (const state of tampered) {
+    await expect(applyScores(actor, state)).rejects.toThrow(/score/i);
+  }
+  expect(actor.update).not.toHaveBeenCalled();
+  // A legitimate swapped standard array still applies.
+  const swapped = {
+    method: "standard",
+    values: [8, 14, 15, 13, 12, 10],
+    pool: null,
+  };
+  await expect(applyScores(actor, swapped)).resolves.toBe(true);
+  expect(actor.update).toHaveBeenCalledWith(
+    Object.fromEntries(
+      keys.map((k, i) => [
+        `system.abilities.${k}.value`,
+        [8, 14, 15, 13, 12, 10][i],
+      ]),
+    ),
+  );
+});
+
 it("implements P22 inline score methods (initialScores, scoreModel, changeScores, applyScores)", async () => {
   const { actor } = setup();
   const init = initialScores(actor);

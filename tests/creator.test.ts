@@ -254,7 +254,11 @@ it.each(["good", "revoked", "duplicate", "wrongSource"])(
   },
 );
 it("applies printed book languages as custom languages without duplicates", () => {
-  expect(mergedCustomLanguages("", ["Westron", "Sindarin"])).toBe("Westron, Sindarin");
-  expect(mergedCustomLanguages("Elvish", ["elvish", "Khuzdul"])).toBe("Elvish, Khuzdul");
+  expect(mergedCustomLanguages("", ["Westron", "Sindarin"])).toBe(
+    "Westron, Sindarin",
+  );
+  expect(mergedCustomLanguages("Elvish", ["elvish", "Khuzdul"])).toBe(
+    "Elvish, Khuzdul",
+  );
   expect(mergedCustomLanguages("Westron, Sindarin", ["Sindarin"])).toBeNull();
 });

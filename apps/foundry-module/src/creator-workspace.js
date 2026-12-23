@@ -534,9 +534,14 @@ function workspaceClass() {
         const next = steps[index + 1];
         if (!next) return;
         s.step = next[0];
-        if (next[0] === "equipment") await this.#prepareGear();
         if (s.skipped.has(next[0])) s.skipped.delete(next[0]);
-      } else s.step = target.dataset.value;
+      } else {
+        s.step = target.dataset.value;
+      }
+      // Equipment is computed, not static markup: any route into the step
+      // (nav, Back, or a resumed session) must prepare it, not hang on
+      // the placeholder. prepareGear bounces uncommitted users to features.
+      if (s.step === "equipment") await this.#prepareGear();
       this.#save();
       await this.render();
     }
@@ -673,6 +678,11 @@ function workspaceClass() {
             "The sheet changed outside the Creator. Close and reopen it.",
           );
         s.snapshot = this.#core();
+        // The sheet is the authority on what already completed: an item the
+        // user added by other means while we were open (drag-drop, another
+        // module) is applied, never re-granted. The score step is not
+        // inferred here — this session knows whether it wrote scores itself.
+        reconcileApplied(s, actor, { inferScores: false });
         const need = ["culture", "calling", "background"].filter(
           (k) => !s.applied?.has(k) && !s.selected[k],
         );

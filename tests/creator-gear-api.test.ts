@@ -1,6 +1,9 @@
 import { afterEach, it, expect, vi } from "vitest";
 import { enrichGear } from "../apps/foundry-module/src/enrich-gear.js";
-import { gearModel, applyGear } from "../apps/foundry-module/src/creator-gear.js";
+import {
+  gearModel,
+  applyGear,
+} from "../apps/foundry-module/src/creator-gear.js";
 afterEach(() => vi.unstubAllGlobals());
 const def = (term: string, text: string) => ({
   type: "definition",
@@ -116,7 +119,7 @@ function setup() {
     items: [calling, culture],
     createEmbeddedDocuments: vi.fn(
       async (_type: string, data: Record<string, unknown>[]) => {
-        actor.items.push(...(data as unknown as typeof calling[]));
+        actor.items.push(...(data as unknown as (typeof calling)[]));
         return data;
       },
     ),
@@ -200,6 +203,25 @@ it("skips items the actor already owns and leaves existing sheet items untouched
   expect(created[1]!.system.quantity).toBe(3);
   expect(actor.items.slice(0, 3)).toEqual([calling, culture, owned]);
   expect(actor.system.currency.sp).toBe(17);
+});
+it("keeps the promised starting money when every gear item is already owned", async () => {
+  const { actor, rows, calling, culture } = setup();
+  const context = { calling, culture };
+  // The player dragged the full default kit onto the sheet first. The model
+  // still prints "Starting money: … added"; the apply path must keep that
+  // promise instead of silently doing nothing.
+  for (const [type, name] of [
+    ["weapon", "Pole"],
+    ["equipment", "Cap"],
+    ["equipment", "Snacks (1 day)"],
+  ] as const)
+    actor.items.push({ type, name, flags: {} } as never);
+  expect(await applyGear(actor, rows, context, {})).toBe(true);
+  expect(actor.createEmbeddedDocuments).not.toHaveBeenCalled();
+  expect(actor.system.currency.sp).toBe(17);
+  expect((await gearModel(actor, rows, context)).summary).toContain(
+    "Already claimed",
+  );
 });
 it("gearModel and applyGear API export validation", async () => {
   const { actor, rows, calling, culture } = setup();

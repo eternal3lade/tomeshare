@@ -89,7 +89,9 @@ function pickFromSelection(options, val) {
   if (/^\d+$/.test(val) && options[Number(val)]) {
     return options[Number(val)];
   }
-  const found = options.find(o => o.name === val || o.id === val || o.entry === val);
+  const found = options.find(
+    (o) => o.name === val || o.id === val || o.entry === val,
+  );
   if (found) return found;
   // A stale or tampered selection must never silently grant the first option.
   requireChoice(false);
@@ -222,12 +224,26 @@ function computeGearContext(actor, rows, { calling, culture, background }) {
   content += groups.length
     ? "<p>Already owned items are skipped. Weapons, armour and shields will be equipped. Starting benefits can be claimed only once.</p>"
     : "<p>No automatic starting gear available.</p>";
-  return { settled: false, check, groups, sp, grant, emptySilver, content, summary };
+  return {
+    settled: false,
+    check,
+    groups,
+    sp,
+    grant,
+    emptySilver,
+    content,
+    summary,
+  };
 }
 
 export async function gearModel(actor, rows, context) {
   const ctx = computeGearContext(actor, rows, context);
-  if (ctx.settled) return { html: "<p>Already claimed.</p>", valid: true, summary: "Already claimed." };
+  if (ctx.settled)
+    return {
+      html: "<p>Already claimed.</p>",
+      valid: true,
+      summary: "Already claimed.",
+    };
   return {
     html: `<div style="max-height:65vh;overflow:auto">${ctx.content}</div>`,
     valid: true,
@@ -271,7 +287,9 @@ export async function applyGear(actor, rows, context, selection = {}) {
     );
     ctx.check();
     if (settled(actor)) return true;
-    if (!selected.length) return true;
+    // Even when every gear row is already owned the model has promised
+    // "Starting money: … added": run the receipt + currency writes anyway;
+    // the create step below is already guarded by data.length.
     const prepare = () =>
       loaded
         .filter(({ row }) => !actor.items.some((i) => duplicate(i, row)))
@@ -445,7 +463,8 @@ export async function gearStep(actor, rows, { calling, culture, background }) {
     );
     check();
     if (settled(actor)) return true;
-    if (!selected.length) return true;
+    // Same contract as applyGear: when every row is already owned the
+    // promised receipt + money write is still owed.
     // Foundry creates embedded Items separately. Reserve before that write:
     // a partial create or lost acknowledgement must never reopen the chooser.
     const prepare = () =>

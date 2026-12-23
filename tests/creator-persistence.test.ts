@@ -153,6 +153,20 @@ describe("reconciling applied choices after reload", () => {
     // The cancelled calling must be re-appliable on the next commit.
     expect(s.selected.calling).toBeTruthy();
   });
+  it("infers scores-applied after a reload but not inside a live session", () => {
+    const s = { ...state(), applied: new Set(), scoresApplied: false };
+    reconcileApplied(s, actorWith([sheetItem(cultureRow, "source")]));
+    expect(s.scoresApplied).toBe(true);
+    // Inside a live session the caller knows whether it wrote scores itself:
+    // an item the user added by hand proves nothing about the Creator's own
+    // score write, which must still be allowed to happen.
+    const t = { ...state(), applied: new Set(), scoresApplied: false };
+    reconcileApplied(t, actorWith([sheetItem(cultureRow, "source")]), {
+      inferScores: false,
+    });
+    expect(t.scoresApplied).toBe(false);
+    expect([...t.applied]).toEqual(["culture"]);
+  });
   it("treats an applied class as scores-applied (no respec) and commits when complete", () => {
     const s = { ...state(), applied: new Set(), scoresApplied: false };
     reconcileApplied(

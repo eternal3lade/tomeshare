@@ -1,5 +1,9 @@
 import { expect, it, vi, afterEach } from "vitest";
-import { identityHtml, identityPatch, chooseImage } from "../apps/foundry-module/src/creator-identity.js";
+import {
+  identityHtml,
+  identityPatch,
+  chooseImage,
+} from "../apps/foundry-module/src/creator-identity.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -22,15 +26,15 @@ const sampleActor: SampleActor = {
   name: "Aragorn",
   img: "icons/svg/mystery-man.svg",
   prototypeToken: {
-    texture: { src: "icons/svg/mystery-man.svg" }
+    texture: { src: "icons/svg/mystery-man.svg" },
   },
   system: {
     details: {
       biography: { value: "<p>Heir of Isildur</p>" },
       physical: "Tall and weather-beaten",
-      narrative: "Strider in the wilds"
-    }
-  }
+      narrative: "Strider in the wilds",
+    },
+  },
 };
 
 it("identityHtml renders escaped HTML with data-identity and data-image keys", () => {
@@ -43,15 +47,15 @@ it("identityHtml renders escaped HTML with data-identity and data-image keys", (
   expect(html).toContain('data-identity="narrative"');
   expect(html).toContain('data-image="portrait"');
   expect(html).toContain('data-image="token"');
-  expect(html).toContain('Aragorn');
-  expect(html).toContain('Heir of Isildur');
+  expect(html).toContain("Aragorn");
+  expect(html).toContain("Heir of Isildur");
 });
 
 it("identityHtml reflects sparse identity edits map", () => {
   const identity = { name: "Strider", biography: "Ranger of the North" };
   const html = identityHtml(sampleActor, identity);
   expect(html).toContain('value="Strider"');
-  expect(html).toContain('Ranger of the North');
+  expect(html).toContain("Ranger of the North");
 });
 
 it("identityPatch returns safe allowlisted Foundry update object without mutation", () => {
@@ -61,7 +65,7 @@ it("identityPatch returns safe allowlisted Foundry update object without mutatio
     token: "worlds/test/token.png",
     biography: "Captain of Gondor",
     physical: "Dark hair, grey eyes",
-    narrative: "In disguise"
+    narrative: "In disguise",
   };
   const patch = identityPatch(sampleActor, identity);
   expect(patch).toEqual({
@@ -70,7 +74,7 @@ it("identityPatch returns safe allowlisted Foundry update object without mutatio
     "prototypeToken.texture.src": "worlds/test/token.png",
     "system.details.biography.value": "Captain of Gondor",
     "system.details.physical": "Dark hair, grey eyes",
-    "system.details.narrative": "In disguise"
+    "system.details.narrative": "In disguise",
   });
   // Ensure sampleActor was not mutated
   expect(sampleActor.name).toBe("Aragorn");
@@ -80,14 +84,16 @@ it("identityPatch avoids remote URLs and XSS in image paths", () => {
   const identity = {
     portrait: "https://evil.com/img.png",
     token: "javascript:alert(1)",
-    biography: "<script>alert(1)</script>"
+    biography: "<script>alert(1)</script>",
   };
   const patch = identityPatch(sampleActor, identity);
   // Remote/protocol paths should be rejected (omitted from patch)
   expect(patch.img).toBeUndefined();
   expect(patch["prototypeToken.texture.src"]).toBeUndefined();
   // Biography is allowed to contain text / HTML as specified in fields
-  expect(patch["system.details.biography.value"]).toBe("<script>alert(1)</script>");
+  expect(patch["system.details.biography.value"]).toBe(
+    "<script>alert(1)</script>",
+  );
 });
 
 it("chooseImage invokes FilePicker and returns selected path or null", async () => {
@@ -100,7 +106,7 @@ it("chooseImage invokes FilePicker and returns selected path or null", async () 
         capturedCallback = callback;
       }
       render = render;
-    }
+    },
   );
 
   const promise = chooseImage("portrait", "icons/svg/mystery-man.svg");

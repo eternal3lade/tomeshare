@@ -111,7 +111,12 @@ export function restoreDraft(raw, { scope, rows }) {
 
 // The sheet is the authority on what was applied: a batch that succeeded but
 // whose acknowledgement was lost must never be re-applied on resume.
-export function reconcileApplied(state, actor) {
+// Across a reload any applied core item proves the score step passed (the
+// approved order applies scores first), so scoresApplied is inferred. Inside a
+// live session the caller knows whether it wrote scores itself and passes
+// inferScores: false — an item the user added by hand proves nothing about
+// the Creator's own score write.
+export function reconcileApplied(state, actor, { inferScores = true } = {}) {
   const items = [...(actor?.items ?? [])];
   const applied = state.applied instanceof Set ? state.applied : new Set();
   state.applied = applied;
@@ -130,7 +135,7 @@ export function reconcileApplied(state, actor) {
   }
   // Scores are applied before every core item, so any applied item proves the
   // score step is done; respec is not offered.
-  if (applied.size) state.scoresApplied = true;
+  if (inferScores && applied.size) state.scoresApplied = true;
   state.committed = ["abilities", ...corePicks].every(
     (step) =>
       applied.has(step) || (step === "abilities" && state.scoresApplied),

@@ -448,6 +448,46 @@ describe("creator workspace", () => {
     expect(workspaceState(t.actor)).toBeUndefined();
   });
 
+  it("prepares equipment when reached by nav or Back, not only by Continue", async () => {
+    const t = setup();
+    const s = await pickCore(t);
+    await t.commit();
+    // The nav/footer buttons use the step action (this also covers Back from
+    // identity and a resumed session navigating back to equipment).
+    await t.step("equipment");
+    for (let i = 0; i < 50 && !s.gearHtml; i++)
+      await new Promise((r) => setTimeout(r, 0));
+    expect(s.gearHtml).toContain('data-gear="group0"');
+    expect(t.html()).toContain('data-gear="group0"');
+    expect(t.html()).not.toContain("Loading…");
+  });
+
+  it("treats items applied outside the Creator as applied, never re-grants them", async () => {
+    const t = setup();
+    const s = await pickCore(t);
+    // The player drags the chosen culture onto the sheet from the compendium
+    // while the workspace is open. The commit must reconcile, not deadlock.
+    t.actor.items.push({
+      type: "race",
+      name: "Bardings",
+      flags: { tomeshare: { entryId: "folk:culture", bundleId: "b" } },
+      system: { advancement: {} },
+    });
+    await t.commit();
+    expect(s.error).toBe("");
+    expect([...s.applied].sort()).toEqual([
+      "abilities",
+      "background",
+      "calling",
+      "culture",
+    ]);
+    expect(s.committed).toBe(true);
+    expect(t.actor.items.filter((i) => i.type === "race")).toHaveLength(1);
+    expect(
+      t.actor.events.filter((e: string) => e === "create:race"),
+    ).toHaveLength(0);
+  });
+
   it("flushes the draft on Save & Exit", async () => {
     const t = setup();
     await t.open();

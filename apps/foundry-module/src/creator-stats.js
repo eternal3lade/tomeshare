@@ -158,7 +158,7 @@ export function scoreModel(actor, state) {
       noteText = `<button type="button" data-score="roll">Roll again</button> 4d6, drop the lowest`;
     }
   } else if (activeMethod === "point") {
-    const vals = state?.values || [8,8,8,8,8,8];
+    const vals = state?.values || [8, 8, 8, 8, 8, 8];
     const spent = vals.reduce((acc, v) => acc + (cost[v - 8] ?? 0), 0);
     const pointsLeft = 27 - spent;
     noteText = `<b>${pointsLeft} of 27 points left</b> · Unspent points are allowed.`;
@@ -166,42 +166,72 @@ export function scoreModel(actor, state) {
     noteText = "Set each score from 3 to 18.";
   }
 
-  const names = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
-  const values = state?.values || (activeMethod === "standard" ? [...standard] : [8,8,8,8,8,8]);
+  const names = [
+    "Strength",
+    "Dexterity",
+    "Constitution",
+    "Intelligence",
+    "Wisdom",
+    "Charisma",
+  ];
+  const values =
+    state?.values ||
+    (activeMethod === "standard" ? [...standard] : [8, 8, 8, 8, 8, 8]);
 
-  const rowsHtml = keys.map((k, i) => {
-    const val = values[i];
-    const mod = Math.floor((val - 10) / 2);
-    const signedMod = mod >= 0 ? `+${mod}` : `${mod}`;
+  const rowsHtml = keys
+    .map((k, i) => {
+      const val = values[i];
+      const mod = Math.floor((val - 10) / 2);
+      const signedMod = mod >= 0 ? `+${mod}` : `${mod}`;
 
-    let controlHtml = "";
-    if (activeMethod === "standard" || activeMethod === "roll") {
-      const pool = activeMethod === "standard" ? standard : (state?.pool || standard);
-      const uniquePool = [...new Set(pool)].sort((a, b) => b - a);
-      controlHtml = `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
-        uniquePool.map(v => `<option value="${v}" ${val === v ? "selected" : ""}>${v}</option>`).join("") +
-        `</select>`;
-    } else if (activeMethod === "point") {
-      const allowed = Array.from({ length: 8 }, (_, j) => j + 8);
-      const currentSpent = cost[val - 8] ?? 0;
-      const totalSpent = values.reduce((acc, v) => acc + (cost[v - 8] ?? 0), 0);
-      const pointsLeft = 27 - totalSpent;
-      controlHtml = `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
-        allowed.map(v => {
-          const diff = (cost[v - 8] ?? 0) - currentSpent;
-          const disabled = diff > pointsLeft ? "disabled" : "";
-          return `<option value="${v}" ${val === v ? "selected" : ""} ${disabled}>${v}</option>`;
-        }).join("") +
-        `</select>`;
-    } else if (activeMethod === "manual") {
-      const allowed = Array.from({ length: 16 }, (_, j) => j + 3);
-      controlHtml = `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
-        allowed.map(v => `<option value="${v}" ${val === v ? "selected" : ""}>${v}</option>`).join("") +
-        `</select>`;
-    }
+      let controlHtml = "";
+      if (activeMethod === "standard" || activeMethod === "roll") {
+        const pool =
+          activeMethod === "standard" ? standard : state?.pool || standard;
+        const uniquePool = [...new Set(pool)].sort((a, b) => b - a);
+        controlHtml =
+          `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
+          uniquePool
+            .map(
+              (v) =>
+                `<option value="${v}" ${val === v ? "selected" : ""}>${v}</option>`,
+            )
+            .join("") +
+          `</select>`;
+      } else if (activeMethod === "point") {
+        const allowed = Array.from({ length: 8 }, (_, j) => j + 8);
+        const currentSpent = cost[val - 8] ?? 0;
+        const totalSpent = values.reduce(
+          (acc, v) => acc + (cost[v - 8] ?? 0),
+          0,
+        );
+        const pointsLeft = 27 - totalSpent;
+        controlHtml =
+          `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
+          allowed
+            .map((v) => {
+              const diff = (cost[v - 8] ?? 0) - currentSpent;
+              const disabled = diff > pointsLeft ? "disabled" : "";
+              return `<option value="${v}" ${val === v ? "selected" : ""} ${disabled}>${v}</option>`;
+            })
+            .join("") +
+          `</select>`;
+      } else if (activeMethod === "manual") {
+        const allowed = Array.from({ length: 16 }, (_, j) => j + 3);
+        controlHtml =
+          `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
+          allowed
+            .map(
+              (v) =>
+                `<option value="${v}" ${val === v ? "selected" : ""}>${v}</option>`,
+            )
+            .join("") +
+          `</select>`;
+      }
 
-    return `<div class="card ability"><div><h3>${names[i]}</h3></div>${controlHtml}<b>${signedMod}</b></div>`;
-  }).join("");
+      return `<div class="card ability"><div><h3>${names[i]}</h3></div>${controlHtml}<b>${signedMod}</b></div>`;
+    })
+    .join("");
 
   const html = `<div class="tabs">${tabsHtml}</div><div class="note">${noteText}</div>${rowsHtml}`;
 
@@ -226,10 +256,10 @@ export async function changeScores(actor, state, action, value) {
       nextState.pool = rolled;
       nextState.values = [...rolled];
     } else if (value === "point") {
-      nextState.values = [8,8,8,8,8,8];
+      nextState.values = [8, 8, 8, 8, 8, 8];
       nextState.pool = null;
     } else if (value === "manual") {
-      nextState.values = [10,10,10,10,10,10];
+      nextState.values = [10, 10, 10, 10, 10, 10];
       nextState.pool = null;
     }
   } else if (action === "roll") {
@@ -254,10 +284,45 @@ export async function changeScores(actor, state, action, value) {
   return nextState;
 }
 
+function sameMultiset(a, b) {
+  return (
+    a.length === b.length &&
+    [...a].sort((x, y) => x - y).join() === [...b].sort((x, y) => x - y).join()
+  );
+}
+// The draft is never trusted: a stale or tampered score record must be
+// refused, not written to the sheet. Ranges follow the printed methods.
+function validateScores(state) {
+  const bad = (why) => {
+    throw Error(`Ability scores are no longer valid: ${why}. Re-choose them.`);
+  };
+  const { values, method, pool } = state ?? {};
+  if (!Array.isArray(values) || values.length !== keys.length)
+    bad("expected six ability values");
+  if (!values.every((v) => Number.isSafeInteger(v) && v >= 3 && v <= 18))
+    bad("values must be integers from 3 to 18");
+  if (method === "standard") {
+    if (!sameMultiset(values, standard)) bad("standard array was altered");
+  } else if (method === "roll") {
+    if (
+      Array.isArray(pool) &&
+      pool.length === keys.length &&
+      !sameMultiset(values, pool)
+    )
+      bad("rolled values do not match the rolled scores");
+  } else if (method === "point") {
+    if (!values.every((v) => v >= 8 && v <= 15))
+      bad("point buy values must be from 8 to 15");
+    const spent = values.reduce((acc, v) => acc + (cost[v - 8] ?? Infinity), 0);
+    if (spent > 27) bad("point buy exceeds 27 points");
+  } else if (method !== "manual") bad(`unknown method ${method}`);
+}
 export async function applyScores(actor, state) {
   requireOwner(actor);
+  const next0 = state || initialScores(actor);
+  validateScores(next0);
   const before = snapshot(actor);
-  const base = state?.values || standard;
+  const base = next0.values;
   const next = base.map((v, i) => v + before.bonuses[i]);
 
   if (JSON.stringify(before) !== JSON.stringify(snapshot(actor)))
