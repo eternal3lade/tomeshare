@@ -42,7 +42,15 @@ function damageParts(text: string) {
   return { parts, rest };
 }
 
-export function adversaryAttackItems(attack: Attack) {
+export function adversaryAttackItems(
+  attack: Attack,
+  activityId: (mode: string, twoHands: boolean) => string = (mode, twoHands) =>
+    `ts${mode}${twoHands ? "Two" : "Base"}`
+      .replace(/[^a-z0-9]/gi, "")
+      .toLowerCase()
+      .padEnd(16, "0")
+      .slice(0, 16),
+) {
   const text = attack.body
     .map((b) => (b.type === "paragraph" ? b.text : ""))
     .join(" ")
@@ -82,14 +90,16 @@ export function adversaryAttackItems(attack: Attack) {
   // avoid weapon base damage and its automatic @mod addition.
   const activities = Object.fromEntries(
     variants.map(({ mode, parts, twoHands }) => {
-      const id = `ts${mode}${twoHands ? "Two" : "Base"}`.padEnd(16, "0");
+      const id = activityId(mode, twoHands);
       return [
         id,
         {
           _id: id,
           type: "attack",
           name: `${attack.name} (${mode}${twoHands ? ", two hands" : ""})`,
-          activation: { type: "action", value: 1 },
+          // dnd5e 6.x sheet: an item appears in its activation-type section
+          // only when an activity carries one (no activity = "features").
+          activation: { type: "action", scalar: false },
           attack: {
             ability: "none",
             flat: true,

@@ -104,6 +104,8 @@ describe("native NPC attacks", () => {
     ["Unknown", "+3", "2d6 fire damage"],
     ["Ranged", "+1", "on a failed save 3d6 fire damage"],
   ])("does not guess %s %s %s", (mode, hit, damage) => {
-    expect(mapped(mode, hit, damage)).toEqual([]);
+    // An unparseable attack line may keep the item as a plain action feat
+    // (utility activity), but never a guessed attack activity.
+    expect(mapped(mode, hit, damage).filter((a) => "attack" in a)).toEqual([]);
   });
 });

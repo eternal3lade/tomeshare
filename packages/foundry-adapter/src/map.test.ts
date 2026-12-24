@@ -735,7 +735,11 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // saves ride abilities.x.save.roll.bonus (a plain number was stripped
     // by the schema), (N/day) counters use the UsesField
     // (uses.max/spent/recovery), and v6 feats carry no activation field.
-    expect(MAPPER_VERSION).toBe("1.18");
+    // 1.19: Actions/Reactions become real dnd5e 6.x activities (utility /
+    // attack activities with valid 16-char ids and activation types) so the
+    // sheet groups them instead of dumping every item in Features; the
+    // printed-type labels come out of descriptions.
+    expect(MAPPER_VERSION).toBe("1.19");
   });
 
   it("maps damage resistances to native traits.dr with template-valid values only", () => {
@@ -1154,7 +1158,13 @@ describe("P26: printed saves, flat AC, LOTR skills, biography facts, action labe
         name: "Sword",
         toHit: "+8",
         damage: "1d8+3 slashing",
-        body: [],
+        usage: { value: 2, per: "day" },
+        body: [
+          {
+            type: "paragraph",
+            text: "Melee Weapon Attack: +8 to hit. Hit: 8 (1d8 + 3) slashing damage.",
+          },
+        ],
       },
     ],
     reactions: [
@@ -1221,22 +1231,33 @@ describe("P26: printed saves, flat AC, LOTR skills, biography facts, action labe
     expect(bio.indexOf("Occupation")).toBeLessThan(bio.indexOf("twin sons"));
   });
 
-  it("keeps Multiattack as an item and labels actions and reactions", () => {
+  it("gives actions and reactions real activities so the sheet splits sections", () => {
     const items = doc().items as any[];
+    const activityOf = (i: any) =>
+      Object.values(i.system.activities ?? {})[0] as any;
+    const activityIdPattern = /^[a-z0-9]{16}$/;
     const multi = items.find((i) => i.name === "MULTIATTACK");
     expect(multi).toBeDefined();
     expect(multi.type).toBe("feat");
-    expect(multi.system.description.value).toMatch(
-      /^<p><strong>Action\.<\/strong><\/p>/,
-    );
+    const multiAct = activityOf(multi);
+    expect(multiAct.type).toBe("utility");
+    expect(multiAct.activation).toEqual({ type: "action", scalar: false });
+    expect(multiAct._id).toMatch(activityIdPattern);
     const sword = items.find((i) => i.name === "Sword");
-    expect(sword.system.description.value).toMatch(
-      /^<p><strong>Action\.<\/strong><\/p>/,
-    );
+    const swordAct = activityOf(sword);
+    expect(swordAct.type).toBe("attack");
+    expect(swordAct.activation.type).toBe("action");
+    expect(swordAct._id).toMatch(activityIdPattern);
     const parry = items.find((i) => i.name === "PARRY");
-    expect(parry.system.description.value).toMatch(
-      /^<p><strong>Reaction\.<\/strong><\/p>/,
-    );
+    const parryAct = activityOf(parry);
+    expect(parryAct.type).toBe("utility");
+    expect(parryAct.activation.type).toBe("reaction");
+    // Passive traits carry no activity — they belong in Features.
+    const trait = items.find((i) => i.name === "MIGHT OF THE FIRSTBORN");
+    expect(trait.system.activities).toBeUndefined();
+    // The printed type labels are gone; grouping is the system's job.
+    expect(multi.system.description.value).not.toMatch(/<strong>Action/);
+    expect(parry.system.description.value).not.toMatch(/<strong>Reaction/);
   });
 
   it("carries (N/day) use counters into the feature's usage tracker", () => {
@@ -1246,6 +1267,15 @@ describe("P26: printed saves, flat AC, LOTR skills, biography facts, action labe
     // dnd5e 6.x UsesField: max formula + recovery period.
     expect(might.system.uses).toMatchObject({
       max: "1",
+      spent: 0,
+      recovery: [{ period: "day", type: "recoverAll" }],
+    });
+  });
+
+  it("carries (N/day) counters on weapon attacks too, not just traits", () => {
+    const sword = (doc().items as any[]).find((i) => i.name === "Sword");
+    expect(sword.system.uses).toMatchObject({
+      max: "2",
       spent: 0,
       recovery: [{ period: "day", type: "recoverAll" }],
     });

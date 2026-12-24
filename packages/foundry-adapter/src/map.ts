@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.18";
+export const MAPPER_VERSION = "1.19";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -696,85 +696,94 @@ function mapAdversary(
   bio.push(...entry.body);
 
   // Deterministic 16-char child ids (same derivation as advancement nodes)
-  // so repeated imports produce byte-identical embedded documents.
+  // so repeated imports produce byte-identical embedded documents. Activity
+  // ids must satisfy Foundry's /^[a-z0-9]{16}$/ DocumentIDField — the base36
+  // output of advancementNodeId is exactly that; anything else is silently
+  // dropped by the ActivitiesField schema (P27: an invalid key made every
+  // feature fall into the sheet's default "features" group).
   const itemId = (section: string, index: number, name: string) =>
     advancementNodeId(entry.id, `item:${section}:${index}:${name}`);
-  // The sheet's feature items carry no native "which action type" marker,
-  // so label each description's first line, matching the printed ACTIONS /
-  // REACTIONS sections the item was extracted under.
-  const LABELS = { action: "Action", reaction: "Reaction" } as const;
+  const activityId = (
+    section: string,
+    index: number,
+    name: string,
+    kind: string,
+  ) =>
+    advancementNodeId(entry.id, `activity:${section}:${index}:${name}:${kind}`);
+  // The dnd5e 6.x sheets group an item by the activation type of its first
+  // activity (character sheet groups by `activityActivationTypes[…].passive`);
+  // without activities every item lands in the Features list. Emit a utility
+  // activity for printed Actions/Reactions so the sheet splits them.
+  type UtilityActivation =
+    "action" | "bonus" | "reaction" | "legendary" | "special";
+  const usesField = (usage?: { value: number; per: string }) =>
+    usage
+      ? {
+          // dnd5e 6.x UsesField: max is a formula, value is derived
+          // (max − spent), recovery carries the refresh period
+          // (sr/lr/day…). Printed (N/day) counters apply to traits and
+          // reactions as well as weapon attacks (P27).
+          uses: {
+            max: String(usage.value),
+            spent: 0,
+            recovery: [
+              {
+                period:
+                  usage.per === "short"
+                    ? "sr"
+                    : usage.per === "long"
+                      ? "lr"
+                      : "day",
+                type: "recoverAll",
+              },
+            ],
+          },
+        }
+      : {};
   const feat = (
     section: string,
     index: number,
     x: { name: string; body: Block[]; usage?: { value: number; per: string } },
-    opts: {
-      label?: (typeof LABELS)[keyof typeof LABELS];
-      activation?: string;
-    } = {},
-  ) => ({
-    _id: itemId(section, index, x.name),
-    name: x.name,
-    type: "feat",
-    system: {
-      description: {
-        value: opts.label
-          ? `<p><strong>${opts.label}.</strong></p>` + blocksToHtml(x.body)
-          : blocksToHtml(x.body),
-      },
-      ...(x.usage
-        ? {
-            // dnd5e 6.x UsesField: max is a formula, value is derived
-            // (max − spent), recovery carries the refresh period
-            // (sr/lr/day…). `activation` does not exist in v6 feats —
-            // Action/Reaction is stated in the description label instead.
-            uses: {
-              max: String(x.usage.value),
-              spent: 0,
-              recovery: [
-                {
-                  period:
-                    x.usage.per === "short"
-                      ? "sr"
-                      : x.usage.per === "long"
-                        ? "lr"
-                        : "day",
-                  type: "recoverAll",
+    opts: { activation?: UtilityActivation } = {},
+  ): Record<string, unknown> => {
+    const uses = usesField(x.usage);
+    return {
+      _id: itemId(section, index, x.name),
+      name: x.name,
+      type: "feat",
+      system: {
+        description: { value: blocksToHtml(x.body) },
+        ...uses,
+        ...(opts.activation
+          ? {
+              activities: {
+                [activityId(section, index, x.name, opts.activation)]: {
+                  _id: activityId(section, index, x.name, opts.activation),
+                  type: "utility",
+                  name: x.name,
+                  activation: { type: opts.activation, scalar: false },
                 },
-              ],
-            },
-          }
-        : {}),
-    },
-  });
+              },
+            }
+          : {}),
+      },
+    };
+  };
   const items = entry.traits.map((t, i) => feat("trait", i, t));
   const actionItems = entry.attacks.concat(entry.activities).flatMap((a, i) => {
-    const mapped = adversaryAttackItems(a);
+    const mapped = adversaryAttackItems(a, (mode, twoHands) =>
+      activityId("attack", i, a.name, `attack:${mode}:${twoHands}`),
+    );
     if (!mapped.length)
       // Multiattack and any action that is not a weapon attack line
       // previously produced no item at all — keep it as a feat.
-      return [
-        feat("attack", i, a, { label: LABELS.action, activation: "action" }),
-      ];
+      return [feat("attack", i, a, { activation: "action" })];
     return mapped.map((item) => ({
       ...item,
       _id: itemId("attack", i, item.name),
       system: {
         ...item.system,
-        description: {
-          value:
-            `<p><strong>${LABELS.action}.</strong></p>` +
-            (item.system as { description: { value: string } }).description
-              .value,
-        },
-        ...("usage" in a && a.usage
-          ? {
-              usage: {
-                value: a.usage.value,
-                max: a.usage.value,
-                per: a.usage.per,
-              },
-            }
-          : {}),
+        ...usesField(a.usage),
       },
     }));
   });
@@ -807,10 +816,7 @@ function mapAdversary(
         ...items,
         ...actionItems,
         ...entry.reactions.map((r, i) =>
-          feat("reaction", i, r, {
-            label: LABELS.reaction,
-            activation: "reaction",
-          }),
+          feat("reaction", i, r, { activation: "reaction" }),
         ),
       ],
       flags: baseFlags,

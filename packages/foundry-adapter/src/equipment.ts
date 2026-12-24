@@ -5,6 +5,7 @@ import {
   MAPPER_VERSION,
   type DocumentPayload,
 } from "./map.js";
+import { blocksToHtml } from "./render.js";
 
 // P14 equipment mapping. Only verified printed column layouts become native
 // dnd5e Items: weapon rows (DAMAGE column schema) and armor rows whose
@@ -191,11 +192,170 @@ export function mapEquipmentEntry(
   if (category === "weapon") return mapWeapon(entry, bundleId, warnings);
   if (category === "armor") return mapArmor(entry, bundleId, warnings);
   if (category === "gear") return mapGear(entry, bundleId, warnings);
+  const magicType = magicItemType(entry);
+  if (magicType) return mapMagicItem(entry, bundleId, warnings, magicType);
   warn(
     "equipment.category-unmapped",
     `category "${category}" has no verified dnd5e Item mapping in P18`,
   );
   return { documents: [journalReference(entry, bundleId, warn)], warnings };
+}
+
+// Printed magic-item categories that name a dnd5e equipment type directly.
+// The values are verbatim CONFIG.DND5E.equipmentTypes keys — the book uses
+// the system's own vocabulary for these ("Ring", "Wondrous Item").
+const MAGIC_ITEM_TYPES: Record<string, string> = {
+  ring: "ring",
+  wand: "wand",
+  rod: "rod",
+  "wondrous-item": "wondrous",
+};
+function magicItemType(entry: EquipmentEntryT): string | undefined {
+  const category = entry.category ?? "";
+  if (MAGIC_ITEM_TYPES[category]) return MAGIC_ITEM_TYPES[category];
+  // A magic item whose printed category has no direct counterpart (e.g.
+  // "marvellous-artefact") still maps to the system's general magic-item
+  // type; the printed category stays in structured flags.
+  if (entry.tags.includes("magic-item")) return "trinket";
+  return undefined;
+}
+
+// "your Wisdom increases by 2, to a maximum of 22" — the exact dnd5e 6.x
+// magic-item stat line. The cap clause may trail a sentence away from the
+// increase, matching how the books print several increases per paragraph.
+const ABILITY_INCREASE_RE =
+  /your (Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) (?:score )?increases? by (\d+)([^.]*)/gi;
+const CAP_RE = /(?:max|max(?:imum)?) of (\d+)/i;
+// "resistance to poison damage", "immunity to poison damage", "vulnerability
+// to fire damage", "immunity to the poisoned condition" (P26 already emits
+// actor-level traits with these same keys). A condition ("…the poisoned
+// condition") always routes to ci with the printed condition word; a damage
+// word routes to dr/di/dv by the printed kind. Comma/and lists ("…
+// bludgeoning, piercing, and slashing damage") split into one change each.
+const TRAIT_RE =
+  /\b(resistance|resistances|immunity|immunities|vulnerability|vulnerabilities)\b[^.]*?\bto\s+(?:the\s+)?([a-z][a-z ,]*?)\s+(damage|condition)s?\b/gi;
+const SPLIT_LIST_RE = /\s*,\s*|\s+and\s+/i;
+const DAMAGE_TRAITS: Record<string, string> = {
+  resistance: "dr",
+  resistances: "dr",
+  immunity: "di",
+  immunities: "di",
+  vulnerability: "dv",
+  vulnerabilities: "dv",
+};
+const ABILITY_SHORT: Record<string, string> = {
+  strength: "str",
+  dexterity: "dex",
+  constitution: "con",
+  intelligence: "int",
+  wisdom: "wis",
+  charisma: "cha",
+};
+// Change modes and the two-effect-priority increase pattern verified against
+// native dnd5e.equipment24 documents (P27 probes): an increase is an Add at
+// priority 20 with a Downgrade cap at priority 30.
+const MODE_ADD = 2;
+const MODE_DOWNGRADE = 3;
+function magicItemEffects(entry: EquipmentEntryT) {
+  const text = [
+    ...entry.body
+      .filter((b) => b.type === "paragraph")
+      .map((b) => (b as { text: string }).text),
+    ...printedFields(entry),
+  ].join("\n");
+  const changes: Record<string, unknown>[] = [];
+  for (const m of text.matchAll(ABILITY_INCREASE_RE)) {
+    const key = `system.abilities.${ABILITY_SHORT[m[1]!.toLowerCase()]}.value`;
+    changes.push({ key, mode: MODE_ADD, value: Number(m[2]), priority: 20 });
+    const cap = CAP_RE.exec(m[3] ?? "");
+    if (cap)
+      changes.push({
+        key,
+        mode: MODE_DOWNGRADE,
+        value: Number(cap[1]),
+        priority: 30,
+      });
+  }
+  const seen = new Set<string>();
+  for (const m of text.matchAll(TRAIT_RE)) {
+    const kind = m[1]!.toLowerCase();
+    const isCondition = m[3]!.toLowerCase() === "condition";
+    const targetTrait = isCondition ? "ci" : DAMAGE_TRAITS[kind];
+    if (!targetTrait) continue;
+    for (const token of m[2]!.toLowerCase().split(SPLIT_LIST_RE)) {
+      const value = token.trim();
+      if (!/^[a-z]+$/.test(value)) continue;
+      const dedupe = `${targetTrait}:${value}`;
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      changes.push({
+        key: `system.traits.${targetTrait}.value`,
+        mode: MODE_ADD,
+        value,
+        priority: 10,
+      });
+    }
+  }
+  if (!changes.length) return [];
+  return [
+    {
+      name: "Magic Item Properties",
+      type: "base",
+      description: "",
+      "system.origin": { type: "Item", uuid: "" },
+      changes,
+    },
+  ];
+}
+function mapMagicItem(
+  entry: EquipmentEntryT,
+  bundleId: string,
+  warnings: Warning[],
+  typeValue: string,
+): EquipmentMapping {
+  const warn = (code: string, message: string) =>
+    warnings.push({
+      code,
+      message,
+      page: entry.provenance.pages[0]?.start,
+    });
+  if (!MAGIC_ITEM_TYPES[entry.category ?? ""])
+    warn(
+      "equipment.magic-category-generic",
+      `printed category "${entry.category}" mapped to the system's general magic-item type (trinket); printed category kept in flags`,
+    );
+  const description = [
+    `<p><em>${escapeHtml(formatCitation(entry.provenance))}</em></p>`,
+    // Magic items are prose entries in these books: the printed paragraphs
+    // are the description. A printed stat schema, if ever present, follows.
+    ...blocksToHtml(entry.body ?? []),
+    ...printedFields(entry).map((line) => `<p>${escapeHtml(line)}</p>`),
+  ];
+  return {
+    documents: [
+      {
+        documentType: "Item",
+        data: {
+          name: entry.name,
+          type: "equipment",
+          system: {
+            description: { value: description.join("") },
+            source: { custom: formatCitation(entry.provenance) },
+            type: { value: typeValue },
+            properties: [],
+          },
+          effects: magicItemEffects(entry),
+          flags: buildFlags(entry, bundleId, {
+            category: entry.category ?? null,
+            columns: entry.columns,
+            price: entry.price ?? null,
+            burden: entry.burden ?? null,
+          }),
+        },
+      },
+    ],
+    warnings,
+  };
 }
 
 // Adventuring gear (arrows, backpacks, tools, …) has no richer printed

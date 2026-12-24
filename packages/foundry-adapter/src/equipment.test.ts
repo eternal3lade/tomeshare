@@ -394,3 +394,100 @@ describe("mapEntries routes equipment through the P14 mapper", () => {
     expect(docs.map((p) => p.documentType)).toEqual(["JournalEntry"]);
   });
 });
+
+describe("magic items → dnd5e Item with descriptions and active effects (P27)", () => {
+  const nenya = entry({
+    id: "0000000000000001",
+    name: "Nenya, the Ring of Water",
+    category: "ring",
+    tags: ["magic-item"],
+    columns: {},
+    body: [
+      {
+        type: "paragraph",
+        text: "Ring, requires attunement. Your Wisdom increases by 2, to a maximum of 22. Your Constitution increases by 2, to a maximum of 22. You have immunity to the poisoned condition and resistance to poison damage.",
+      },
+    ],
+  });
+
+  it("maps printed magic-item categories to Item, not a journal entry", () => {
+    const mapped = mapEquipmentEntry(nenya, BUNDLE);
+    expect(mapped.documents.map((d) => d.documentType)).toEqual(["Item"]);
+    const doc = mapped.documents[0]!.data as unknown as {
+      type: string;
+      system: { type: { value: string }; description: { value: string } };
+    };
+    expect(doc.type).toBe("equipment");
+    expect(doc.system.type.value).toBe("ring");
+    // The printed prose is the item description.
+    expect(doc.system.description.value).toContain(
+      "Your Wisdom increases by 2",
+    );
+  });
+
+  it("parses ability increases with caps and resistances/immunities into one effect", () => {
+    const doc = mapEquipmentEntry(nenya, BUNDLE).documents[0]!
+      .data as unknown as { effects: unknown[] };
+    expect(doc.effects).toHaveLength(1);
+    const changes = (doc.effects[0] as { changes: unknown }).changes as Record<
+      string,
+      unknown
+    >[];
+    const keyOf = (c: Record<string, unknown>) =>
+      `${c.key}:${c.mode}:${c.value}`;
+    expect(changes.map(keyOf)).toEqual(
+      expect.arrayContaining([
+        // Wisdom +2 with a cap of 22 (Add@20 + Downgrade@30), and Constitution.
+        "system.abilities.wis.value:2:2",
+        "system.abilities.wis.value:3:22",
+        "system.abilities.con.value:2:2",
+        "system.abilities.con.value:3:22",
+        // Condition immunity ("the poisoned condition" → key "poisoned")
+        // + damage resistance ("poison damage" → key "poison").
+        "system.traits.ci.value:2:poisoned",
+        "system.traits.dr.value:2:poison",
+      ]),
+    );
+  });
+
+  it("maps a magic item whose category has no direct counterpart to trinket with a warning", () => {
+    const mapped = mapEquipmentEntry(
+      entry({
+        id: "0000000000000002",
+        name: "Dragon-belt",
+        category: "marvellous-artefact",
+        tags: ["magic-item"],
+        columns: {},
+        body: [{ type: "paragraph", text: "This belt is a magical item." }],
+      }),
+      BUNDLE,
+    );
+    expect(mapped.documents[0]!.documentType).toBe("Item");
+    expect(
+      (
+        mapped.documents[0]!.data as unknown as {
+          system: { type: { value: string } };
+        }
+      ).system.type.value,
+    ).toBe("trinket");
+    expect(mapped.warnings.map((w) => w.code)).toContain(
+      "equipment.magic-category-generic",
+    );
+  });
+
+  it("non-magic equipment carries no magic-item effect", () => {
+    const mapped = mapEquipmentEntry(
+      entry({
+        id: "0000000000000003",
+        name: "Fake rope",
+        category: "gear",
+        tags: ["herb"],
+        columns: { cost: "1s", burden: "10 lb." },
+        body: [{ type: "paragraph", text: "Fifty feet of hempen rope." }],
+      }),
+      BUNDLE,
+    );
+    const doc = mapped.documents[0]!.data as unknown as { effects?: unknown[] };
+    expect(doc.effects ?? []).toEqual([]);
+  });
+});
