@@ -54,38 +54,70 @@ function skillFingerprint(mapOptions) {
     .join(",");
   return digest([keys]);
 }
-import {enrichReview} from './creator-review.js';
-import {enrichBackgrounds} from './enrich-background.js';
-import {enrichFeatures} from './enrich-features.js';
-import {enrichGear} from './enrich-gear.js';
-import {enrichStyles} from './creator-styles.js';
+import { enrichReview } from "./creator-review.js";
+import { enrichBackgrounds } from "./enrich-background.js";
+import { enrichFeatures } from "./enrich-features.js";
+import { enrichGear } from "./enrich-gear.js";
+import { enrichStyles } from "./creator-styles.js";
 // Relations span chunks. Discard source bodies before planning and writing.
-async function creatorIndex(input, signal, mapOptions){
- const entries=[];
- for(let i=0;i<input.chunks;i++){
- signal?.throwIfAborted();
- const chunk=await input.read(i);
- for (const e of chunk.entries) if(['feature','class','subclass','background','culture','equipment','journal'].includes(e.kind)) entries.push(e);
- }
- const plans={creatorReview:enrichReview(entries),creatorGear:enrichGear(entries),creatorFeatures:enrichFeatures(entries),creatorBackground:enrichBackgrounds(entries),creatorStyles:enrichStyles(entries)};
- const index=new Map();
- for(const e of entries){
- const fields={};
- // contentHash binds the source and mapper for replay. Compare printed
- // Item content separately, without the book-specific ID or citation.
- if (e.kind !== "journal" && (e.kind !== "equipment" ||
-     mapEntries(e, input.libraryKey, mapOptions)[0]?.documentType === "Item")) {
-   fields.comparisonHash = await digest({ ...e, id: undefined, provenance: undefined,
-     name: e.name.trim().toLowerCase() });
- }
- if (e.tags?.includes('patron')) fields.patron = true;
- for(const [field,plan] of Object.entries(plans)){
- const value=field==='creatorReview' ? (plan.get(e.id) ?? plan.get(e.id+':native') ?? plan.get(e.id+':culture') ?? plan.get(e.id+':background')):plan.get(e.id);
- if(value!=null)fields[field]=value;
- }
- if(Object.keys(fields).length) index.set(e.id,JSON.parse(JSON.stringify(fields)));
- }
- return index;
+async function creatorIndex(input, signal, mapOptions) {
+  const entries = [];
+  for (let i = 0; i < input.chunks; i++) {
+    signal?.throwIfAborted();
+    const chunk = await input.read(i);
+    for (const e of chunk.entries)
+      if (
+        [
+          "feature",
+          "class",
+          "subclass",
+          "background",
+          "culture",
+          "equipment",
+          "journal",
+        ].includes(e.kind)
+      )
+        entries.push(e);
+  }
+  const plans = {
+    creatorReview: enrichReview(entries),
+    creatorGear: enrichGear(entries),
+    creatorFeatures: enrichFeatures(entries),
+    creatorBackground: enrichBackgrounds(entries),
+    creatorStyles: enrichStyles(entries),
+  };
+  const index = new Map();
+  for (const e of entries) {
+    const fields = {};
+    // contentHash binds the source and mapper for replay. Compare printed
+    // Item content separately, without the book-specific ID or citation.
+    if (
+      e.kind !== "journal" &&
+      (e.kind !== "equipment" ||
+        mapEntries(e, input.libraryKey, mapOptions)[0]?.documentType === "Item")
+    ) {
+      fields.comparisonHash = await digest({
+        ...e,
+        id: undefined,
+        provenance: undefined,
+        name: e.name.trim().toLowerCase(),
+      });
+    }
+    if (e.tags?.includes("patron")) fields.patron = true;
+    for (const [field, plan] of Object.entries(plans)) {
+      const value =
+        field === "creatorReview"
+          ? (plan.get(e.id) ??
+            plan.get(e.id + ":native") ??
+            plan.get(e.id + ":culture") ??
+            plan.get(e.id + ":background"))
+          : plan.get(e.id);
+      if (value != null) fields[field] = value;
+    }
+    if (Object.keys(fields).length)
+      index.set(e.id, JSON.parse(JSON.stringify(fields)));
+  }
+  return index;
 }
 async function original(entry, libraryKey, mapOptions, creator) {
   const wrapper =
@@ -93,10 +125,13 @@ async function original(entry, libraryKey, mapOptions, creator) {
     mapEntries(entry, libraryKey, mapOptions)[0]?.documentType === "Item"
       ? { equipmentMapping: 4, entry }
       : entry;
-  const payload = entry.kind === "feature"
+  const payload =
+    entry.kind === "feature"
       ? { skillKeys: await skillFingerprint(mapOptions), wrapper }
       : wrapper;
- const hash=await digest(creator ? {payload, creator, creatorVersion:1}: payload);
+  const hash = await digest(
+    creator ? { payload, creator, creatorVersion: 1 } : payload,
+  );
   return {
     bundleId: libraryKey,
     entries: [entry],
@@ -112,7 +147,7 @@ export async function streamImport(
 ) {
   const { libraryKey, manifestDigest, chunks, entries } = input;
   const dryRun = Boolean(opts.dryRun);
-const creators = await creatorIndex(input,opts.signal,opts.mapOptions);
+  const creators = await creatorIndex(input, opts.signal, opts.mapOptions);
   const checkpoint = dryRun
     ? null
     : openCheckpoint({
@@ -174,7 +209,12 @@ const creators = await creatorIndex(input,opts.signal,opts.mapOptions);
       progress("validate", i);
       validated++;
       byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1;
-      const source = await original(entry, libraryKey, opts.mapOptions, creators.get(entry.id));
+      const source = await original(
+        entry,
+        libraryKey,
+        opts.mapOptions,
+        creators.get(entry.id),
+      );
       const payloads = planImport(source, [], {
         mapOptions: opts.mapOptions,
       }).create;
@@ -368,7 +408,12 @@ const creators = await creatorIndex(input,opts.signal,opts.mapOptions);
   }
   async function persist(r, data, phase) {
     const { job, key } = r;
-    job.pack ??= await createPack(job.name, job.type, job.restricted, input.title);
+    job.pack ??= await createPack(
+      job.name,
+      job.type,
+      job.restricted,
+      input.title,
+    );
     const pack = job.pack;
     if (job.restricted) checkAccess(pack);
     let doc = r.id ? await pack.getDocument(r.id) : null;
@@ -473,8 +518,13 @@ const creators = await creatorIndex(input,opts.signal,opts.mapOptions);
       progress(phase, i);
       const chunk = await input.read(i);
       for (const entry of chunk.entries) {
-        const source = await original(entry, libraryKey, opts.mapOptions, creators.get(entry.id));
-        for (const { data,documentType } of planImport(source, [], {
+        const source = await original(
+          entry,
+          libraryKey,
+          opts.mapOptions,
+          creators.get(entry.id),
+        );
+        for (const { data, documentType } of planImport(source, [], {
           mapOptions: opts.mapOptions,
         }).create) {
           const r = records.get(flags(data).entryId);
@@ -485,8 +535,9 @@ const creators = await creatorIndex(input,opts.signal,opts.mapOptions);
           )
             continue;
           progress(phase, i);
-          if(documentType==="Item" && creators.has(entry.id))Object.assign(flags(data), structuredClone(creators.get(entry.id)));
- await persist(r, data, phase);
+          if (documentType === "Item" && creators.has(entry.id))
+            Object.assign(flags(data), structuredClone(creators.get(entry.id)));
+          await persist(r, data, phase);
           done++;
         }
       }

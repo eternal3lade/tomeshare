@@ -2,18 +2,29 @@ import { escapeHtml } from "@tomeshare/foundry-adapter";
 
 export function identityHtml(actor, identity = {}, patrons = []) {
   const selected = identity.patron ?? actor?.flags?.tomeshare?.patron ?? "";
-  const choices = patrons.filter(p => p.patron && p.uuid);
-  const picker = choices.length || selected ? `<label>Patron <select data-identity="patron">
+  const choices = patrons.filter((p) => p.patron && p.uuid);
+  const picker =
+    choices.length || selected
+      ? `<label>Patron <select data-identity="patron">
     <option value="">None</option>
-    ${selected && !choices.some(p => p.uuid === selected) ? '<option selected disabled>Source unavailable</option>' : ''}
-    ${choices.map(p => `<option value="${escapeHtml(p.uuid)}"${p.uuid === selected ? ' selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
-  </select></label>` : "";
+    ${selected && !choices.some((p) => p.uuid === selected) ? "<option selected disabled>Source unavailable</option>" : ""}
+    ${choices.map((p) => `<option value="${escapeHtml(p.uuid)}"${p.uuid === selected ? " selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+  </select></label>`
+      : "";
   const name = String(identity.name ?? actor?.name ?? "");
   const portrait = String(identity.portrait ?? actor?.img ?? "");
-  const token = String(identity.token ?? actor?.prototypeToken?.texture?.src ?? "");
-  const biography = String(identity.biography ?? actor?.system?.details?.biography?.value ?? "");
-  const physical = String(identity.physical ?? actor?.system?.details?.physical ?? "");
-  const narrative = String(identity.narrative ?? actor?.system?.details?.narrative ?? "");
+  const token = String(
+    identity.token ?? actor?.prototypeToken?.texture?.src ?? "",
+  );
+  const biography = String(
+    identity.biography ?? actor?.system?.details?.biography?.value ?? "",
+  );
+  const physical = String(
+    identity.physical ?? actor?.system?.details?.physical ?? "",
+  );
+  const narrative = String(
+    identity.narrative ?? actor?.system?.details?.narrative ?? "",
+  );
 
   return `<div class="ts22-identity">
   ${picker}
@@ -29,7 +40,7 @@ export function identityHtml(actor, identity = {}, patrons = []) {
 export function identityPatch(actor, identity = {}, patrons = []) {
   if (!actor) return {};
   const patch = {};
-  
+
   function validatePath(val) {
     if (typeof val !== "string") return undefined;
     const trimmed = val.trim();
@@ -37,7 +48,13 @@ export function identityPatch(actor, identity = {}, patrons = []) {
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || trimmed.startsWith("//")) {
       return undefined; // remote URL / protocol rejected
     }
-    if (trimmed.includes("<") || trimmed.includes(">") || trimmed.includes('"') || trimmed.includes("'") || trimmed.includes("javascript:")) {
+    if (
+      trimmed.includes("<") ||
+      trimmed.includes(">") ||
+      trimmed.includes('"') ||
+      trimmed.includes("'") ||
+      trimmed.includes("javascript:")
+    ) {
       return undefined; // XSS characters rejected
     }
     return trimmed;
@@ -94,8 +111,10 @@ export function identityPatch(actor, identity = {}, patrons = []) {
 
   if (Object.hasOwn(identity, "patron")) {
     const next = identity.patron || null;
-    if (next && !patrons.some(p => p.patron && p.uuid === next))
-      throw new Error("Patron unavailable. Choose an approved patron or clear the selection.");
+    if (next && !patrons.some((p) => p.patron && p.uuid === next))
+      throw new Error(
+        "Patron unavailable. Choose an approved patron or clear the selection.",
+      );
     if (next !== (actor?.flags?.tomeshare?.patron ?? null))
       patch["flags.tomeshare.patron"] = next;
   }

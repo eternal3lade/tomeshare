@@ -28,7 +28,9 @@ const options = {
 };
 await build({
   ...options,
-  entryPoints: { main: join(root, "src", free ? "main.js" : "with-creator.js") },
+  entryPoints: {
+    main: join(root, "src", free ? "main.js" : "with-creator.js"),
+  },
   external: ["./pdf.js"],
 });
 await build({

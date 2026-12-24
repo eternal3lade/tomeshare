@@ -499,7 +499,7 @@ describe("run-in virtue headings (P20)", () => {
             x: 74,
             y: 683,
             size: 8.5,
-            text: '“We ought to stick together, and we will.” The hill-folk are a stout people, fond of a warm hearth and the company of TOUGH AS OLD TREE-ROOTS friends – you know there is something worth fighting for. They are content with simple things, and are allowed to BREE-PONY enjoy some peace and quiet.',
+            text: "“We ought to stick together, and we will.” The hill-folk are a stout people, fond of a warm hearth and the company of TOUGH AS OLD TREE-ROOTS friends – you know there is something worth fighting for. They are content with simple things, and are allowed to BREE-PONY enjoy some peace and quiet.",
             capsRuns: [
               { text: "TOUGH AS OLD TREE-ROOTS", size: 9, x: 73.7, y: 649.4 },
               { text: "BREE-PONY", size: 9, x: 317.5, y: 625.4 },
@@ -648,7 +648,9 @@ describe("run-in virtue headings (P20)", () => {
             y: 205,
             size: 9,
             text: "ITEMS OF SUPERIOR WORTH",
-            capsRuns: [{ text: "ITEMS OF SUPERIOR WORTH", size: 9, x: 96, y: 205 }],
+            capsRuns: [
+              { text: "ITEMS OF SUPERIOR WORTH", size: 9, x: 96, y: 205 },
+            ],
           },
         ],
       },
@@ -757,7 +759,9 @@ describe("run-in virtue headings (P20)", () => {
             y: 300,
             size: 9,
             text: "BOX OF INVENTED RULES",
-            capsRuns: [{ text: "BOX OF INVENTED RULES", size: 9, x: 96, y: 300 }],
+            capsRuns: [
+              { text: "BOX OF INVENTED RULES", size: 9, x: 96, y: 300 },
+            ],
           },
           {
             kind: "body",
@@ -794,7 +798,9 @@ describe("run-in virtue headings (P20)", () => {
     ];
     const res = extractCommonVirtues(pages, FP, {
       sections: ["common virtues"],
-      inlineRegions: [{ title: "box of invented rules", start: /^box of invented rules$/i }],
+      inlineRegions: [
+        { title: "box of invented rules", start: /^box of invented rules$/i },
+      ],
     });
     const entries = assembleVirtues(res, {
       fingerprint: FP,

@@ -134,12 +134,31 @@ it("never maps virtue feature entries into culture documents (P12)", () => {
   } as unknown as ContentEntry;
   expect(mapCulture(feature, "b")).toBeNull();
 });
-it("grants base stealth and ASI once, never a lineage's additions",()=>{
- const e=culture(["Quiet Feet","You have proficiency in the Stealth skill."],["Ability Score Increase","Your Dexterity score increases by 2."],["Subculture","Pick a path."],["Ability Score Increase","Your Wisdom score increases by 1."]);
- const nodes=Object.values(mapCulture(e,"b")!.data.system.advancement);
- expect(nodes).toMatchObject([{type:"Trait",level:0,configuration:{grants:["skills:ste"]}},{type:"AbilityScoreImprovement",level:0,configuration:{points:0,fixed:{dex:2}}}]);
+it("grants base stealth and ASI once, never a lineage's additions", () => {
+  const e = culture(
+    ["Quiet Feet", "You have proficiency in the Stealth skill."],
+    ["Ability Score Increase", "Your Dexterity score increases by 2."],
+    ["Subculture", "Pick a path."],
+    ["Ability Score Increase", "Your Wisdom score increases by 1."],
+  );
+  const nodes = Object.values(mapCulture(e, "b")!.data.system.advancement);
+  expect(nodes).toMatchObject([
+    { type: "Trait", level: 0, configuration: { grants: ["skills:ste"] } },
+    {
+      type: "AbilityScoreImprovement",
+      level: 0,
+      configuration: { points: 0, fixed: { dex: 2 } },
+    },
+  ]);
 });
-it("keeps a free point separate from mandatory scores",()=>{
- const e=culture(["Ability Score Increase","Your Strength, Intelligence, and Charisma scores each increase by 1. Then, increase one ability score of your choice by 1."]);
- expect(Object.values(mapCulture(e,"b")!.data.system.advancement)).toMatchObject([{configuration:{points:1,cap:2,fixed:{str:1,int:1,cha:1}}}]);
+it("keeps a free point separate from mandatory scores", () => {
+  const e = culture([
+    "Ability Score Increase",
+    "Your Strength, Intelligence, and Charisma scores each increase by 1. Then, increase one ability score of your choice by 1.",
+  ]);
+  expect(
+    Object.values(mapCulture(e, "b")!.data.system.advancement),
+  ).toMatchObject([
+    { configuration: { points: 1, cap: 2, fixed: { str: 1, int: 1, cha: 1 } } },
+  ]);
 });

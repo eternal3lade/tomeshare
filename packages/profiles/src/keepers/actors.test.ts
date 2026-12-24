@@ -20,7 +20,8 @@ const b = (
   text: string,
 ): FlowBlock => ({ kind, col: 0, y, x, size, text });
 
-const body = (x: number, y: number, text: string): FlowBlock => b("body", x, y, 8, text);
+const body = (x: number, y: number, text: string): FlowBlock =>
+  b("body", x, y, 8, text);
 
 const page = (n: number, blocks: FlowBlock[]): FlowPage => ({
   page: n,
@@ -100,7 +101,14 @@ describe("keepers actors", () => {
     const v = es.find((e) => e.name === "Test Villain");
     expect(v).toBeDefined();
     if (!v || v.kind !== "adversary") throw new Error("unreachable");
-    expect(v.scores).toMatchObject({ str: 20, dex: 12, con: 18, int: 6, wis: 14, cha: 8 });
+    expect(v.scores).toMatchObject({
+      str: 20,
+      dex: 12,
+      con: 18,
+      int: 6,
+      wis: 14,
+      cha: 8,
+    });
     expect(v.stats.occupation).toBe("Guardian");
     expect(v.stats.speed).toBe("30 ft.");
     expect(v.stats.saving_throws).toBe("Str +7");
@@ -127,14 +135,18 @@ describe("keepers actors", () => {
       [
         page(60, [
           b("heading", 79, 600, 13, "Lady Galadriel"),
-          body(79, 400, "Medium humanoid (Elf) INT 20 (+5) WIS 20 (+5) CHA 20 (+5) OCCUPATION Ruler ARMOUR CLASS 15"),
+          body(
+            79,
+            400,
+            "Medium humanoid (Elf) INT 20 (+5) WIS 20 (+5) CHA 20 (+5) OCCUPATION Ruler ARMOUR CLASS 15",
+          ),
         ]),
       ],
       opts,
     );
-    expect(es.map((e) => [e.name, e.tags.includes("patron")] as const)).toEqual([
-      ["Lady Galadriel", true],
-    ]);
+    expect(es.map((e) => [e.name, e.tags.includes("patron")] as const)).toEqual(
+      [["Lady Galadriel", true]],
+    );
   });
 
   it("trims glued prose tails and detects tracking noise", () => {
@@ -143,8 +155,12 @@ describe("keepers actors", () => {
         "Zagruk, the Voice From Beyond on a staff topped with an owl skull for support.",
       ),
     ).toBe("Zagruk, the Voice From Beyond");
-    expect(__test.trimHeadingTail("Osklhûg cover the presence of the Dragon.")).toBe("Osklhûg");
-    expect(__test.trimHeadingTail("Nenya, the Ring of Water")).toBe("Nenya, the Ring of Water");
+    expect(
+      __test.trimHeadingTail("Osklhûg cover the presence of the Dragon."),
+    ).toBe("Osklhûg");
+    expect(__test.trimHeadingTail("Nenya, the Ring of Water")).toBe(
+      "Nenya, the Ring of Water",
+    );
     expect(__test.isTrackedNoise("W ay l ayers and P i l grims")).toBe(true);
     expect(__test.isTrackedNoise("Glorfindel")).toBe(false);
   });
@@ -158,7 +174,9 @@ describe("keepers actors", () => {
       ),
     ]);
     const es = actors([orphan, ...pages], opts);
-    const w = es.flatMap((e) => e.warnings).find((x) => x.code === "adversary.not_found");
+    const w = es
+      .flatMap((e) => e.warnings)
+      .find((x) => x.code === "adversary.not_found");
     expect(w?.message).toContain("p. 90");
   });
 });
@@ -179,16 +197,27 @@ describe("keepers actors against the real flow", () => {
       };
       const es = actors(flow.flow, opts);
       const names = es.map((e) => e.name);
-      for (const want of ["Celeborn", "Galadriel", "Vorag the Elf-hunter", "Morlhoss, the Dark Whisper"])
+      for (const want of [
+        "Celeborn",
+        "Galadriel",
+        "Vorag the Elf-hunter",
+        "Morlhoss, the Dark Whisper",
+      ])
         expect(names, `missing ${want}`).toContain(want);
       // descriptive spread headings and drifting section titles are not people
-      for (const bad of ["The Lord and Lady of Lórien", "Waylayers and Pilgrims"])
+      for (const bad of [
+        "The Lord and Lady of Lórien",
+        "Waylayers and Pilgrims",
+      ])
         expect(names, `bogus entity ${bad}`).not.toContain(bad);
       // the Orc stat table on p.67 belongs to Vorag (its traits name him),
       // not to the robber who appears on p.68 without a stat block
       const sc = (n: string) =>
-        ((es.find((e) => e.name === n) as unknown as { scores: Record<string, number> })
-          ?.scores ?? {}) as Record<string, number>;
+        ((
+          es.find((e) => e.name === n) as unknown as {
+            scores: Record<string, number>;
+          }
+        )?.scores ?? {}) as Record<string, number>;
       expect(sc("Vorag the Elf-hunter").str).toBe(16);
       expect(sc("Celeborn").cha).toBe(20);
       expect(sc("Galadriel").wis).toBe(20);
@@ -198,9 +227,9 @@ describe("keepers actors against the real flow", () => {
     "names every expected figure on the real audit flow",
     async () => {
       const { readFile } = await import("node:fs/promises");
-      const flow = JSON.parse(
-        await readFile(flowPath as string, "utf8"),
-      ) as { flow: FlowPage[] };
+      const flow = JSON.parse(await readFile(flowPath as string, "utf8")) as {
+        flow: FlowPage[];
+      };
       const es = actors(flow.flow, opts);
       const names = es.map((e) => e.name);
       for (const want of [
@@ -214,12 +243,18 @@ describe("keepers actors against the real flow", () => {
         "Daegûr, the Shadow of Death",
         "Dorlas the Messenger",
         "Edrain, Steward of the Dwarf House",
-      ]) expect(names).toContain(want);
+      ])
+        expect(names).toContain(want);
       // no degenerate names and no sentence-shaped names
-      for (const n of names) expect(n.length, `degenerate name ${n}`).toBeGreaterThan(2);
-      expect(names.some((n) => /[a-z]{4,}\s+[a-z]{4,}\s+[a-z]{4,}\s+\./.test(n))).toBe(false);
+      for (const n of names)
+        expect(n.length, `degenerate name ${n}`).toBeGreaterThan(2);
+      expect(
+        names.some((n) => /[a-z]{4,}\s+[a-z]{4,}\s+[a-z]{4,}\s+\./.test(n)),
+      ).toBe(false);
       // patrons tagged
-      expect(es.filter((e) => e.tags.includes("patron")).length).toBeGreaterThanOrEqual(2);
+      expect(
+        es.filter((e) => e.tags.includes("patron")).length,
+      ).toBeGreaterThanOrEqual(2);
       // stat integrity: most entries carry ability scores
       const scored = es.filter(
         (e) => e.kind === "adversary" && Object.keys(e.scores).length >= 3,
@@ -235,7 +270,9 @@ describe("keepers actors against the real flow", () => {
       const elladanStats = (elladan as { stats: Record<string, string> }).stats;
       expect(elladanStats["speed"]).toBe("40 ft.");
       expect(elladanStats["saving_throws"]).toContain("Con +5");
-      expect((elladan?.traits ?? []).map((t) => t.name)).toContain("AGAINST THE UNSEEN");
+      expect((elladan?.traits ?? []).map((t) => t.name)).toContain(
+        "AGAINST THE UNSEEN",
+      );
       // column-interleaved prose must not bleed into stat values
       const celeborn = es.find((e) => e.name === "Celeborn");
       const cstats = (celeborn as { stats: Record<string, string> }).stats;
@@ -253,15 +290,29 @@ describe("keepers actors against the real flow", () => {
  * block to the twins, dropped score pairs whose header and values are
  * split by an interleaved biography line, and leaked biography fragments
  * into stat values. These cases pin the corrected behaviour. */
-describe.skipIf(!existsSync("../TomeShare-workspace/P25-keepers/fixed/flow.json"))("keepers actors against the fixed flow — P25.2a corrections", () => {
+describe.skipIf(
+  !existsSync("../TomeShare-workspace/P25-keepers/fixed/flow.json"),
+)("keepers actors against the fixed flow — P25.2a corrections", () => {
   const flowPath = "../TomeShare-workspace/P25-keepers/fixed/flow.json";
-  const bodyText = (e: { body: Array<{ type: string; text?: string; items?: Array<{ text: string }> }> }) =>
+  const bodyText = (e: {
+    body: Array<{
+      type: string;
+      text?: string;
+      items?: Array<{ text: string }>;
+    }>;
+  }) =>
     e.body
-      .map((p) => (p.type === "paragraph" ? (p.text ?? "") : (p.items ?? []).map((i) => i.text).join(" ")))
+      .map((p) =>
+        p.type === "paragraph"
+          ? (p.text ?? "")
+          : (p.items ?? []).map((i) => i.text).join(" "),
+      )
       .join(" ");
   const load = async () => {
     const { readFile } = await import("node:fs/promises");
-    const flow = JSON.parse(await readFile(flowPath, "utf8")) as { flow: FlowPage[] };
+    const flow = JSON.parse(await readFile(flowPath, "utf8")) as {
+      flow: FlowPage[];
+    };
     return actors(flow.flow, opts) as Array<
       Extract<ReturnType<typeof actors>[number], { kind: "adversary" }>
     >;
@@ -293,19 +344,41 @@ describe.skipIf(!existsSync("../TomeShare-workspace/P25-keepers/fixed/flow.json"
     const byName = new Map(es.map((e) => [e.name, e]));
     const z = byName.get("Zagruk, the Voice From Beyond");
     expect(z).toBeDefined();
-    expect(z!.scores).toEqual({ str: 12, dex: 14, con: 14, int: 16, wis: 14, cha: 8 });
+    expect(z!.scores).toEqual({
+      str: 12,
+      dex: 14,
+      con: 14,
+      int: 16,
+      wis: 14,
+      cha: 8,
+    });
     expect(z!.stats["hit_points"]).toBe("52 (8d8 + 16)");
     expect(z!.warnings).toEqual([]);
     expect(bodyText(z!)).toContain("Orcish standards");
 
     const o = byName.get("Osklhûg");
     expect(o).toBeDefined();
-    expect(o!.scores).toEqual({ str: 18, dex: 10, con: 18, int: 6, wis: 11, cha: 12 });
-    expect(o!.stats["languages"]).toBe("understands Black Speech but can't speak");
+    expect(o!.scores).toEqual({
+      str: 18,
+      dex: 10,
+      con: 18,
+      int: 6,
+      wis: 11,
+      cha: 12,
+    });
+    expect(o!.stats["languages"]).toBe(
+      "understands Black Speech but can't speak",
+    );
     expect(o!.warnings).toEqual([]);
     // the ACTIONS block printed beside the stats block is kept with its NPC
     expect(o!.attacks.map((a) => a.name)).toEqual(
-      expect.arrayContaining(["MULTIATTACK", "BITE", "CLAWS", "TAIL", "SMOKE BREATH"]),
+      expect.arrayContaining([
+        "MULTIATTACK",
+        "BITE",
+        "CLAWS",
+        "TAIL",
+        "SMOKE BREATH",
+      ]),
     );
   });
 
@@ -331,30 +404,49 @@ describe.skipIf(!existsSync("../TomeShare-workspace/P25-keepers/fixed/flow.json"
     );
     expect(g!.attacks.map((a) => a.name)).toContain("HEALING TOUCH");
     expect(g!.stats["damage_resistances"]).toBe("necrotic, psychic, radiant");
-    expect(g!.stats["condition_immunities"]).toBe("charmed, exhaustion, frightened");
+    expect(g!.stats["condition_immunities"]).toBe(
+      "charmed, exhaustion, frightened",
+    );
     const gbody = bodyText(g!);
     expect(gbody).not.toMatch(/STR\s+DEX/);
     expect(gbody).not.toMatch(/CON\s+INT\s+WIS/);
-    expect(g!.scores).toMatchObject({ str: 18, dex: 14, con: 14, int: 13, wis: 16, cha: 20 });
+    expect(g!.scores).toMatchObject({
+      str: 18,
+      dex: 14,
+      con: 14,
+      int: 13,
+      wis: 16,
+      cha: 20,
+    });
 
     const a = byName.get("Asfaloth");
     expect(a).toBeDefined();
-    expect(a!.scores).toMatchObject({ str: 16, dex: 17, con: 16, int: 6, wis: 15, cha: 15 });
+    expect(a!.scores).toMatchObject({
+      str: 16,
+      dex: 17,
+      con: 16,
+      int: 6,
+      wis: 15,
+      cha: 15,
+    });
     expect(a!.stats["languages"]).toBe("understands Sindarin but can't speak");
   });
 
   it("audits every entry: no header keys, page heads or cross-block bleed in stats fields", async () => {
     const es = await load();
     expect(es).toHaveLength(44);
-    expect(es.flatMap(e=>e.warnings)).toEqual([]);
-    expect(es.map(e=>e.name)).toContain("Damron the Smith");
-    const KEY_HDR = /\b(?:STR|DEX|CON|INT|WIS|CHA)\s+(?:\d+\s*\([+−-]\d+\)\s*)+(?:STR|DEX|CON|INT|WIS|CHA)\b/;
+    expect(es.flatMap((e) => e.warnings)).toEqual([]);
+    expect(es.map((e) => e.name)).toContain("Damron the Smith");
+    const KEY_HDR =
+      /\b(?:STR|DEX|CON|INT|WIS|CHA)\s+(?:\d+\s*\([+−-]\d+\)\s*)+(?:STR|DEX|CON|INT|WIS|CHA)\b/;
     const PAGE_HEAD = /\s\d{1,3}\.\s*[A-Z][A-Z\s]+\s*$/;
     for (const e of es) {
       for (const [k, v] of Object.entries(e.stats)) {
         expect(`${e.name} ${k}=${v}`).not.toMatch(KEY_HDR);
         expect(`${e.name} ${k}=${v}`).not.toMatch(PAGE_HEAD);
-        expect(`${e.name} ${k}=${v}`).not.toMatch(/Orcish standards|of the House of the Swanship/);
+        expect(`${e.name} ${k}=${v}`).not.toMatch(
+          /Orcish standards|of the House of the Swanship/,
+        );
       }
     }
   });

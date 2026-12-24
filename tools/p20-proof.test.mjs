@@ -67,9 +67,11 @@ test("declared alias resolves only to a unique expected-kind candidate", () => {
     "missing",
   );
   // Exact unique match on the declared name resolves it, with provenance.
-  const ok = audit([unit], [{ ...entry, name: "Other Name" }], [
-    { ...alias, actualName: "Other Name" },
-  ]);
+  const ok = audit(
+    [unit],
+    [{ ...entry, name: "Other Name" }],
+    [{ ...alias, actualName: "Other Name" }],
+  );
   assert.equal(ok.matched, 1);
   assert.equal(ok.rows[0].acceptedAlias.actualName, "Other Name");
   // Wrong kind behind the alias stays a gap.

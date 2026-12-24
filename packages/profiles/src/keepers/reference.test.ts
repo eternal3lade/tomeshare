@@ -137,12 +137,19 @@ describe("keepers references against the real fixed flow", () => {
       expect(landmarks.map((e) => e.name)).toContain("Ost Breniellin");
       expect(landmarks.map((e) => e.name)).toContain("Whitethorn Hay");
       for (const loc of locations) {
-        expect(loc.links.length, `no pages linked for ${loc.name}`).toBeGreaterThan(0);
+        expect(
+          loc.links.length,
+          `no pages linked for ${loc.name}`,
+        ).toBeGreaterThan(0);
       }
       // All three d12 roll tables, complete and sequenced.
       const tables = entries.filter((e) => e.kind === "table");
       expect([...names("table")].sort()).toEqual(
-        ["Elf-minstrel Songs", "Exploring the Markets", "Many Meetings in Rivendell"].sort(),
+        [
+          "Elf-minstrel Songs",
+          "Exploring the Markets",
+          "Many Meetings in Rivendell",
+        ].sort(),
       );
       for (const table of tables) {
         expect(table.formula).toBe("1d12");

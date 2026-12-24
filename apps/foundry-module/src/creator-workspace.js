@@ -240,7 +240,8 @@ function workspaceClass() {
           const term = input.value.trim().toLowerCase();
           const step = this.state.step;
           el.querySelectorAll(`[data-card="${step}"]`).forEach((card) => {
-            card.hidden = !card.dataset.name.toLowerCase().includes(term) ||
+            card.hidden =
+              !card.dataset.name.toLowerCase().includes(term) ||
               (!!book?.value && card.dataset.book !== book.value);
           });
         };
@@ -424,22 +425,35 @@ function workspaceClass() {
     #bookFilter(rows) {
       const books = new Map();
       for (const row of rows) {
-        if (!books.has(row.book)) books.set(row.book, {
-          value: books.size + 1,
-          title: this.#sourceLabel(row) || `Book ${books.size + 1}`,
-        });
+        if (!books.has(row.book))
+          books.set(row.book, {
+            value: books.size + 1,
+            title: this.#sourceLabel(row) || `Book ${books.size + 1}`,
+          });
       }
-      const options = [...books.values()].map(({value, title}) =>
-        `<option value="${value}">${esc(title)}</option>`).join("");
+      const options = [...books.values()]
+        .map(
+          ({ value, title }) =>
+            `<option value="${value}">${esc(title)}</option>`,
+        )
+        .join("");
       return {
-        control: books.size < 2 ? "" : `<select data-book-filter aria-label="Filter by book"><option value="">All books</option>${options}</select>`,
-        value: row => books.get(row.book).value,
+        control:
+          books.size < 2
+            ? ""
+            : `<select data-book-filter aria-label="Filter by book"><option value="">All books</option>${options}</select>`,
+        value: (row) => books.get(row.book).value,
       };
     }
 
     #cardLabel(row) {
-      return [this.#sourceLabel(row), row.duplicate && "Duplicate", row.revision && "Revision"]
-        .filter(Boolean).join(" · ");
+      return [
+        this.#sourceLabel(row),
+        row.duplicate && "Duplicate",
+        row.revision && "Revision",
+      ]
+        .filter(Boolean)
+        .join(" · ");
     }
 
     #browse(step, type, hint, provided) {
@@ -447,10 +461,16 @@ function workspaceClass() {
       const label = steps.find((x) => x[0] === step)[1];
       // Applied choices are locked: the Creator never re-specces the sheet.
       if (s.applied?.has(step)) {
-        const extra = step === "calling" && !this.actor.items.some(isElfLord)
-          ? s.rows.filter(r => isElfLord(r) && !r.blocked).map(r =>
-              `<button type="button" data-action="addCalling" data-uuid="${esc(r.uuid)}">Add ${esc(r.name)} · ${esc(this.#sourceLabel(r))}</button>`
-            ).join("") : "";
+        const extra =
+          step === "calling" && !this.actor.items.some(isElfLord)
+            ? s.rows
+                .filter((r) => isElfLord(r) && !r.blocked)
+                .map(
+                  (r) =>
+                    `<button type="button" data-action="addCalling" data-uuid="${esc(r.uuid)}">Add ${esc(r.name)} · ${esc(this.#sourceLabel(r))}</button>`,
+                )
+                .join("")
+            : "";
         return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p><b>${esc(s.selected[step]?.name ?? "Your " + label.toLowerCase())}</b> is already on the sheet and cannot be changed from the Creator. Edit it directly on the character sheet if it must change.</p>${extra}</div>`;
       }
       const taken = (row) =>
@@ -460,10 +480,12 @@ function workspaceClass() {
             i._stats?.compendiumSource === row.uuid ||
             (i.type === row.type &&
               (i.name?.trim().toLowerCase() === row.name.trim().toLowerCase() ||
-                (!isElfLord(row) && ["class", "race", "background"].includes(row.type)))),
+                (!isElfLord(row) &&
+                  ["class", "race", "background"].includes(row.type)))),
         );
       const rows =
-        provided ?? s.rows.filter((r) => r.type === type && !r.blocked && !taken(r));
+        provided ??
+        s.rows.filter((r) => r.type === type && !r.blocked && !taken(r));
       const filter = this.#bookFilter(rows);
       const cards = rows
         .map((r) => {
@@ -843,7 +865,7 @@ function workspaceClass() {
     static async #onAddCalling(event, target) {
       const s = this.state;
       if (s.busy || !s.applied?.has("calling")) return;
-      const row = s.rows.find(r => r.uuid === target.dataset.uuid);
+      const row = s.rows.find((r) => r.uuid === target.dataset.uuid);
       if (!row || !isElfLord(row) || row.blocked) return;
       s.busy = true;
       try {

@@ -245,8 +245,11 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
             const gap = i.x - prev.x - prev.w;
             const high = Math.max(prev.size, i.size);
             const low = Math.min(prev.size, i.size);
-            if ((gap > 2 * high && high >= 1.4 * low) ||
-                (gap > high * 0.6 && low >= displaySize)) parts.push([]);
+            if (
+              (gap > 2 * high && high >= 1.4 * low) ||
+              (gap > high * 0.6 && low >= displaySize)
+            )
+              parts.push([]);
           }
           parts.at(-1).push(i);
         }
@@ -285,7 +288,9 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
           const cluster = [a, ...band].sort((m, n) => m.x0 - n.x0);
           if (!cluster.some((c) => spacedLetters(c.items))) continue;
           const merged = { ...a };
-          merged.items = cluster.flatMap((c) => c.items).sort((m, n) => m.x - n.x);
+          merged.items = cluster
+            .flatMap((c) => c.items)
+            .sort((m, n) => m.x - n.x);
           merged.text = joinItems(merged.items);
           merged.x0 = Math.min(...cluster.map((c) => c.x0));
           merged.x1 = Math.max(...cluster.map((c) => c.x1));

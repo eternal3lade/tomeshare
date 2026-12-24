@@ -77,7 +77,7 @@ export function mapCulture(
     advancement.push({
       _id: `tsCulture${String(advancement.length).padStart(7, "0")}`,
       type,
-      name:title,
+      name: title,
       level: 0,
       configuration,
       value: {},
@@ -128,13 +128,29 @@ export function mapCulture(
       break;
     }
     if (label === "ability score increase") {
-      const match=/^Your (.+?) scores? (?:each )?increases? by ([12])\.( Then, increase one ability score of your choice by 1\.)?$/i.exec(block.text.trim());
-      const abilities=names(match?.[1]??"").map(n=>n.toLowerCase());
-      if(!match||!abilities.every(n=>/^(strength|dexterity|constitution|intelligence|wisdom|charisma)$/.test(n))) manual.add(block.term);
-      else add("AbilityScoreImprovement",block.term,{
-        points:match[3]?1:0, cap:2, locked:[],
-        fixed:Object.fromEntries(abilities.map(n=>[n.slice(0,3),Number(match[2])]))
-      });
+      const match =
+        /^Your (.+?) scores? (?:each )?increases? by ([12])\.( Then, increase one ability score of your choice by 1\.)?$/i.exec(
+          block.text.trim(),
+        );
+      const abilities = names(match?.[1] ?? "").map((n) => n.toLowerCase());
+      if (
+        !match ||
+        !abilities.every((n) =>
+          /^(strength|dexterity|constitution|intelligence|wisdom|charisma)$/.test(
+            n,
+          ),
+        )
+      )
+        manual.add(block.term);
+      else
+        add("AbilityScoreImprovement", block.term, {
+          points: match[3] ? 1 : 0,
+          cap: 2,
+          locked: [],
+          fixed: Object.fromEntries(
+            abilities.map((n) => [n.slice(0, 3), Number(match[2])]),
+          ),
+        });
       continue;
     }
     for (const sentence of block.text.split(/\.\s+|\.$/)) {
@@ -203,8 +219,7 @@ export function mapCulture(
         for (const name of unresolved) printedLanguages.add(name);
         const known = list.filter((n) => !unresolved.includes(n));
         if (known.length) trait(block.term, ["languages"], known);
-      }
-      else if (/proficiency (?:in|with)/i.test(sentence))
+      } else if (/proficiency (?:in|with)/i.test(sentence))
         manual.add(block.term);
       if (label === "size") {
         const size = /^Your size is (Medium|Small)$/i.exec(sentence)?.[1];
@@ -249,12 +264,12 @@ export function mapCulture(
           source,
           provenance: entry.provenance,
           structured: {
-          parentId: entry.id,
-          manual: [...manual],
-          ...(printedLanguages.size
-            ? { languages: [...printedLanguages] }
-            : {}),
-        },
+            parentId: entry.id,
+            manual: [...manual],
+            ...(printedLanguages.size
+              ? { languages: [...printedLanguages] }
+              : {}),
+          },
         },
       },
     },

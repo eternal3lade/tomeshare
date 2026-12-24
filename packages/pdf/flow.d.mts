@@ -7,8 +7,12 @@ export interface FlowItem {
   w: number;
   size: number;
 }
-export function spacedLetters(items: Array<Pick<FlowItem, "str" | "x" | "w">>): boolean;
-export function joinItems(items: Array<Pick<FlowItem, "str" | "x" | "w">>): string;
+export function spacedLetters(
+  items: Array<Pick<FlowItem, "str" | "x" | "w">>,
+): boolean;
+export function joinItems(
+  items: Array<Pick<FlowItem, "str" | "x" | "w">>,
+): string;
 export interface FlowBlock {
   kind: string;
   text: string;
@@ -24,5 +28,9 @@ export interface FlowHalfPage {
 }
 export function readFlow(
   doc: unknown,
-  opts?: { onlyPages?: number[]; writeOverlay?: unknown; onPage?: (p: number, n: number) => void },
+  opts?: {
+    onlyPages?: number[];
+    writeOverlay?: unknown;
+    onPage?: (p: number, n: number) => void;
+  },
 ): Promise<{ results: unknown[]; flow: FlowHalfPage[]; repeated: unknown[] }>;

@@ -151,7 +151,8 @@ function findInlineHeads(
         run.size - next.size < 0.5 &&
         Math.abs(next.x - run.x) < 10;
     }
-    if (isHead) heads.push({ name: displayName(run.text), start: idx, end: cursor });
+    if (isHead)
+      heads.push({ name: displayName(run.text), start: idx, end: cursor });
   }
   return heads;
 }

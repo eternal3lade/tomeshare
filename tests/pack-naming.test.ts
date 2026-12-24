@@ -2,8 +2,7 @@ import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 
 async function loadMain() {
-  if (!globalThis.Hooks)
-    vi.stubGlobal("Hooks", { on: vi.fn(), once: vi.fn() });
+  if (!globalThis.Hooks) vi.stubGlobal("Hooks", { on: vi.fn(), once: vi.fn() });
   if (!globalThis.game) vi.stubGlobal("game", { packs: [], user: {} });
   return import("../apps/foundry-module/src/main.js");
 }
@@ -33,9 +32,15 @@ function source(title = "Synthetic") {
       kind: i ? "journal" : "feature",
       provenance: { book, pages: [{ start: 1 }], sectionPath: ["Synthetic"] },
       body: [{ type: "paragraph", text: i ? "Chapter" : "Target" }],
-      ...(i ? { links: [{ role: "reference", target: feature, name: "Target" }] } : {}),
+      ...(i
+        ? { links: [{ role: "reference", target: feature, name: "Target" }] }
+        : {}),
     };
-    const raw = JSON.stringify({ ...header, bundleId: chunkId, entries: [entry] });
+    const raw = JSON.stringify({
+      ...header,
+      bundleId: chunkId,
+      entries: [entry],
+    });
     files.set(`chunk-${chunkId}.json`, raw);
     return {
       chunkId,
@@ -101,7 +106,10 @@ async function boot(preset: string[], filed = false, title = "Synthetic") {
     }
     async update(delta: Record<string, unknown>) {
       const cur = rows.find((r) => r._id === this.id)!;
-      const d = delta as { pages?: { _id?: string }[]; flags?: Record<string, unknown> };
+      const d = delta as {
+        pages?: { _id?: string }[];
+        flags?: Record<string, unknown>;
+      };
       if (d.pages) {
         const pages = (cur.pages ?? []) as { _id?: string }[];
         for (const p of clone(d.pages)) {
@@ -172,8 +180,18 @@ async function boot(preset: string[], filed = false, title = "Synthetic") {
     user: { isGM: true },
     folders: [],
     packs: [
-      pack("Item", title==="Synthetic"?"world.tomeshare-synthetic":"world.tomeshare-keepers-elven-rings"),
-      pack("JournalEntry", title==="Synthetic"?"world.tomeshare-synthetic-journalentry":"world.tomeshare-keepers-elven-rings-journalentry"),
+      pack(
+        "Item",
+        title === "Synthetic"
+          ? "world.tomeshare-synthetic"
+          : "world.tomeshare-keepers-elven-rings",
+      ),
+      pack(
+        "JournalEntry",
+        title === "Synthetic"
+          ? "world.tomeshare-synthetic-journalentry"
+          : "world.tomeshare-keepers-elven-rings-journalentry",
+      ),
       ...(preset.length
         ? [
             pack("Item", preset[0], true),
@@ -183,27 +201,44 @@ async function boot(preset: string[], filed = false, title = "Synthetic") {
     ],
   });
   vi.stubGlobal("Hooks", { on: vi.fn(), once: vi.fn() });
-  vi.stubGlobal("ui", { notifications: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
+  vi.stubGlobal("ui", {
+    notifications: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  });
   vi.stubGlobal(
     "fetch",
-    async (url: string) => new Response(source(title).get(url.split("/").pop()!)),
+    async (url: string) =>
+      new Response(source(title).get(url.split("/").pop()!)),
   );
-  vi.spyOn(console, "error").mockImplementation((...a) => { if (process.env.TS_DEBUG) console.log("CAP", ...a); });
+  vi.spyOn(console, "error").mockImplementation((...a) => {
+    if (process.env.TS_DEBUG) console.log("CAP", ...a);
+  });
   const { runImport } = await import("../apps/foundry-module/src/main.js");
-  return { rows, deleted, configured, created, run: () => runImport("manifest.json", undefined) };
+  return {
+    rows,
+    deleted,
+    configured,
+    created,
+    run: () => runImport("manifest.json", undefined),
+  };
 }
 
 it("derives book slugs that are lowercase, word-safe and capped", async () => {
   const { bookSlug } = await loadMain();
   expect(
-    bookSlug({ title: "The Lord of the Rings Roleplaying Core Rulebook", libraryKey }),
+    bookSlug({
+      title: "The Lord of the Rings Roleplaying Core Rulebook",
+      libraryKey,
+    }),
   ).toBe("tomeshare-lord-of-the-rings-roleplaying-core-rulebook");
-  expect(bookSlug({ title: "Goblins of the Misty Mountains", libraryKey })).toBe(
-    "tomeshare-goblins-of-the-misty-mountains",
+  expect(
+    bookSlug({ title: "Goblins of the Misty Mountains", libraryKey }),
+  ).toBe("tomeshare-goblins-of-the-misty-mountains");
+  expect(bookSlug({ title: "  !!! ", libraryKey })).toBe(
+    `tomeshare-${libraryKey.slice(0, 12)}`,
   );
-  expect(bookSlug({ title: "  !!! ", libraryKey })).toBe(`tomeshare-${libraryKey.slice(0, 12)}`);
   const long = bookSlug({
-    title: "The Extremely Long Supplement Of Everlasting Darkness And Unfinished Tales Of Durin",
+    title:
+      "The Extremely Long Supplement Of Everlasting Darkness And Unfinished Tales Of Durin",
     libraryKey,
   });
   expect(long.length).toBeLessThanOrEqual("tomeshare-".length + 48);
@@ -211,10 +246,19 @@ it("derives book slugs that are lowercase, word-safe and capped", async () => {
 });
 
 it("imports under the book slug and retires hash-named legacy packs", async () => {
-  const { rows, deleted, configured, created, run } =
-    await boot(["world.tomeshare-33333333"]);
+  const { rows, deleted, configured, created, run } = await boot([
+    "world.tomeshare-33333333",
+  ]);
   const result = await run();
-  if (process.env.TS_DEBUG) console.log("RES", JSON.stringify({slug:result.slug,retired:result.retiredPacks,actions:result.actions}));
+  if (process.env.TS_DEBUG)
+    console.log(
+      "RES",
+      JSON.stringify({
+        slug: result.slug,
+        retired: result.retiredPacks,
+        actions: result.actions,
+      }),
+    );
   expect(result).toMatchObject({
     ok: true,
     slug: "world.tomeshare-synthetic".replace("world.", ""),
@@ -232,17 +276,17 @@ it("imports under the book slug and retires hash-named legacy packs", async () =
     "world.tomeshare-synthetic-journalentry",
   ]);
   expect(created).toEqual([
-  { name: "Synthetic", type: "Compendium", color: "#1b5e20" },
-]);
+    { name: "Synthetic", type: "Compendium", color: "#1b5e20" },
+  ]);
   expect(configured.map(([c]) => c)).toEqual([
     "world.tomeshare-synthetic",
     "world.tomeshare-synthetic-journalentry",
   ]);
   const written = rows.filter((r) => r.pack === "world.tomeshare-synthetic");
   expect(written.length).toBeGreaterThan(0);
-  expect(
-    written.every((r) => r.flags.tomeshare.bundleId === libraryKey),
-  ).toBe(true);
+  expect(written.every((r) => r.flags.tomeshare.bundleId === libraryKey)).toBe(
+    true,
+  );
 });
 
 it("keeps legacy packs that hold documents from another book", async () => {
@@ -261,10 +305,10 @@ it("leaves packs the GM already filed by hand", async () => {
   expect(result.filedPacks).toEqual([]);
 });
 
-it("files registered books by series with a separate Keepers slug", async()=>{
- const title="Keepers of the Elven Rings";
- const {created,run}=await boot([],false,title);
- const result=await run();
- expect(result?.slug).toBe("tomeshare-keepers-elven-rings");
- expect(created[0]?.name).toBe("The Lord of the Rings Roleplaying");
+it("files registered books by series with a separate Keepers slug", async () => {
+  const title = "Keepers of the Elven Rings";
+  const { created, run } = await boot([], false, title);
+  const result = await run();
+  expect(result?.slug).toBe("tomeshare-keepers-elven-rings");
+  expect(created[0]?.name).toBe("The Lord of the Rings Roleplaying");
 });

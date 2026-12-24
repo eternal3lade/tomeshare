@@ -42,7 +42,9 @@ function nodes(entry: ContentEntry) {
 it("capitalizes lowercase printed class names for player-facing documents", () => {
   const e = calling();
   e.name = "treasure hunter";
-  expect(mapProgression(e, "b")!.data).toMatchObject({ name: "Treasure Hunter" });
+  expect(mapProgression(e, "b")!.data).toMatchObject({
+    name: "Treasure Hunter",
+  });
   e.name = "captain";
   expect(mapProgression(e, "b")!.data).toMatchObject({ name: "Captain" });
 });

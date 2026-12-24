@@ -415,8 +415,9 @@ import { collectSkillKeys } from "./creator-skills.js";
 
 /** Book-derived pack id: lowercase, word-safe, length-capped. */
 export function bookSlug(input) {
-  const registered = BOOKS.find(b => b.title === input.title);
-  if (registered && registered.id !== "core") return `tomeshare-${registered.id}`;
+  const registered = BOOKS.find((b) => b.title === input.title);
+  if (registered && registered.id !== "core")
+    return `tomeshare-${registered.id}`;
   const words = String(input.title || "")
     .toLowerCase()
     .normalize("NFKD")
@@ -466,7 +467,10 @@ async function resolveSlug(input) {
 const BOOK_FOLDER_COLOR = "#1b5e20"; // deep green, per Spenser
 
 async function organizePacks(collections, bookTitle, slug) {
-  const folderName = BOOKS.find(b => b.title === bookTitle)?.series || String(bookTitle || "").trim() || slug;
+  const folderName =
+    BOOKS.find((b) => b.title === bookTitle)?.series ||
+    String(bookTitle || "").trim() ||
+    slug;
   if (typeof globalThis.Folder?.create !== "function") return [];
   let folder =
     globalThis.game?.folders?.find?.(

@@ -56,13 +56,23 @@ it("previews the selected PDF without upload and imports that same snapshot only
   );
   const { openDialog } = await import("../apps/foundry-module/src/main.js");
   openDialog();
-  expect(dialogs[0].content).toContain('value="keepers-elven-rings">Keepers of the Elven Rings');
+  expect(dialogs[0].content).toContain(
+    'value="keepers-elven-rings">Keepers of the Elven Rings',
+  );
   const file = new File(["synthetic"], "local.pdf");
   await dialogs[0].buttons.preview.callback({
     find: (sel: string) =>
-      sel.includes("pdf") ? [{ files: [file] }] : { val: () => sel.includes("book") ? "keepers-elven-rings" : "audit" },
+      sel.includes("pdf")
+        ? [{ files: [file] }]
+        : {
+            val: () => (sel.includes("book") ? "keepers-elven-rings" : "audit"),
+          },
   });
-  expect(extractPdf).toHaveBeenCalledWith(file, expect.any(Function), "keepers-elven-rings");
+  expect(extractPdf).toHaveBeenCalledWith(
+    file,
+    expect.any(Function),
+    "keepers-elven-rings",
+  );
   expect(dialogs[1].content).toContain("Create: 2");
   expect(dialogs[1].content).toContain("Remove: 0");
   expect(item.importDocument).not.toHaveBeenCalled();
@@ -154,7 +164,9 @@ it("writes a heroic culture to its journal and its race companion to the item pa
   expect(notifications.warn.mock.calls).toEqual([]);
   expect(notifications.error.mock.calls).toEqual([]);
   expect(r1.actions.create).toBe(2);
-  expect((await item.getDocuments())[0]).toMatchObject({flags:{tomeshare:{creatorReview:expect.any(Object)}}});
+  expect((await item.getDocuments())[0]).toMatchObject({
+    flags: { tomeshare: { creatorReview: expect.any(Object) } },
+  });
   expect(page.importDocument).toHaveBeenCalledTimes(1);
   expect(item.importDocument).toHaveBeenCalledTimes(1);
   expect((await item.getDocuments())[0].flags.tomeshare.entryId).toBe(
@@ -431,35 +443,73 @@ it("P25.4 imports independent books, compares printed content and replays Core i
     __tomeshareImport(input: unknown, slug: string): Promise<unknown>;
     game: { packs: unknown; system: object };
   };
-  const packs = [pack("world.tomeshare-core", "Item"), pack("world.tomeshare-keepers", "Item")];
+  const packs = [
+    pack("world.tomeshare-core", "Item"),
+    pack("world.tomeshare-keepers", "Item"),
+  ];
   game.system = { id: "dnd5e" };
-  game.packs = Object.assign(packs, { get: (key: string) => packs.find(p => p.collection === key) });
-  const packImport = new Map(packs.map(p => [p,p.importDocument]));
-  for (const p of packs) Object.assign(p, {
-    visible: true, testUserPermission: () => true,
-    getIndex: async () => (await p.getDocuments()).map(d => ({ ...d, _id: d.id })),
-    importDocument: vi.fn(async (doc: object) => {
-      const saved = await packImport.get(p)!(doc);
-      return Object.assign(saved, { id: "a".repeat(16) });
-    }),
+  game.packs = Object.assign(packs, {
+    get: (key: string) => packs.find((p) => p.collection === key),
   });
+  const packImport = new Map(packs.map((p) => [p, p.importDocument]));
+  for (const p of packs)
+    Object.assign(p, {
+      visible: true,
+      testUserPermission: () => true,
+      getIndex: async () =>
+        (await p.getDocuments()).map((d) => ({ ...d, _id: d.id })),
+      importDocument: vi.fn(async (doc: object) => {
+        const saved = await packImport.get(p)!(doc);
+        return Object.assign(saved, { id: "a".repeat(16) });
+      }),
+    });
   async function source(title: string, digit: string, text = "Sample") {
     const book = { title, fingerprint: digit.repeat(64) };
-    return localInput({ ...bundle, book, bundleId: digit.repeat(16), entries: [{
-      ...feature, id: digit.repeat(16), provenance: { ...feature.provenance, book },
-      body: [{type:"paragraph",text}],
-    }] });
+    return localInput({
+      ...bundle,
+      book,
+      bundleId: digit.repeat(16),
+      entries: [
+        {
+          ...feature,
+          id: digit.repeat(16),
+          provenance: { ...feature.provenance, book },
+          body: [{ type: "paragraph", text }],
+        },
+      ],
+    });
   }
   const core = await source("Core", "a");
   const keepers = await source("Keepers", "b");
   const rows = () => catalog({ isOwner: true, type: "character" });
-  expect(await load(core, "")).toMatchObject({ slug: "tomeshare-core", actions: { create: 1 } });
-  expect(await load(keepers, "")).toMatchObject({ slug: "tomeshare-keepers", actions: { create: 1 } });
+  expect(await load(core, "")).toMatchObject({
+    slug: "tomeshare-core",
+    actions: { create: 1 },
+  });
+  expect(await load(keepers, "")).toMatchObject({
+    slug: "tomeshare-keepers",
+    actions: { create: 1 },
+  });
   expect(item.importDocument).not.toHaveBeenCalled();
-  expect(await rows()).toMatchObject(["a","b"].map(c => ({book:c.repeat(16),entry:c.repeat(16),duplicate:true,revision:false})));
-  expect(await load(await source("Keepers", "b", "Changed"), "")).toMatchObject({ actions:{ update:1 } });
-  expect(await load(core, "")).toMatchObject({ actions:{ unchanged:1 } });
-  expect(await rows()).toMatchObject(["a","b"].map(c => ({book:c.repeat(16),duplicate:false,revision:true})));
+  expect(await rows()).toMatchObject(
+    ["a", "b"].map((c) => ({
+      book: c.repeat(16),
+      entry: c.repeat(16),
+      duplicate: true,
+      revision: false,
+    })),
+  );
+  expect(await load(await source("Keepers", "b", "Changed"), "")).toMatchObject(
+    { actions: { update: 1 } },
+  );
+  expect(await load(core, "")).toMatchObject({ actions: { unchanged: 1 } });
+  expect(await rows()).toMatchObject(
+    ["a", "b"].map((c) => ({
+      book: c.repeat(16),
+      duplicate: false,
+      revision: true,
+    })),
+  );
 });
 
 async function setup(data: object = bundle) {

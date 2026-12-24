@@ -10,7 +10,13 @@ interface StubItem {
   width: number;
   height: number;
 }
-function item(str: string, x: number, y: number, w: number, size: number): StubItem {
+function item(
+  str: string,
+  x: number,
+  y: number,
+  w: number,
+  size: number,
+): StubItem {
   return { str, transform: [0, 0, 0, size, x, y], width: w, height: size };
 }
 
@@ -116,39 +122,52 @@ describe("readFlow display-heading post-stage", () => {
 
   it("reconstructs letter-spaced headings and keeps clean ones clean", async () => {
     const blocks = await flowBlocks([spacedPage]);
-    const headings = blocks.filter((b) => b.kind === "heading").map((b) => b.text);
+    const headings = blocks
+      .filter((b) => b.kind === "heading")
+      .map((b) => b.text);
     expect(headings).toContain("The Vineyards of Glauria");
     expect(headings).toContain("Overview");
     expect(headings).toContain("INTRODUCTION");
     expect(
-      headings.some((t) => t.includes("ineyards") && /(?:^|\s)[a-z](?:\s|$)/.test(t)),
+      headings.some(
+        (t) => t.includes("ineyards") && /(?:^|\s)[a-z](?:\s|$)/.test(t),
+      ),
     ).toBe(false);
     expect(headings).not.toContain("l");
     // the drop-cap must not surface as a heading at all
-    expect(blocks.filter((b) => b.text === "l" && b.kind === "heading")).toHaveLength(0);
+    expect(
+      blocks.filter((b) => b.text === "l" && b.kind === "heading"),
+    ).toHaveLength(0);
   });
 
   it("leaves body paragraphs byte-identical to legacy assembly", async () => {
     const blocks = await flowBlocks([bodyLines()]);
     const joined = blocks.filter((b) => b.kind === "body").map((b) => b.text);
     for (const k of [0, 1, 2, 3]) {
-      expect(joined.some((t) => t.includes(`carried by every page${k}`))).toBe(true);
+      expect(joined.some((t) => t.includes(`carried by every page${k}`))).toBe(
+        true,
+      );
     }
   });
 });
 
 it("splits mixed-size rows across a missed gutter in either direction", async () => {
-  const blocks = await flowBlocks([[
-    ...bodyLines().map((i, k) => item(i.str, 60, 620 - k * 14, 380, 8)),
-    item("ABC 12", 80, 300, 60, 8),
-    item("DEF 14", 170, 300, 60, 8),
-    item("Right Name", 280, 298, 80, 13),
-    item("Left Name", 60, 200, 80, 13),
-    item("other prose", 280, 200, 90, 8),
-  ]]);
-  expect(blocks.filter((b) => b.kind === "heading").map((b) => b.text))
-    .toEqual(["Right Name", "Left Name"]);
-  expect(blocks.map((b) => b.text)).toEqual(expect.arrayContaining(["ABC 12 DEF 14", "other prose"]));
+  const blocks = await flowBlocks([
+    [
+      ...bodyLines().map((i, k) => item(i.str, 60, 620 - k * 14, 380, 8)),
+      item("ABC 12", 80, 300, 60, 8),
+      item("DEF 14", 170, 300, 60, 8),
+      item("Right Name", 280, 298, 80, 13),
+      item("Left Name", 60, 200, 80, 13),
+      item("other prose", 280, 200, 90, 8),
+    ],
+  ]);
+  expect(blocks.filter((b) => b.kind === "heading").map((b) => b.text)).toEqual(
+    ["Right Name", "Left Name"],
+  );
+  expect(blocks.map((b) => b.text)).toEqual(
+    expect.arrayContaining(["ABC 12 DEF 14", "other prose"]),
+  );
 });
 
 it("keeps independent display columns and two-letter headings", async () => {
@@ -156,16 +175,27 @@ it("keeps independent display columns and two-letter headings", async () => {
     item(`left body line ${k}`, 50, 650 - k * 12, 120, 9),
     item(`right body line ${k}`, 330, 650 - k * 12, 120, 9),
   ]).flat();
-  const blocks = await flowBlocks([[
-    ...columns,
-    item("N", 50, 300, 20, 24), item("orth", 69, 300, 65, 24),
-    item("South", 330, 300, 80, 24), item("IV", 60, 200, 35, 32),
-  ]]);
-  expect(blocks.filter((b) => b.kind === "heading").map((b) => b.text))
-    .toEqual(["North", "IV", "South"]);
+  const blocks = await flowBlocks([
+    [
+      ...columns,
+      item("N", 50, 300, 20, 24),
+      item("orth", 69, 300, 65, 24),
+      item("South", 330, 300, 80, 24),
+      item("IV", 60, 200, 35, 32),
+    ],
+  ]);
+  expect(blocks.filter((b) => b.kind === "heading").map((b) => b.text)).toEqual(
+    ["North", "IV", "South"],
+  );
 });
 
 it("joins tracked subheads below display size", async () => {
-  const blocks = await flowBlocks([[...bodyLines(), item("S", 60, 230, 9, 12), item("hore", 68.8, 230, 30, 12)]]);
+  const blocks = await flowBlocks([
+    [
+      ...bodyLines(),
+      item("S", 60, 230, 9, 12),
+      item("hore", 68.8, 230, 30, 12),
+    ],
+  ]);
   expect(blocks.some((b) => b.text === "Shore")).toBe(true);
 });
