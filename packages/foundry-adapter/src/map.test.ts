@@ -730,8 +730,12 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // abilities.x.save flat bonuses, LOTR5e skill labels resolve, Occupation
     // / Distinctive Features surface in biography, Action/Reaction labels
     // prefix feature descriptions, (N/day) use counters, non-weapon actions
-    // like Multiattack become feat items instead of being dropped.
-    expect(MAPPER_VERSION).toBe("1.17");
+    // like Multiattack become feat items instead of being dropped. 1.18:
+    // those P26 fields written in their real dnd5e 6.x shapes — printed
+    // saves ride abilities.x.save.roll.bonus (a plain number was stripped
+    // by the schema), (N/day) counters use the UsesField
+    // (uses.max/spent/recovery), and v6 feats carry no activation field.
+    expect(MAPPER_VERSION).toBe("1.18");
   });
 
   it("maps damage resistances to native traits.dr with template-valid values only", () => {
