@@ -294,10 +294,26 @@ export async function streamImport(
       }
       for (const ref of r.refs ?? []) {
         const target = records.get(ref.target);
-        if (target && !target.reason) r.targets.push(target);
+        // A protected target (live edits) is still a real, addressable
+        // document: links must bind to it, not abort the import. Only a
+        // target that can never yield a document is a missing reference.
+        if (target && (!target.reason || target.id)) r.targets.push(target);
         else if (ref.role === "optional")
           notify("TomeShare: missing optional reference from " + r.key, "warn");
-        else throw Error("Missing required reference from " + r.key);
+        else
+          throw Error(
+            "Missing required reference from " +
+              r.key +
+              " -> " +
+              (target
+                ? "present reason=" +
+                  target.reason +
+                  " action=" +
+                  target.action +
+                  " id=" +
+                  (target.id ? "y" : "n")
+                : "ABSENT"),
+          );
       }
       if (
         r.refs &&

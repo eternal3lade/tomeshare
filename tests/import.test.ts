@@ -410,6 +410,41 @@ it("binds the canonical culture journal rather than the companion item", async (
     "@UUID[Compendium.world.audit-journalentry.JournalEntry.actual1]",
   );
 });
+it("P26.2b links a required reference to a protected target instead of aborting", async () => {
+  const hub = {
+    ...journal,
+    id: "2".repeat(16),
+    name: "Lore Hub",
+    links: [ref("5".repeat(16))],
+  };
+  const target = {
+    ...feature,
+    kind: "journal",
+    id: "5".repeat(16),
+    name: "Lore Target",
+  };
+  const data = { ...bundle, entries: [hub, target] };
+  const { page, run } = await setup(data);
+  expect(await run()).toMatchObject({ ok: true });
+  // User edits turn the referenced page into embedded children the plan
+  // cannot re-bind: it is protected from rewrite but still a real document,
+  // so the linking hub must bind to it rather than fail the whole import.
+  const docs = await page.getDocuments();
+  const live = docs.find((d) => d.name === "Lore Target");
+  if (!live) throw Error("referenced document missing after first import");
+  live.pages = [{ name: "Session notes", text: { content: "kept" } }];
+  data.entries = [
+    hub,
+    { ...target, body: [{ type: "paragraph", text: "Changed" }] },
+  ];
+  const res = await run();
+  expect(res).toMatchObject({ ok: true });
+  expect(
+    JSON.stringify(
+      (await page.getDocuments()).find((d) => d.name === "Lore Hub")?.pages,
+    ),
+  ).toContain("@UUID[Compendium.world.audit-journalentry.JournalEntry.");
+});
 it("blocks a tagged restricted item in a shared pack", async () => {
   const { item, run } = await setup({
     ...bundle,

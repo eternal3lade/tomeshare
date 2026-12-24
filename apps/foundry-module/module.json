@@ -2,7 +2,7 @@
   "id": "tomeshare-import",
   "title": "TomeShare",
   "description": "Import supported local PDFs or prepared bundles into world compendiums and build characters from imported options.",
-  "version": "0.3.0-rc.6",
+  "version": "0.3.0-rc.8",
   "compatibility": {
     "minimum": "14",
     "verified": "14"
