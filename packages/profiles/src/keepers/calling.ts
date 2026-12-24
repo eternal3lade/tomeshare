@@ -15,8 +15,11 @@ import type { AssembleOpts } from "../lotr-core/assemble.js";
  * rows are matched by their literal "N +B <cell>" shape wherever they sit.
  */
 
-function check(ok: unknown): asserts ok {
-  if (!ok) throw Error("Unexpected Keepers Elf-lord layout (PDF 143–146)");
+function check(ok: unknown, why?: string): asserts ok {
+  if (!ok)
+    throw Error(
+      `Unexpected Keepers Elf-lord layout (PDF 143–146): ${why ?? "unknown"}`,
+    );
 }
 function clean(text: string) {
   return text
@@ -39,7 +42,10 @@ function only(t: string[], phrase: string): number {
       }
     if (ok) hits.push(i);
   }
-  check(hits.length === 1);
+  check(
+    hits.length === 1,
+    `only ${JSON.stringify(phrase)}: ${hits.length} hits`,
+  );
   return hits[0]!;
 }
 /** Token index of the phrase's first occurrence at or after `from`. */
@@ -54,7 +60,9 @@ function after(t: string[], phrase: string, from: number): number {
       }
     if (ok) return i;
   }
-  throw Error("Unexpected Keepers Elf-lord layout (PDF 143–146)");
+  throw Error(
+    `Unexpected Keepers Elf-lord layout (PDF 143–146): after ${JSON.stringify(phrase)} from ${from}`,
+  );
 }
 type Mark = { to: string; s: string; e?: string };
 /** Re-label a column-merged block's tokens into named streams. Marks apply
@@ -74,7 +82,7 @@ function split(
       const e = after(t, m.e, a + (m.e === m.s ? 0 : 1));
       b = e + toks(m.e).length;
     }
-    check(b > a);
+    check(b > a, `split marker ${JSON.stringify(m.s)} end before start`);
     for (let i = a; i < b; i++) lab[i] = m.to;
   }
   const out: Record<string, string> = {};
@@ -89,19 +97,22 @@ function between(text: string, s: string, e: string) {
   const t = toks(text);
   const a = only(t, s);
   const b = after(t, e, a + 1);
-  check(b >= a);
+  check(b >= a, `between ${JSON.stringify(s)} → ${JSON.stringify(e)}`);
   return t.slice(a, b + toks(e).length).join(" ");
 }
 const pageBlocks = (flow: Flow, n: number) => {
   const b = flow.flow.find((p) => p.page === n)?.blocks;
-  check(b && b.length > 0);
+  check(b && b.length > 0, `no blocks for page ${n}`);
   return b;
 };
 const textOf = (blocks: { text: string }[]) =>
   blocks.map((b) => b.text).join(" ");
 const findBlock = (blocks: { text: string }[], lead: string) => {
   const hits = blocks.filter((b) => b.text.includes(lead));
-  check(hits.length === 1);
+  if (hits.length !== 1)
+    throw Error(
+      `Keepers calling anchor not unique (${hits.length} hits) for ${JSON.stringify(lead)}`,
+    );
   return hits[0]!;
 };
 
@@ -110,23 +121,26 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     p144 = pageBlocks(flow, 144),
     p145 = pageBlocks(flow, 145),
     p146 = pageBlocks(flow, 146);
-  const name = findBlock(p144, "Elf-lord").text.trim();
-  check(name === "Elf-lord");
+  const title = p144.find(
+    (b) => b.kind === "heading" && b.text.trim() === "Elf-lord",
+  );
+  check(title, "no Elf-lord heading block");
+  const name = title.text.trim();
   for (const h of [
-    "ELF- WARRIOR",
-    "ELVEN- CRAFT",
+    "ELF-WARRIOR",
+    "ELVEN-CRAFT",
     "ELVISH VITALITY",
     "FOE OF THE DARK LORD",
     "HIT DICE: 1d8",
     "LIGHT OF THE TWO TREES",
-    "MIND- PICTURES",
-    "ELVEN- WISE",
+    "MIND-PICTURES",
+    "ELVEN-WISE",
     "QUICKER THAN SIGHT",
     "RADIANCE OF THE STARS",
     "SEE THE UNSEEN",
     "WRATH REVEALED",
     "VIRTUE",
-    "ELVEN- MASTERY",
+    "ELVEN-MASTERY",
     "BODY MASTERY",
     "CALLING MASTERY",
     "CRAFT MASTERY",
@@ -134,7 +148,7 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     "SKILL MASTERY",
     "LORD OF THE ELDAR",
   ])
-    check(textOf([...p144, ...p145, ...p146]).includes(h));
+    check(textOf([...p144, ...p145, ...p146]).includes(h), `heading ${h}`);
   // Character-level advancement (11→20 XP + proficiency bonus): the table is
   // split between narrow "small" blocks and interleaved prose lines; the
   // literal row shape is the only stable anchor, and it is checked strict.
@@ -153,14 +167,14 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
   const minCharacterLevel = characterAdvancement[0]!.level,
     maxCharacterLevel = characterAdvancement[9]!.level;
   // Culture rules and eligibility, from one two-column block on p. 143.
-  const rules = findBlock(p143, "Players creating an Elf- lord");
+  const rules = findBlock(p143, "Players creating an Elf-lord");
   const rl = split(rules.text, "R", [
     { to: "L", s: "lord calling described" },
     { to: "R", s: "Players creating" },
     { to: "L", s: "had more than" },
     { to: "R", s: "for their character," },
     { to: "L", s: "level 10, they may" },
-    { to: "R", s: "Elf- lords are High" },
+    { to: "R", s: "Elf-lords are High" },
     { to: "L", s: "callings, up to a maximum" },
     { to: "R", s: "other cultures are not" },
     { to: "L", s: "No additional rewards" },
@@ -169,21 +183,22 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
   const culture = clean(
     between(
       rl.R!,
-      "Players creating an Elf- lord must first choose",
-      "of The Lord of the Rings Roleplaying .",
+      "Players creating an Elf-lord must first choose",
+      "of The Lord of the Rings Roleplaying.",
     ),
   );
-  check(culture.includes("Elven culture"));
+  check(culture.includes("Elven culture"), "culture text mismatch");
   const eligibility = clean(
-    between(rl.R!, "Creating an Elf- lord uses", "higher than 1.") +
+    between(rl.R!, "Creating an Elf-lord uses", "higher than 1.") +
       " " +
       between(rl.L!, "If they already", "gained after level 10."),
   );
-  check(eligibility.includes("more than one calling"));
+  check(eligibility.includes("more than one calling"), "eligibility mismatch");
   // Calling progression (levels 1–10): rows interleave with feature prose.
-  const cell = String.raw`(?:Elven-[- ]wise|Elven-[- ]mastery|Elf-[- ]lord features?|Craft or Virtue|Virtue|Lord of the Eldar)`;
+  // [- ]+ so both the tight join ("Elf-lord") and legacy split ("Elf- lord") match.
+  const cell = String.raw`(?:Elven[- ]+wise|Elven[- ]+mastery|Elf[- ]+lord features?|Craft or Virtue|Virtue|Lord of the Eldar)`;
   const rowRe = new RegExp(
-    String.raw`\b(\d{1,2}) (\+\d) (${cell}(?:, (?:Elf-[- ]lord features?|Virtue|Craft or Virtue))?)`,
+    String.raw`\b(\d{1,2}) (\+\d) (${cell}(?:, (?:Elf[- ]+lord features?|Virtue|Craft or Virtue))?)`,
     "g",
   );
   const progression = Array.from(
@@ -198,6 +213,9 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
           r.bonus === `+${characterAdvancement[i]!.proficiencyBonus}` &&
           r.features.length,
       ),
+    `calling progression mismatch (${progression.length} rows: ${progression
+      .map((r) => `${r.level}${r.bonus} ${r.features}`)
+      .join(" | ")})`,
   );
   const rows = progression.map((r) => ({
     level: r.level,
@@ -206,7 +224,7 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
   // Interleaved prose on p. 144, separated by each column segment's start.
   const first = findBlock(p144, "Also at 1st level");
   const pre = split(first.text, "body", [
-    { to: "row", s: "1 +4", e: "Elf- lord feature" },
+    { to: "row", s: "1 +4", e: "Elf-lord feature" },
   ]);
   const revealItself =
     "Also at 1st level, your Eldarin heritage begins to reveal itself.";
@@ -214,41 +232,51 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     between(
       pre.body!,
       "Choose one of the following options.",
-      "Elf- lord features",
+      "Elf-lord features",
     ) +
       " " +
       findBlock(p144, "at 3rd, 5th, 7th").text,
   );
   const introBook = findBlock(p144, "time foes of the Dark Lord");
-  const ib = split(introBook.text, "intro", [
-    {
-      to: "craft",
-      s: "In addition, you can expend",
-      e: "expended craft slot.",
-    },
-    { to: "x", s: "ELVISH VITALITY", e: "VITALITY" },
-    { to: "vitality", s: "When you are reduced" },
-    { to: "intro", s: "fields. Immensely" },
-    { to: "vitality", s: "right, you can drop" },
-    { to: "intro", s: "abilities appear" },
-    { to: "vitality", s: "number of Hit Points equal" },
-    { to: "intro", s: "and legendary Elf- warriors" },
-    { to: "vitality", s: "Once you use this feature," },
-    { to: "intro", s: "fought as equals" },
-    { to: "vitality", s: "finish a long rest." },
-    { to: "intro", s: "Dragons, Balrogs" },
-  ]);
-  const introParagraph = clean(ib.intro! + " " + revealItself);
-  const elvishVitality = clean(ib.vitality!);
+  const ib = split(
+    introBook.text.replace("per-ELVISH VITALITY", "per- ELVISH VITALITY"),
+    "intro",
+    [
+      {
+        to: "craft",
+        s: "In addition, you can expend",
+        e: "expended craft slot.",
+      },
+      { to: "x", s: "ELVISH VITALITY", e: "VITALITY" },
+      { to: "vitality", s: "When you are reduced" },
+      { to: "intro", s: "outfields. Immensely" },
+      { to: "vitality", s: "right, you can drop" },
+      { to: "intro", s: "abilities appear" },
+      { to: "vitality", s: "number of Hit Points equal" },
+      { to: "intro", s: "and legendary Elf-warriors" },
+      { to: "vitality", s: "Once you use this feature," },
+      { to: "intro", s: "fought as equals" },
+      { to: "vitality", s: "finish a long rest." },
+      { to: "intro", s: "Dragons, Balrogs" },
+    ],
+  );
+  // Fused column fragments in this block ("per-"+"ELVISH", "out-"+"fields.").
+  ib.intro = ib.intro!.replace("many outfields.", "many fields.");
+  ib.vitality = ib.vitality!.replace(
+    "not killed right,",
+    "not killed outright,",
+  );
+  const introParagraph = clean(ib.intro + " " + revealItself);
+  const elvishVitality = clean(ib.vitality);
   const warrior1 = split(
     findBlock(p144, "If you make an attack roll").text,
     "warrior",
-    [{ to: "row", s: "5 +5", e: "Elf- lord feature" }],
+    [{ to: "row", s: "5 +5", e: "Elf-lord feature" }],
   );
   const warrior2 = split(
     findBlock(p144, "rest, unless you expend one of your uses").text,
     "warrior",
-    [{ to: "row", s: "7 +6", e: "Elf- lord feature" }],
+    [{ to: "row", s: "7 +6", e: "Elf-lord feature" }],
   );
   const elfWarrior = clean(warrior1.warrior! + " " + warrior2.warrior!);
   const craft1 = split(findBlock(p144, "You gain a craft slot").text, "craft", [
@@ -265,12 +293,14 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     [
       {
         to: "x",
-        s: "As an Elf- lord, you gain the following",
+        s: "resistAs an Elf-lord, you gain the following",
         e: "calling features:",
       },
     ],
   );
-  const foeOfTheDarkLord = clean(foe1.text + " " + foe2.foe!);
+  // The fused "resistAs" token is consumed by the x span; put "resist" back.
+  foe2.foe = foe2.foe!.replace("you gain ance", "you gain resistance");
+  const foeOfTheDarkLord = clean(foe1.text + " " + foe2.foe);
   const hit = findBlock(p144, "HIT DICE: 1d8");
   const hp = split(hit.text, "hp", [
     { to: "x", s: "LIGHT OF THE TWO TREES", e: "THE TWO TREES" },
@@ -279,45 +309,63 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
   ]);
   const hitPoints = clean(hp.hp!);
   const die = hitPoints.match(/HIT DICE: 1d(\d+)/);
-  check(die?.[1] === "8");
+  check(die?.[1] === "8", "hit dice not 1d8");
   const lightOfTheTwoTrees = clean(hp.light!);
-  const wise = findBlock(p144, "ELVEN- WISE");
+  const wise = findBlock(p144, "ELVEN-WISE");
   const ws = split(wise.text, "wise", [
-    { to: "x", s: "ELVEN- WISE", e: "WISE" },
+    { to: "x", s: "ELVEN-WISE", e: "ELVEN-WISE" },
     { to: "mp", s: "You can speak telepathically", e: "aware of" },
     {
       to: "mp",
       s: "within 60 feet of yourself. The contacted",
       e: "creature doesn’t",
     },
-    { to: "mp", s: "need to share a language", e: "understand this" },
+    { to: "mp", s: "Per-need to share a language", e: "understand this" },
     { to: "mp", s: "communication.", e: "communication." },
-    { to: "mp", s: "In addition, as an action", e: "an illu -" },
+    { to: "mp", s: "In addition, as an action", e: "illuone" },
     { to: "mp", s: "sion in the mind", e: "(other than an" },
     { to: "mp", s: "Elf or a Wizard)", e: "of yourself." },
     { to: "mp", s: "The target makes", e: "(DC 8 + your" },
   ]);
-  const elvenWise = clean(ws.wise!);
-  check(elvenWise.includes("Old Lore"));
+  // Cross-column hyphen fuses: the tight line-join glued a left-column
+  // fragment to the right column's first word ("illu-"+"one", "Per-"+"need",
+  // "or"+"formance." after "Per-" was consumed). Un-fuse both sides.
+  ws.mp = ws.mp!.replace("Per-need to share", "need to share");
+  ws.mp = ws.mp!.replace("illuone sion", "illusion");
+  ws.wise = ws.wise!.replace(" or formance.", " or Performance.");
+  ws.wise = ws.wise!.replace(
+    "any of them (or you gain it later)",
+    "any one of them (or you gain it later)",
+  );
+  const elvenWise = clean(ws.wise);
+  check(elvenWise.includes("Old Lore"), "elvenWise missing Old Lore");
   const skillList = elvenWise.match(/skills of your choice: (.+?)\.\s/)?.[1];
-  check(skillList);
+  check(skillList, "skill list regex failed");
   const skills = skillList!.replace(/\.$/, "").split(/, (?:or )?/);
-  check(skills.length === 3);
+  check(skills.length === 3, `skills parsed: ${skills.length}`);
   // Mind-pictures continues across p. 144→145, interleaved with Wrath Revealed.
-  const wr = split(findBlock(p145, "As a bonus action").text, "w", [
-    { to: "mp", s: "choice of your Intelligence" },
-    { to: "w", s: "Undead have disadvantage" },
-    { to: "mp", s: "ficiency bonus). On a failed save," },
-    { to: "w", s: "creature can repeat" },
-    { to: "mp", s: "object, creature, or other" },
-    { to: "w", s: "its turns, ending" },
-    { to: "mp", s: "a 10-foot cube" },
-    { to: "w", s: "Once you use this feature," },
-    { to: "mp", s: "up to 1 minute. The mind-" },
-    { to: "w", s: "you finish a long rest, unless" },
-    { to: "mp", s: "ture, and other stimuli." },
-    { to: "w", s: "of Elven- skill (no action" },
-  ]);
+  const wr = split(
+    findBlock(p145, "As a bonus action")
+      .text.replace("tempera-you", "tempera- you")
+      .replace("your pro-Undead", "your pro- Undead"),
+    "w",
+    [
+      { to: "mp", s: "choice of your Intelligence" },
+      { to: "w", s: "Undead have disadvantage" },
+      { to: "mp", s: "ficiency bonus). On a failed save," },
+      { to: "w", s: "creature can repeat" },
+      { to: "mp", s: "object, creature, or other" },
+      { to: "w", s: "its turns, ending" },
+      { to: "mp", s: "a 10-foot cube" },
+      { to: "w", s: "Once you use this feature," },
+      { to: "mp", s: "up to 1 minute. The mind-picture" },
+      { to: "w", s: "you finish a long rest, unless" },
+      { to: "mp", s: "ture, and other stimuli." },
+      { to: "w", s: "of Elven- skill (no action" },
+    ],
+  );
+  wr.mp = wr.mp!.replace("tempera- ture", "temperature");
+  wr.mp = wr.mp!.replace("pro- ficiency", "proficiency");
   const mindPictures = clean(
     ws.mp! +
       " " +
@@ -330,7 +378,7 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
   // citations were captured inside the Calling Mastery continuation block.
   const v0 = findBlock(p146, "At 2nd level, and again at 4th");
   const vt = toks(v0.text);
-  check(vt.shift() === "VIRTUE");
+  check(vt.shift() === "VIRTUE", "virtue block does not start with VIRTUE");
   const v6 = split(findBlock(p146, "If you choose Scholar").text, "x", [
     { to: "cm", s: "♦ If you choose Scholar," },
     { to: "ch4", s: "Chapter 4 of" },
@@ -346,7 +394,10 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
   vt.splice(see + 1, 0, ...toks(v6.ch4!));
   vt.push(v6.close!);
   const virtue = clean(vt.join(" "));
-  check(virtue.includes("Chapter 4 of The Lord") && virtue.endsWith(")."));
+  check(
+    virtue.includes("Chapter 4 of The Lord") && virtue.endsWith(")."),
+    "virtue span anchors failed",
+  );
   const masteryParagraph = clean(
     between(
       findBlock(p146, "pinnacle of competence").text,
@@ -360,9 +411,12 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
       v6.cm!,
   );
   const elvenMastery = findBlock(p146, "pinnacle of competence");
-  check(elvenMastery.text.startsWith("ELVEN- MASTERY"));
+  check(elvenMastery.text.startsWith("ELVEN-MASTERY"), "mastery heading drift");
   const capstone = findBlock(p146, "At 10th level, you are accounted");
-  check(capstone.text.startsWith("LORD OF THE ELDAR"));
+  check(
+    capstone.text.startsWith("LORD OF THE ELDAR"),
+    "capstone heading drift",
+  );
   const book = {
     fingerprint: o.fingerprint,
     title: o.bookTitle,
@@ -379,7 +433,7 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     level?: number,
     end = start,
   ): ContentEntry => {
-    check(label && text);
+    check(label && text, `feature text missing for ${String(label)}`);
     return {
       kind: "feature",
       id: stableId(o.fingerprint, "feature", `${classRef} ${label}`),

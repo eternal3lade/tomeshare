@@ -54,6 +54,7 @@ function joinItems(items) {
   return out;
 }
 export { joinItems, spacedLetters };
+export { lineGroups, isCapsRunText, CAPS_ITEM };
 function lineGroups(items, yTol) {
   const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
   const lines = [];
@@ -68,7 +69,17 @@ function lineGroups(items, yTol) {
   }
   for (const l of lines) {
     l.items.sort((a, b) => a.x - b.x);
-    l.text = l.items.map((i) => i.str).join(" ");
+    // Separated punctuation items ("Intel" + "-", "(Recharge 6)" + ".") sit
+    // on the same baseline; a naive join(" ") bakes a space into the word
+    // ("para - lysed", "(Recharge 6) .") and defeats hyphen-join and heading
+    // parsing downstream. Attach leading punctuation tight.
+    let text = "";
+    for (const i of l.items) {
+      const s = i.str;
+      if (text && (/^[-.,;:!?)\]…]/.test(s) || /[-]$/.test(text))) text += s;
+      else text += (text ? " " : "") + s;
+    }
+    l.text = text;
     l.x0 = Math.min(...l.items.map((i) => i.x));
     l.x1 = Math.max(...l.items.map((i) => i.x + i.w));
     l.size = Math.max(...l.items.map((i) => i.size));
@@ -160,17 +171,48 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
       );
 
       // --- column detection FIRST, from raw item x-centers (not merged lines)
-      const centers = halfItems
+      const pts = halfItems
         .filter((i) => i.w > 5 && i.str.trim().length > 0)
-        .map((i) => i.x + i.w / 2 - off);
+        .map((i) => ({
+          m: i.x + i.w / 2 - off,
+          y: i.y,
+          x0: i.x - off,
+          x1: i.x + i.w - off,
+        }));
       let columns = [off, off + HW];
-      if (centers.length > 30) {
+      if (pts.length > 30) {
         const hist = new Array(40).fill(0);
-        for (const m of centers) {
-          const b = Math.max(0, Math.min(39, Math.floor((m / HW) * 40)));
+        for (const p of pts) {
+          const b = Math.max(0, Math.min(39, Math.floor((p.m / HW) * 40)));
           hist[b]++;
         }
-        const total = centers.length;
+        const total = pts.length;
+        const BIN = HW / 40;
+        // A narrow real text column (stat-block sidebar, pull quote) can hold
+        // well under a quarter of a page's items, so balance alone misses it
+        // and one lineGroups pass then interleaves both columns line-by-line.
+        // Secondary evidence: both sides sit on >=6 distinct baselines with
+        // >=8 items, and no single item crosses the candidate gutter.
+        const altOk = (at, runLen) => {
+          const g0 = at * BIN - 2;
+          const g1 = (at + runLen) * BIN + 2;
+          if (pts.some((p) => p.x0 < g0 && p.x1 > g1)) return false;
+          const rows = (side) =>
+            new Set(
+              pts
+                .filter((p) =>
+                  side === "L" ? p.x1 <= (at + runLen) * BIN : p.x0 >= at * BIN,
+                )
+                .map((p) => Math.round(p.y / 3)),
+            ).size;
+          const n = (side) =>
+            pts.filter((p) =>
+              side === "L" ? p.x1 <= (at + runLen) * BIN : p.x0 >= at * BIN,
+            ).length;
+          return (
+            Math.min(n("L"), n("R")) >= 8 && Math.min(rows("L"), rows("R")) >= 6
+          );
+        };
         let bestScore = -1,
           split = -1,
           run = 0,
@@ -187,14 +229,33 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
             if (runLen < 2) continue;
             const left = hist.slice(0, at).reduce((a, b) => a + b, 0);
             const right = hist.slice(at + runLen).reduce((a, b) => a + b, 0);
-            if (left >= total * 0.25 && right >= total * 0.25) {
-              const score = Math.min(left, right) * runLen;
-              if (score > bestScore) {
-                bestScore = score;
-                split = ((at + runLen / 2) / 40) * HW + off;
-              }
+            const strong = left >= total * 0.25 && right >= total * 0.25;
+            const alt =
+              strong ||
+              (left >= total * 0.1 &&
+                right >= total * 0.1 &&
+                altOk(at, runLen));
+            if (!alt) continue;
+            const score = Math.min(left, right) * runLen * (strong ? 1e6 : 1);
+            if (score > bestScore) {
+              bestScore = score;
+              split = ((at + runLen / 2) / 40) * HW + off;
             }
           } else run = 0;
+        }
+        // The run-midpoint can sit inside the left column's right edge when
+        // justified lines end close to the gutter; nudge the boundary to the
+        // midpoint of the true empty space so near-boundary items (hyphens,
+        // punctuation) stay with their column.
+        if (split > 0) {
+          const sr = split - off;
+          let lEdge = 0,
+            rEdge = HW;
+          for (const p of pts) {
+            if (p.m < sr) lEdge = Math.max(lEdge, p.x1);
+            else rEdge = Math.min(rEdge, p.x0);
+          }
+          if (rEdge > lEdge + 4) split = (lEdge + rEdge) / 2 + off;
         }
         if (split > 0) columns = [off, split, off + HW];
       }

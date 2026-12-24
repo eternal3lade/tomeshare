@@ -524,3 +524,43 @@ describe("P26: use counters and paired stat blocks", () => {
     ).toBeNull();
   });
 });
+
+describe("P26.2: printed recovery lines and buried headings", () => {
+  it("parses (Recharge N), (Recharge N–M) and (Recharges after a Long rest) into usage", () => {
+    const items = __test.parseItems(
+      "YELL OF TRIUMPH (Recharges after a Long rest) . The throng rallies, gaining d3+1 temporary hit points. SMOKE BREATH (Recharge 5–6). Exhales a 30-ft cloud. SPELL OF SLUMBER (Recharge 6). A creature falls asleep.",
+    );
+    expect(items.map((i) => i.name)).toEqual([
+      "YELL OF TRIUMPH",
+      "SMOKE BREATH",
+      "SPELL OF SLUMBER",
+    ]);
+    expect(items[0]!.usage).toEqual({ value: 1, per: "long" });
+    // The recovery tag is parsed out of the body, never left as a leading
+    // "(…)" fragment (defect-audit D5).
+    for (const i of items) expect(i.text).not.toMatch(/^\s*\(Recharge/i);
+    expect(items[1]!.usage).toEqual({
+      value: 1,
+      per: "recharge",
+      formula: "5",
+    });
+    // An unqualified "(Recharge 6)" carries its printed 6 as the formula.
+    expect(items[2]!.usage).toEqual({
+      value: 1,
+      per: "recharge",
+      formula: "6",
+    });
+  });
+
+  it("detaches headings glued behind a stray fragment or the bullet dash", () => {
+    const items = __test.parseItems(
+      "SPEAK WITH BEASTS AND PLANTS. The Elf-maidens can communicate with beasts and plants as if they shared a language. earth UNARMOURED DEFENCE. While the Elf-maidens are wearing no armour, their AC includes their Wisdom modifier. - WALK WITHOUT SOUND OR FOOTFALL. The Elf-maidens' steps make no sound.",
+    );
+    expect(items.map((i) => i.name)).toEqual([
+      "SPEAK WITH BEASTS AND PLANTS",
+      "UNARMOURED DEFENCE",
+      "WALK WITHOUT SOUND OR FOOTFALL",
+    ]);
+    expect(items[0]!.text).not.toMatch(/earth/);
+  });
+});

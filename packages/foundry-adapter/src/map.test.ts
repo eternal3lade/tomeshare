@@ -739,12 +739,17 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // attack activities with valid 16-char ids and activation types) so the
     // sheet groups them instead of dumping every item in Features; the
     // printed-type labels come out of descriptions.
-    expect(MAPPER_VERSION).toBe("1.19");
+    expect(MAPPER_VERSION).toBe("1.20");
   });
 
-  it("maps damage resistances to native traits.dr with template-valid values only", () => {
+  it("maps damage resistances to native traits.dr, qualifying nonmagical clauses", () => {
     const dr = d().system.traits.dr;
-    expect(dr.value).toEqual([]);
+    // P26.2 (defect-audit D4): "bludgeoning, piercing, and slashing from
+    // nonmagical attacks" is dnd5e's qualified form — physical types plus
+    // the mgc bypass. It is no longer dropped, and never recorded
+    // unqualified.
+    expect(dr.value).toEqual(["bludgeoning", "piercing", "slashing"]);
+    expect(dr.bypasses).toEqual(["mgc"]);
     expect(
       npc({ damage_resistances: "fire, cold; piercing and slashing from iron" })
         .traits.dr.value,
@@ -752,11 +757,58 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     expect(
       npc({ condition_immunities: "paralysed, stunned" }).traits.ci.value,
     ).toEqual(["paralyzed", "stunned"]);
+    // A qualifier that cannot map to a bypasses tag ("from iron", "from
+    // silvered or magical attacks" — reversed polarity) keeps the clause
+    // unmechanised rather than asserting an unconditional immunity.
+    expect(
+      npc({
+        damage_immunities: "bludgeoning from silvered or magical attacks",
+      }).traits.di.value,
+    ).toEqual([]);
     expect(dr.custom).toBe("");
-    expect(dr.bypasses).toEqual([]);
     // Nothing matched for vulnerabilities/immunities → native fields absent.
     expect(d().system.traits.dv).toBeUndefined();
     expect(d().system.traits.di).toBeUndefined();
+  });
+
+  it("maps rest-recovery and recharge wordings into the UsesField (P26.2 D5)", () => {
+    const withUsage = (usage: {
+      value: number;
+      per: string;
+      formula?: string;
+    }) =>
+      mapEntry(
+        entry({
+          ...chief,
+          traits: [
+            {
+              name: "YELL OF TRIUMPH",
+              body: [{ type: "paragraph", text: "d3+1 temporary hit points." }],
+              usage,
+            },
+          ],
+        }),
+        "b".repeat(16),
+      )!.data as any;
+    // "(Recharges after a Long rest)" → the long-rest recovery period.
+    expect(
+      withUsage({ value: 1, per: "long" }).items.find(
+        (i: any) => i.name === "YELL OF TRIUMPH",
+      ).system.uses,
+    ).toMatchObject({
+      max: "1",
+      recovery: [{ period: "lr", type: "recoverAll" }],
+    });
+    // "(Recharge 5–6)" → the native recharge period carrying its printed
+    // range minimum (the engine defaults to 6 without the formula).
+    expect(
+      withUsage({ value: 1, per: "recharge", formula: "5" }).items.find(
+        (i: any) => i.name === "YELL OF TRIUMPH",
+      ).system.uses,
+    ).toMatchObject({
+      max: "1",
+      recovery: [{ period: "recharge", type: "recoverAll", formula: "5" }],
+    });
   });
 
   it("maps condition immunities, ignoring unmatched prose in the native field", () => {

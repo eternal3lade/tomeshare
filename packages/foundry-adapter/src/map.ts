@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.19";
+export const MAPPER_VERSION = "1.20";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -530,6 +530,48 @@ function traitValues(raw: string | undefined, choices: Set<string>): string[] {
   return [...found].sort();
 }
 
+// P26.2 (defect-audit D4): qualified physical damage clauses — "bludgeoning,
+// piercing, and slashing from non-magical weapons". dnd5e models these as the
+// physical types plus a bypasses tag ("mgc"/"sil"); the sheet renders the
+// qualified form natively. A qualifier we cannot map with certainty keeps the
+// clause unmechanised (the printed line survives in flags + biography) —
+// recording the immunity unqualified would be wrong.
+const DAMAGE_BYPASS_TAGS: [RegExp, string][] = [
+  [/non-?magical|not\s+(?:be\s+)?magical|aren[\u2019'’]t\s+enchanted/i, "mgc"],
+  [/non-?silvered?|not\s+silver/i, "sil"],
+];
+function damageTraitValues(raw: string | undefined): {
+  value: string[];
+  bypasses: string[];
+} {
+  const value = new Set<string>();
+  const bypasses = new Set<string>();
+  for (const clause of (raw ?? "").split(";")) {
+    const clean = clause.trim().replace(/\.$/, "");
+    if (!clean) continue;
+    const qualified = /^(.*?)\s+\bfrom\s+(.+)$/is.exec(clean);
+    if (!qualified) {
+      for (const w of traitValues(clause, DAMAGE_TYPES)) value.add(w);
+      continue;
+    }
+    const coreText = qualified[1]!;
+    const qualifier = qualified[2]!;
+    const core = traitValues(coreText, DAMAGE_TYPES);
+    const coreWords = coreText
+      .toLowerCase()
+      .split(/\s*,\s*(?:and\s+)?|\s+and\s+/)
+      .filter(Boolean);
+    // Only automate when every core word is a known type AND the qualifier
+    // maps to a real bypasses tag.
+    if (core.length !== coreWords.length) continue;
+    const tag = DAMAGE_BYPASS_TAGS.find(([re]) => re.test(qualifier));
+    if (!tag) continue;
+    for (const w of core) value.add(w);
+    bypasses.add(tag[1]);
+  }
+  return { value: [...value].sort(), bypasses: [...bypasses] };
+}
+
 /** dnd5e-style NPC: mechanical attributes from structured scores/stats,
  * traits and rollable attacks embedded as feats; preserve the printed text. */
 function mapAdversary(
@@ -633,9 +675,13 @@ function mapAdversary(
     ["di", "damage_immunities"],
     ["dv", "damage_vulnerabilities"],
   ] as const) {
-    const value = traitValues(stats[statKey], DAMAGE_TYPES);
+    const t = damageTraitValues(stats[statKey]);
     if (stats[statKey])
-      nativeTraits[field] = { value, custom: "", bypasses: [] };
+      nativeTraits[field] = {
+        value: t.value,
+        custom: "",
+        bypasses: t.bypasses,
+      };
   }
   const ci = traitValues(stats["condition_immunities"], CONDITION_TYPES);
   if (stats["condition_immunities"])
@@ -716,26 +762,39 @@ function mapAdversary(
   // activity for printed Actions/Reactions so the sheet splits them.
   type UtilityActivation =
     "action" | "bonus" | "reaction" | "legendary" | "special";
-  const usesField = (usage?: { value: number; per: string }) =>
+  const usesField = (usage?: {
+    value: number;
+    per: string;
+    formula?: string;
+  }) =>
     usage
       ? {
           // dnd5e 6.x UsesField: max is a formula, value is derived
           // (max − spent), recovery carries the refresh period
-          // (sr/lr/day…). Printed (N/day) counters apply to traits and
-          // reactions as well as weapon attacks (P27).
+          // (sr/lr/day/recharge…). Printed (N/day) counters apply to traits and
+          // reactions as well as weapon attacks (P27). 'recharge' is a valid
+          // period the client renders as "Recharge X"; the engine defaults the
+          // formula to 6 when omitted, so a printed 5–6 range must carry its
+          // minimum (P26.2, verified live against dnd5e 6.3.5).
           uses: {
             max: String(usage.value),
             spent: 0,
             recovery: [
-              {
-                period:
-                  usage.per === "short"
-                    ? "sr"
-                    : usage.per === "long"
-                      ? "lr"
-                      : "day",
-                type: "recoverAll",
-              },
+              usage.per === "recharge"
+                ? {
+                    period: "recharge",
+                    type: "recoverAll",
+                    ...(usage.formula ? { formula: usage.formula } : {}),
+                  }
+                : {
+                    period:
+                      usage.per === "short"
+                        ? "sr"
+                        : usage.per === "long"
+                          ? "lr"
+                          : "day",
+                    type: "recoverAll",
+                  },
             ],
           },
         }
@@ -743,7 +802,11 @@ function mapAdversary(
   const feat = (
     section: string,
     index: number,
-    x: { name: string; body: Block[]; usage?: { value: number; per: string } },
+    x: {
+      name: string;
+      body: Block[];
+      usage?: { value: number; per: string; formula?: string };
+    },
     opts: { activation?: UtilityActivation } = {},
   ): Record<string, unknown> => {
     const uses = usesField(x.usage);

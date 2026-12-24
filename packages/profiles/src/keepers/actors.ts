@@ -48,18 +48,36 @@ const TRAIT_LEAD =
  * "(1/scene)". Anything else in parens stays in the body text verbatim. */
 const USE_COUNTER =
   /^\s*\(\s*(\d+)\s*\/\s*(long rest|short rest|day|scene|dawn|rest)\s*\)$/i;
+// P26.2 (defect-audit D5): the book's refresh-wording that USE_COUNTER does
+// not cover — "(Recharges after a Long rest)" refreshes on a long rest, and
+// "(Recharge N)" / "(Recharge N–M)" is the native recharge period (the
+// printed range minimum is the recovery formula; omitting it defaults to 6
+// at prepare time — verified live, native-dnd5e-shapes.md).
+const RECOVERY_LINE =
+  /^\s*\(\s*recharges?\s+(?:after|when)\s+(?:an?\s+)?(long|short)\s+rest\.?\s*\)$/i;
+const RECHARGE_LINE =
+  /^\s*\(\s*recharge\s*(\d{1,2})?\s*(?:[–—-]\s*\d{1,2}\s*)?\.?\s*\)$/i;
 function parseUsage(paren: string | undefined): Item["usage"] | null {
   if (!paren) return null;
   const m = USE_COUNTER.exec(paren);
-  if (!m) return null;
-  const per = (
-    /^(?:long|rest)$/i.test(m[2]!)
-      ? "long"
-      : /^short$/i.test(m[2]!)
-        ? "short"
-        : m[2]!.toLowerCase()
-  ) as "day" | "scene" | "dawn" | "short" | "long";
-  return { value: Number(m[1]), per };
+  if (m) {
+    const per = (
+      /^(?:long|rest)$/i.test(m[2]!)
+        ? "long"
+        : /^short$/i.test(m[2]!)
+          ? "short"
+          : m[2]!.toLowerCase()
+    ) as "day" | "scene" | "dawn" | "short" | "long";
+    return { value: Number(m[1]), per };
+  }
+  const rl = RECOVERY_LINE.exec(paren);
+  if (rl) return { value: 1, per: rl[1]!.toLowerCase() as "long" | "short" };
+  const rc = RECHARGE_LINE.exec(paren);
+  if (rc)
+    return rc[1]
+      ? { value: 1, per: "recharge", formula: rc[1] }
+      : { value: 1, per: "recharge" };
+  return null;
 }
 /** An item (trait/attack) name starts a segment or follows sentence-ending
  * punctuation; anything else — even ALL-CAPS runs inside a name — stays
@@ -438,7 +456,12 @@ function isStatBlock(b: FlowBlock): boolean {
 type Item = {
   name: string;
   text: string;
-  usage?: { value: number; per: "day" | "scene" | "dawn" | "short" | "long" };
+  usage?: {
+    value: number;
+    per: "day" | "scene" | "dawn" | "short" | "long" | "recharge";
+    /** Printed recharge range minimum ("Recharge 5–6" → "5"). */
+    formula?: string;
+  };
 };
 type Parsed = {
   type: string;
@@ -551,9 +574,25 @@ function cutsFor(text: string): Cut[] {
     .filter((c, i, arr) => i === 0 || c.at > (arr[i - 1]?.at ?? -1));
 }
 
+/** P26.2 (defect-audit D2/D3): an ALL-CAPS feature heading can survive the
+ * column de-interleave glued behind sentence-detached debris — a stray
+ * lowercase fragment from a hyphenated word split across the gutter
+ * ("…a language. earth UNARMOURED DEFENCE. …") or the book's " - " bullet
+ * separator ("…across. - WALK WITHOUT SOUND OR FOOTFALL. …"). ITEM_SPLIT's
+ * punctuation lookbehind then never fires. Detach a heading preceded by at
+ * most three lowercase words after a sentence end; never touch prose that
+ * merely contains capitals mid-sentence (a heading must end in ".:" after
+ * the uppercase run). */
+function detachBuriedHeadings(text: string): string {
+  return text.replace(
+    /(?<=[.!?])\s+(?:(?:\p{Ll}[a-z'-]*|[-–—])\s+){0,3}(?=[A-Z][A-Z'’][A-Z'’\- ]{2,}[.:]\s)/gu,
+    ". ",
+  );
+}
+
 function parseItems(text: string): Item[] {
   const out: Item[] = [];
-  for (const part of text.split(ITEM_SPLIT)) {
+  for (const part of detachBuriedHeadings(text).split(ITEM_SPLIT)) {
     const lead = part.trim();
     if (!lead) continue;
     const m = TRAIT_LEAD.exec(lead);

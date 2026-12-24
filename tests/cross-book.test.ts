@@ -24,7 +24,7 @@ it("keeps a hypothetical same-name Elladan and Elrohir adversary distinct by boo
 
 const path = (dir: string) =>
   `../TomeShare-workspace/P25-keepers/${dir}/flow.json`;
-it.runIf(["core-regression", "fixed"].every((dir) => existsSync(path(dir))))(
+it.runIf(["core-regression", "flow2"].every((dir) => existsSync(path(dir))))(
   "checks actual Core and Keepers names and identities, not the hypothetical collision",
   async () => {
     async function replay(dir: string, profile: string) {
@@ -37,7 +37,7 @@ it.runIf(["core-regression", "fixed"].every((dir) => existsSync(path(dir))))(
       return bundle.entries as { id: string; kind: string; name: string }[];
     }
     const core = await replay("core-regression", "core");
-    const keepers = await replay("fixed", "keepers-elven-rings");
+    const keepers = await replay("flow2", "keepers-elven-rings");
     const key = (e: (typeof core)[number]) =>
       e.kind + ":" + e.name.trim().toLowerCase();
     const names = new Set(core.map(key));

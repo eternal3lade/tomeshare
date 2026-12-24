@@ -242,9 +242,13 @@ export const BackgroundEntrySchema = z.object({
 
 /** Use counter printed in a feature heading, e.g. "MIGHT OF THE FIRSTBORN
  * (1/day)" → {value: 1, per: "day"} ("3/day", "1/scene", "1/rest"…). */
-const ItemUsageSchema = z.object({
+export const ItemUsageSchema = z.object({
   value: z.number().int().positive(),
   per: z.enum(["day", "scene", "dawn", "short", "long", "recharge"]),
+  /** Recharge range minimum ("Recharge 5–6" → "5"); becomes the dnd5e
+   * recovery formula so a 5–6 recharges at 5, not at the 6 the engine
+   * defaults to when the formula is omitted. */
+  formula: z.string().optional(),
 });
 
 export const AdversaryEntrySchema = z.object({
