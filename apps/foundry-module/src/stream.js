@@ -60,7 +60,7 @@ import {enrichFeatures} from './enrich-features.js';
 import {enrichGear} from './enrich-gear.js';
 import {enrichStyles} from './creator-styles.js';
 // Relations span chunks. Discard source bodies before planning and writing.
-async function creatorIndex(input, signal){
+async function creatorIndex(input, signal, mapOptions){
  const entries=[];
  for(let i=0;i<input.chunks;i++){
  signal?.throwIfAborted();
@@ -71,6 +71,13 @@ async function creatorIndex(input, signal){
  const index=new Map();
  for(const e of entries){
  const fields={};
+ // contentHash binds the source and mapper for replay. Compare printed
+ // Item content separately, without the book-specific ID or citation.
+ if (e.kind !== "journal" && (e.kind !== "equipment" ||
+     mapEntries(e, input.libraryKey, mapOptions)[0]?.documentType === "Item")) {
+   fields.comparisonHash = await digest({ ...e, id: undefined, provenance: undefined,
+     name: e.name.trim().toLowerCase() });
+ }
  if (e.tags?.includes('patron')) fields.patron = true;
  for(const [field,plan] of Object.entries(plans)){
  const value=field==='creatorReview' ? (plan.get(e.id) ?? plan.get(e.id+':native') ?? plan.get(e.id+':culture') ?? plan.get(e.id+':background')):plan.get(e.id);
@@ -105,7 +112,7 @@ export async function streamImport(
 ) {
   const { libraryKey, manifestDigest, chunks, entries } = input;
   const dryRun = Boolean(opts.dryRun);
-const creators = await creatorIndex(input,opts.signal);
+const creators = await creatorIndex(input,opts.signal,opts.mapOptions);
   const checkpoint = dryRun
     ? null
     : openCheckpoint({

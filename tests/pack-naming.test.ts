@@ -12,10 +12,10 @@ const feature = "1".repeat(16),
   journal = "2".repeat(16),
   libraryKey = "3".repeat(16);
 
-function source() {
+function source(title = "Synthetic") {
   const book = {
     fingerprint: "a".repeat(64),
-    title: "Synthetic",
+    title,
     edition: "one",
   };
   const header = {
@@ -72,7 +72,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function boot(preset: string[], filed = false) {
+async function boot(preset: string[], filed = false, title = "Synthetic") {
   vi.resetModules();
   const rows: Row[] = [];
   const configured: [string, unknown][] = [];
@@ -172,8 +172,8 @@ async function boot(preset: string[], filed = false) {
     user: { isGM: true },
     folders: [],
     packs: [
-      pack("Item", "world.tomeshare-synthetic"),
-      pack("JournalEntry", "world.tomeshare-synthetic-journalentry"),
+      pack("Item", title==="Synthetic"?"world.tomeshare-synthetic":"world.tomeshare-keepers-elven-rings"),
+      pack("JournalEntry", title==="Synthetic"?"world.tomeshare-synthetic-journalentry":"world.tomeshare-keepers-elven-rings-journalentry"),
       ...(preset.length
         ? [
             pack("Item", preset[0], true),
@@ -186,7 +186,7 @@ async function boot(preset: string[], filed = false) {
   vi.stubGlobal("ui", { notifications: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
   vi.stubGlobal(
     "fetch",
-    async (url: string) => new Response(source().get(url.split("/").pop()!)),
+    async (url: string) => new Response(source(title).get(url.split("/").pop()!)),
   );
   vi.spyOn(console, "error").mockImplementation((...a) => { if (process.env.TS_DEBUG) console.log("CAP", ...a); });
   const { runImport } = await import("../apps/foundry-module/src/main.js");
@@ -259,4 +259,12 @@ it("leaves packs the GM already filed by hand", async () => {
   expect(result.ok).toBe(true);
   expect(configured).toEqual([]);
   expect(result.filedPacks).toEqual([]);
+});
+
+it("files registered books by series with a separate Keepers slug", async()=>{
+ const title="Keepers of the Elven Rings";
+ const {created,run}=await boot([],false,title);
+ const result=await run();
+ expect(result?.slug).toBe("tomeshare-keepers-elven-rings");
+ expect(created[0]?.name).toBe("The Lord of the Rings Roleplaying");
 });

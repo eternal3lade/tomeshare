@@ -248,3 +248,114 @@ describe("keepers actors against the real flow", () => {
     },
   );
 });
+
+/* P25.2a — P25's first real run misattributed the p.43 Elrond social
+ * block to the twins, dropped score pairs whose header and values are
+ * split by an interleaved biography line, and leaked biography fragments
+ * into stat values. These cases pin the corrected behaviour. */
+describe.skipIf(!existsSync("../TomeShare-workspace/P25-keepers/fixed/flow.json"))("keepers actors against the fixed flow — P25.2a corrections", () => {
+  const flowPath = "../TomeShare-workspace/P25-keepers/fixed/flow.json";
+  const bodyText = (e: { body: Array<{ type: string; text?: string; items?: Array<{ text: string }> }> }) =>
+    e.body
+      .map((p) => (p.type === "paragraph" ? (p.text ?? "") : (p.items ?? []).map((i) => i.text).join(" ")))
+      .join(" ");
+  const load = async () => {
+    const { readFile } = await import("node:fs/promises");
+    const flow = JSON.parse(await readFile(flowPath, "utf8")) as { flow: FlowPage[] };
+    return actors(flow.flow, opts) as Array<
+      Extract<ReturnType<typeof actors>[number], { kind: "adversary" }>
+    >;
+  };
+
+  it("names Elrond's social block and keeps the twins' block separate", async () => {
+    const es = await load();
+    const byName = new Map(es.map((e) => [e.name, e]));
+    const el = byName.get("Elrond Halfelven");
+    expect(el).toBeDefined();
+    expect(el!.scores).toMatchObject({ int: 20, wis: 18, cha: 18 });
+    expect(el!.stats["occupation"]).toBe("Healer, Lore-master, Ruler");
+    expect(el!.stats["skills"]).toContain("Riddle +11");
+    expect(el!.provenance.pages[0]!.start).toBe(43);
+
+    const twins = byName.get("Elladan and Elrohir");
+    expect(twins).toBeDefined();
+    // the p.44 block's own social fields — never Elrond's
+    expect(twins!.stats["occupation"]).toBe("Scouts, Wardens");
+    expect(twins!.stats["senses"]).toBe("passive Perception 18");
+    expect(twins!.stats["skills"]).toContain("Explore +8");
+    expect(twins!.stats["distinctive_features"]).toContain("Bold (Elladan)");
+    expect(twins!.attacks.map((a) => a.name)).toContain("MAGIC GREAT BOW");
+    expect(twins!.provenance.pages[0]!.start).toBeGreaterThanOrEqual(44);
+  });
+
+  it("reads score pairs split by an interleaved biography line", async () => {
+    const es = await load();
+    const byName = new Map(es.map((e) => [e.name, e]));
+    const z = byName.get("Zagruk, the Voice From Beyond");
+    expect(z).toBeDefined();
+    expect(z!.scores).toEqual({ str: 12, dex: 14, con: 14, int: 16, wis: 14, cha: 8 });
+    expect(z!.stats["hit_points"]).toBe("52 (8d8 + 16)");
+    expect(z!.warnings).toEqual([]);
+    expect(bodyText(z!)).toContain("Orcish standards");
+
+    const o = byName.get("Osklhûg");
+    expect(o).toBeDefined();
+    expect(o!.scores).toEqual({ str: 18, dex: 10, con: 18, int: 6, wis: 11, cha: 12 });
+    expect(o!.stats["languages"]).toBe("understands Black Speech but can't speak");
+    expect(o!.warnings).toEqual([]);
+    // the ACTIONS block printed beside the stats block is kept with its NPC
+    expect(o!.attacks.map((a) => a.name)).toEqual(
+      expect.arrayContaining(["MULTIATTACK", "BITE", "CLAWS", "TAIL", "SMOKE BREATH"]),
+    );
+  });
+
+  it("keeps field values and biography fragments out of each other", async () => {
+    const es = await load();
+    const byName = new Map(es.map((e) => [e.name, e]));
+    const c = byName.get("Círdan the Shipwright");
+    expect(c).toBeDefined();
+    expect(c!.stats["occupation"]).toBe("Master of the Havens");
+    expect(c!.stats["skills"]).toBe(
+      "Insight +17, Investigation +10, Nature +16, Old Lore +16, Perception +11, Persuasion +15",
+    );
+
+    const g = byName.get("Glorfindel");
+    expect(g).toBeDefined();
+    expect(g!.traits.map((t) => t.name)).toEqual(
+      expect.arrayContaining([
+        "FORTH TO BATTLE",
+        "LIGHT OF THE BLESSED REALM",
+        "MIGHT OF THE FIRSTBORN",
+        "SKILL OF THE ELDAR",
+      ]),
+    );
+    expect(g!.attacks.map((a) => a.name)).toContain("HEALING TOUCH");
+    expect(g!.stats["damage_resistances"]).toBe("necrotic, psychic, radiant");
+    expect(g!.stats["condition_immunities"]).toBe("charmed, exhaustion, frightened");
+    const gbody = bodyText(g!);
+    expect(gbody).not.toMatch(/STR\s+DEX/);
+    expect(gbody).not.toMatch(/CON\s+INT\s+WIS/);
+    expect(g!.scores).toMatchObject({ str: 18, dex: 14, con: 14, int: 13, wis: 16, cha: 20 });
+
+    const a = byName.get("Asfaloth");
+    expect(a).toBeDefined();
+    expect(a!.scores).toMatchObject({ str: 16, dex: 17, con: 16, int: 6, wis: 15, cha: 15 });
+    expect(a!.stats["languages"]).toBe("understands Sindarin but can't speak");
+  });
+
+  it("audits every entry: no header keys, page heads or cross-block bleed in stats fields", async () => {
+    const es = await load();
+    expect(es).toHaveLength(44);
+    expect(es.flatMap(e=>e.warnings)).toEqual([]);
+    expect(es.map(e=>e.name)).toContain("Damron the Smith");
+    const KEY_HDR = /\b(?:STR|DEX|CON|INT|WIS|CHA)\s+(?:\d+\s*\([+−-]\d+\)\s*)+(?:STR|DEX|CON|INT|WIS|CHA)\b/;
+    const PAGE_HEAD = /\s\d{1,3}\.\s*[A-Z][A-Z\s]+\s*$/;
+    for (const e of es) {
+      for (const [k, v] of Object.entries(e.stats)) {
+        expect(`${e.name} ${k}=${v}`).not.toMatch(KEY_HDR);
+        expect(`${e.name} ${k}=${v}`).not.toMatch(PAGE_HEAD);
+        expect(`${e.name} ${k}=${v}`).not.toMatch(/Orcish standards|of the House of the Swanship/);
+      }
+    }
+  });
+});

@@ -1,6 +1,7 @@
 // P22.2 — persistent guided Character Creator workspace (premium feature).
 import { applyChoice, catalog } from "./creator.js";
 import { backgroundRows } from "./creator-background.js";
+import { patrons, isElfLord } from "./creator-books.js";
 import { featureRows } from "./creator-features.js";
 import { applyGear, gearModel } from "./creator-gear.js";
 import {
@@ -77,6 +78,7 @@ function workspaceClass() {
         reviewDoc: CreatorWorkspaceApp.#onReviewDoc,
         commit: CreatorWorkspaceApp.#onCommit,
         addFeat: CreatorWorkspaceApp.#onAddFeat,
+        addCalling: CreatorWorkspaceApp.#onAddCalling,
         skipIdentity: CreatorWorkspaceApp.#onSkip,
         dismissRecovery: CreatorWorkspaceApp.#onDismissRecovery,
         saveExit: CreatorWorkspaceApp.#onSaveExit,
@@ -233,17 +235,17 @@ function workspaceClass() {
     async _onRender() {
       const el = this.element;
       el.querySelectorAll("input[type=search]").forEach((input) => {
-        input.addEventListener(
-          "input",
-          this.#debounce(() => {
-            const term = input.value.trim().toLowerCase();
-            const step = this.state.step;
-            el.querySelectorAll(`[data-card="${step}"]`).forEach((card) => {
-              card.hidden =
-                term && !card.dataset.name.toLowerCase().includes(term);
-            });
-          }, 120),
-        );
+        const book = el.querySelector("[data-book-filter]");
+        const filter = () => {
+          const term = input.value.trim().toLowerCase();
+          const step = this.state.step;
+          el.querySelectorAll(`[data-card="${step}"]`).forEach((card) => {
+            card.hidden = !card.dataset.name.toLowerCase().includes(term) ||
+              (!!book?.value && card.dataset.book !== book.value);
+          });
+        };
+        input.addEventListener("input", this.#debounce(filter, 120));
+        book?.addEventListener("change", filter);
       });
       el.querySelectorAll(
         "input[data-identity], textarea[data-identity]",
@@ -419,12 +421,38 @@ function workspaceClass() {
       return `<p class="caps">Step ${steps.findIndex((x) => x[0] === step) + 1} of 8${suffix}</p>`;
     }
 
+    #bookFilter(rows) {
+      const books = new Map();
+      for (const row of rows) {
+        if (!books.has(row.book)) books.set(row.book, {
+          value: books.size + 1,
+          title: this.#sourceLabel(row) || `Book ${books.size + 1}`,
+        });
+      }
+      const options = [...books.values()].map(({value, title}) =>
+        `<option value="${value}">${esc(title)}</option>`).join("");
+      return {
+        control: books.size < 2 ? "" : `<select data-book-filter aria-label="Filter by book"><option value="">All books</option>${options}</select>`,
+        value: row => books.get(row.book).value,
+      };
+    }
+
+    #cardLabel(row) {
+      return [this.#sourceLabel(row), row.duplicate && "Duplicate", row.revision && "Revision"]
+        .filter(Boolean).join(" · ");
+    }
+
     #browse(step, type, hint, provided) {
       const s = this.state;
       const label = steps.find((x) => x[0] === step)[1];
       // Applied choices are locked: the Creator never re-specces the sheet.
-      if (s.applied?.has(step))
-        return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p><b>${esc(s.selected[step]?.name ?? "Your " + label.toLowerCase())}</b> is already on the sheet and cannot be changed from the Creator. Edit it directly on the character sheet if it must change.</p></div>`;
+      if (s.applied?.has(step)) {
+        const extra = step === "calling" && !this.actor.items.some(isElfLord)
+          ? s.rows.filter(r => isElfLord(r) && !r.blocked).map(r =>
+              `<button type="button" data-action="addCalling" data-uuid="${esc(r.uuid)}">Add ${esc(r.name)} · ${esc(this.#sourceLabel(r))}</button>`
+            ).join("") : "";
+        return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p><b>${esc(s.selected[step]?.name ?? "Your " + label.toLowerCase())}</b> is already on the sheet and cannot be changed from the Creator. Edit it directly on the character sheet if it must change.</p>${extra}</div>`;
+      }
       const taken = (row) =>
         this.actor.items.some(
           (i) =>
@@ -432,18 +460,19 @@ function workspaceClass() {
             i._stats?.compendiumSource === row.uuid ||
             (i.type === row.type &&
               (i.name?.trim().toLowerCase() === row.name.trim().toLowerCase() ||
-                ["class", "race", "background"].includes(row.type))),
+                (!isElfLord(row) && ["class", "race", "background"].includes(row.type)))),
         );
       const rows =
-        provided ?? s.rows.filter((r) => r.type === type && !taken(r));
+        provided ?? s.rows.filter((r) => r.type === type && !r.blocked && !taken(r));
+      const filter = this.#bookFilter(rows);
       const cards = rows
         .map((r) => {
           const dkey = `${step}:${r.uuid}`;
-          const src = this.#sourceLabel(r);
-          return `<article class="card${s.selected[step]?.uuid === r.uuid ? " picked" : ""}" data-card="${step}" data-name="${esc(r.name)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}">${s.selected[step]?.uuid === r.uuid ? "Selected" : "Choose"}</button></header><details data-doc="${esc(dkey)}"${s.openDocs.has(dkey) ? " open" : ""}><summary data-action="reviewDoc">Full entry</summary><div class="doc-body">${s.docs[dkey] ?? '<p class="hint">Loading…</p>'}</div></details></article>`;
+          const src = this.#cardLabel(r);
+          return `<article class="card${s.selected[step]?.uuid === r.uuid ? " picked" : ""}" data-card="${step}" data-name="${esc(r.name)}" data-book="${filter.value(r)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}">${s.selected[step]?.uuid === r.uuid ? "Selected" : "Choose"}</button></header><details data-doc="${esc(dkey)}"${s.openDocs.has(dkey) ? " open" : ""}><summary data-action="reviewDoc">Full entry</summary><div class="doc-body">${s.docs[dkey] ?? '<p class="hint">Loading…</p>'}</div></details></article>`;
         })
         .join("");
-      return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p>${esc(hint)}</p><input type="search" placeholder="Filter…" aria-label="Filter ${esc(step)}"><div data-focus="${step}"></div>${cards || `<p class="hint">No imported ${type} options are available. Ask your GM to share the Items compendium.</p>`}</div>`;
+      return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p>${esc(hint)}</p>${filter.control}<input type="search" placeholder="Filter…" aria-label="Filter ${esc(step)}"><div data-focus="${step}"></div>${cards || `<p class="hint">No imported ${type} options are available. Ask your GM to share the Items compendium.</p>`}</div>`;
     }
 
     async #prepareBackground() {
@@ -489,11 +518,12 @@ function workspaceClass() {
       const s = this.state;
       if (!s.committed)
         return `<div>${this.#caps("features")}<h1>Features</h1><p>Your ability scores, culture, calling, and background are ready to be written to the sheet, in that order. Applying them opens any remaining advancement prompts once each.</p>${this.#planList()}<button type="button" class="primary" data-action="commit"><i class="fa-solid fa-feather"></i> Apply to sheet</button></div>`;
+      const filter = this.#bookFilter(s.feats);
       const rows = s.feats.map((r) => {
-        const src = this.#sourceLabel(r);
-        return `<article class="card" data-card="features" data-name="${esc(r.name)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="addFeat" data-uuid="${esc(r.uuid)}">Add to sheet</button></header></article>`;
+        const src = this.#cardLabel(r);
+        return `<article class="card" data-card="features" data-name="${esc(r.name)}" data-book="${filter.value(r)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="addFeat" data-uuid="${esc(r.uuid)}">Add to sheet</button></header></article>`;
       });
-      return `<div>${this.#caps("features")}<h1>Features</h1><p>Only outstanding starting choices are shown. Each is added directly to the sheet.</p><input type="search" placeholder="Filter…" aria-label="Filter features">${rows.join("") || '<p class="hint">No additional level-one feature choices remain.</p>'}</div>`;
+      return `<div>${this.#caps("features")}<h1>Features</h1><p>Only outstanding starting choices are shown. Each is added directly to the sheet.</p>${filter.control}<input type="search" placeholder="Filter…" aria-label="Filter features">${rows.join("") || '<p class="hint">No additional level-one feature choices remain.</p>'}</div>`;
     }
 
     #planList() {
@@ -512,7 +542,7 @@ function workspaceClass() {
 
     #identity() {
       const s = this.state;
-      return `<div>${this.#caps("identity", " (optional)")}<h1>Identity</h1><p>Name, portraits, and notes. Everything here is optional and can be edited later from the sheet.</p><div class="pair">${identityHtml(this.actor, s.identity)}</div></div>`;
+      return `<div>${this.#caps("identity", " (optional)")}<h1>Identity</h1><p>Name, portraits, and notes. Everything here is optional and can be edited later from the sheet.</p><div class="pair">${identityHtml(this.actor, s.identity, patrons(s.rows ?? []))}</div></div>`;
     }
 
     #summary() {
@@ -810,6 +840,27 @@ function workspaceClass() {
       }
     }
 
+    static async #onAddCalling(event, target) {
+      const s = this.state;
+      if (s.busy || !s.applied?.has("calling")) return;
+      const row = s.rows.find(r => r.uuid === target.dataset.uuid);
+      if (!row || !isElfLord(row) || row.blocked) return;
+      s.busy = true;
+      try {
+        // Add, never replace, the existing calling. applyChoice checks the
+        // live level, culture, ownership and source again before advancing.
+        if (await applyChoice(this.actor, row)) {
+          s.rows = await catalog(this.actor);
+          s.error = "";
+        }
+      } catch (e) {
+        s.error = e.message;
+      } finally {
+        s.busy = false;
+        await this.render();
+      }
+    }
+
     static async #onAddFeat(event, target) {
       const row = this.state.rows.find((r) => r.uuid === target.dataset.uuid);
       if (!row) return;
@@ -850,7 +901,7 @@ function workspaceClass() {
         const context = this.#sourceDocs();
         if (context.culture || context.background)
           await applyGear(actor, s.rows, context, s.gearSel);
-        const patch = identityPatch(actor, s.identity);
+        const patch = identityPatch(actor, s.identity, patrons(s.rows ?? []));
         if (Object.keys(patch).length) await actor.update(patch);
         await stylesStep(actor);
         // Success clears the saved draft; it must never resume again.

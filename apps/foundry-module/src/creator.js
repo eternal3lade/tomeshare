@@ -1,4 +1,4 @@
-import { classify,version } from "./creator-books.js";
+import { classify,version,elvenCulture,isElfLord } from "./creator-books.js";
 import { openCreatorWorkspace } from "./creator-workspace.js";
 import { reconcileSkills } from "./creator-skills.js";
 const stages = [
@@ -65,7 +65,7 @@ function describe(pack, item) {
     type: item.type,
     entry: flags.entryId,
     book: flags.bundleId,
- hash: flags.contentHash,mapper:flags.mapperVersion,patron:flags.patron===true,requires:flags.requiresBooks??[],
+ comparisonHash: flags.comparisonHash, hash: flags.contentHash,mapper:flags.mapperVersion,patron:flags.patron===true,requires:flags.requiresBooks??[],
     label: pack.metadata.label,
     uuid: `Compendium.${pack.collection}.Item.${id}`,
   };
@@ -80,7 +80,7 @@ export async function catalog(actor) {
         "flags.tomeshare.entryId",
         "flags.tomeshare.bundleId",
         "flags.tomeshare.schemaVersion",
-...['contentHash','mapperVersion','creatorAllowed','gmOnly','patron','requiresBooks'].map(k=>'flags.tomeshare.'+k),
+...['comparisonHash','contentHash','mapperVersion','creatorAllowed','gmOnly','patron','requiresBooks'].map(k=>'flags.tomeshare.'+k),
       ],
     });
     if (!accessible(pack)) continue;
@@ -90,7 +90,7 @@ export async function catalog(actor) {
     }
   }
   requireOwner(actor);
-  return classify(rows);
+  return classify(rows, elvenCulture(actor));
 }
 
 function duplicate(actor, row) {
@@ -100,7 +100,7 @@ function duplicate(actor, row) {
       i._stats?.compendiumSource === row.uuid ||
       i.flags?.dnd5e?.sourceId === row.uuid ||
       (i.type === row.type &&
-        (["class", "race", "background"].includes(i.type) ||
+        ((!isElfLord(row) && ["class", "race", "background"].includes(i.type)) ||
           i.name?.trim().toLowerCase() === row.name.trim().toLowerCase())),
   );
 }
@@ -159,7 +159,7 @@ export async function applyChoice(actor, row) {
   try {
     const pack = game.packs.get(row.collection);
     const doc=await checkedSource(actor,row);
- const [current]=classify([{...row,requires:[]}]);
+ const [current]=classify([{...row,requires:[]}], elvenCulture(actor));
  if(current.blocked || current.patron)throw Error(current.blocked||'Select patrons in Identity.');
     const data = doc.toObject();
     reconcileSkills(data);

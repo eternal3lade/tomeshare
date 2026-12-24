@@ -42,13 +42,15 @@ const SCORE_CELL = /(\d+)\s*\(([+−-]\d+)\)/g;
 const VALUE_RUN = /^((?:\s*\d+\s*\([+−-]\d+\))+\s*)/;
 const INLINE_SCORES =
   /(?:^|\s)(?:STR|DEX|CON|INT|WIS|CHA)\s+\d+\s*\([+−-]\d+\)(?:\s+(?:STR|DEX|CON|INT|WIS|CHA)\s+\d+\s*\([+−-]\d+\))*/g;
-const TRAIT_LEAD = /^([A-Z][A-Z'’][A-Z'’\-, ]{1,38}?)[.:]\s+(?=\S)/;
+const TRAIT_LEAD =
+  /^([A-Z][A-Z'’][A-Z'’\-, ]{1,38}?)(?:\s*\([^)]*\))?\s*[.:]\s+(?=\S)/;
 /** An item (trait/attack) name starts a segment or follows sentence-ending
  * punctuation; anything else — even ALL-CAPS runs inside a name — stays
  * attached. (A plain `(?=[A-Z]…[.:]\s)` lookahead splits mid-name:
- * "MAGIC GREAT BOW." would also split at "GREAT BOW.".) */
+ * "MAGIC GREAT BOW." would also split at "GREAT BOW.".) Names may carry a
+ * use counter before the period ("MIGHT OF THE FIRSTBORN (2/day) ."). */
 const ITEM_SPLIT =
-  /(?:(?<=^)|(?<=[.!?]['"\u201d]?\s))(?=[A-Z][A-Z'’\-][A-Z'’\-, ]*?[.:]\s)/g;
+  /(?:(?<=^)|(?<=[.!?]['"\u201d]?\s))(?=[A-Z][A-Z'’\-][A-Z'’\-, ]*?(?:\s*\([^)]*\))?\s*[.:]\s)/g;
 
 const VALUE_MARK = /(?:\+\d|\d+d\d+|\bft\.?\b|\bm\b|\b(?:gp|sp|cp|xp)\b|%)/;
 const BARE = (t: string): string => t.replace(/[^\p{L}\p{N}'’.-]/gu, "");
@@ -70,6 +72,7 @@ function proseSplit(seg: string): [string, string[]] {
   const prose: string[] = [];
   let run: string[] = [];
   let depth = 0;
+  let phrase = false;
   const flushRun = (): void => {
     if (run.length) prose.push(run.join(" "));
     run = [];
@@ -90,6 +93,23 @@ function proseSplit(seg: string): [string, string[]] {
   // conjunctions never open a stat value, even when followed by one
   const CONNECTIVE =
     /^(?:until|before|after|since|while|though|although|whenever)$/;
+  const STOPWORD = /^(?:the|a|an|this|that|of|in|on|to|with|and|was|were|is|are|his|her|he|she|they|it|for|at|by)$/;
+  // Sentence-starting function words: at a segment start "The" opens prose,
+  // but "Master" can open a name value ("OCCUPATION Master of the Havens").
+  const SENT_START = /^(?:the|a|an|this|that|these|those|he|she|it|they|we|you|i|his|her|its|their|my|your|in|at|on|by|as|when|while|after|before|but|and|so|there|here|if|though|although|until|since|however)$/;
+  const hasStopwordAhead = (i: number): boolean => {
+    for (let k = i; k <= i + 3; k++) if (STOPWORD.test(BARE(toks[k] ?? ""))) return true;
+    return false;
+  };
+  // A lowercase token glued between two name words ("Master of the Havens")
+  // is part of the value — but only without list punctuation before it
+  // ("Nature +16, of the House of the Swanship" is interleaved biography).
+  const nameChain = (i: number): boolean => {
+    const prev = toks[i - 1] ?? "";
+    if (!value.length || /[,.!?;:]/.test(prev) || !isUpperTok(prev)) return false;
+    for (let k = i + 1; k <= i + 2; k++) if (isUpperTok(toks[k] ?? "")) return true;
+    return false;
+  };
   const proseStart = (i: number): boolean => {
     if (depth > 0) return false;
     const bare = BARE(toks[i] ?? "");
@@ -97,12 +117,20 @@ function proseSplit(seg: string): [string, string[]] {
     // "7. THE EAST GATE" — a numbered page heading is never a value
     if (/^\d+\.$/.test(bare) && /^\p{Lu}/u.test(BARE(toks[i + 1] ?? "")))
       return true;
+    // Verb-led values ("understands Black Speech but can't speak") run on
+    // until the segment end; only an obvious new sentence cuts them off.
+    if (value.length && isLowerTok(BARE(value[0] ?? "")) && !hasStopwordAhead(i))
+      return false;
     if (isLowerTok(toks[i] ?? ""))
       return (
         !adjacent(i) &&
         (i > 0 ||
           (isLowerTok(toks[1] ?? "") && isLowerTok(toks[2] ?? "")))
       );
+    if (isUpperTok(toks[i] ?? "") && /[.!?]["'”]?$/.test(toks[i + 1] ?? "") && !isGrade(i + 1))
+      return true; // "…HIT POINTS 52 (8d8 + 16) Orcish standards." — biography
+    if (i === 0 && isUpperTok(toks[i] ?? "") && !SENT_START.test(bare))
+      return false; // a proper name may open a value right after a label
     const prevTok = toks[i - 1] ?? "";
     if (
       /[,:]$/.test(prevTok) &&
@@ -124,13 +152,23 @@ function proseSplit(seg: string): [string, string[]] {
       depth - ((toks[i - 1] ?? "").match(/\)/g)?.length ?? 0),
     );
     depth += t.match(/\(/g)?.length ?? 0;
+    if (!run.length && isLowerTok(t) && nameChain(i)) {
+      phrase = true;
+      value.push(t);
+      continue;
+    }
+    if (phrase && !/[.:!?"]/.test(t)) {
+      value.push(t);
+      continue;
+    }
+    phrase = false;
     if (run.length) {
       const resumes =
         !proseStart(i) &&
         (adjacent(i) ||
           (isUpperTok(t) &&
             !isLowerTok(toks[i + 1] ?? "") &&
-            !/,$/.test(BARE(t)) &&
+            !/[.,]$/.test(BARE(t)) &&
             adjacent(i + 1)));
       if (!resumes) {
         run.push(t);
@@ -282,18 +320,21 @@ function isNameLikeText(text: string): boolean {
 
 function isNameHeading(b: FlowBlock): boolean {
   return (
-    (b.kind === "heading" ||
-      b.kind === "subhead" ||
-      (b.kind === "body" && isNameLikeText(b.text))) &&
-    b.size >= 12 &&
+    ((b.kind === "heading" || b.kind === "subhead") && b.size >= 12) ||
+    // A name printed in body size (the "Elrond" label on p. 43 sits at
+    // body font size): accept only very short, name-shaped text.
+    (b.kind === "body" &&
+      b.size >= 8 &&
+      isNameLikeText(b.text) &&
+      b.text.trim().length <= 30)
+  ) &&
     b.size < 15 &&
     b.text.trim().length >= 3 &&
     !new RegExp(INLINE_SCORES.source).test(b.text) &&
     !isTrackedNoise(b.text) &&
     !/S C H E M|SCHEMES AND TROUBLE|CONTENTS|INDEX|SPECIAL MATTER/.test(
       norm(b.text).toUpperCase(),
-    )
-  );
+    );
 }
 
 /** A label that also appears ≥sz20 on the page is chapter art, not a name. */
@@ -338,14 +379,24 @@ function parseScores(text: string): Record<string, number> {
   const hdr = ABILITY_HEADER.exec(text);
   if (hdr?.index !== undefined) {
     const keys = hdr[0].trim().split(/\s+/).map((k) => k.toLowerCase());
-    const values = VALUE_RUN.exec(text.slice(hdr.index + hdr[0].length));
-    if (values?.[1]) {
-      const cells = [...values[1].matchAll(SCORE_CELL)].slice(0, keys.length);
-      cells.forEach((c, i) => {
-        const k = keys[i];
-        if (k) scores[k] = Number(c[1]);
-      });
+    const tail = text.slice(hdr.index + hdr[0].length);
+    // The value row usually follows the header directly, but interleaved
+    // biography can push it down the block (Zagruk p. 66, Osklhûg p. 125):
+    // take the first run of at least keys.length score cells.
+    let cells = [...(VALUE_RUN.exec(tail)?.[1] ?? "").matchAll(SCORE_CELL)];
+    if (cells.length < keys.length) {
+      for (const run of tail.matchAll(/(?:\s*\d+\s*\([+−-]\d+\))+/g)) {
+        const found = [...run[0].matchAll(SCORE_CELL)];
+        if (found.length >= keys.length) {
+          cells = found;
+          break;
+        }
+      }
     }
+    cells.slice(0, keys.length).forEach((c, i) => {
+      const k = keys[i];
+      if (k) scores[k] = Number(c[1]);
+    });
   }
   return scores;
 }
@@ -361,13 +412,13 @@ type Cut = {
 
 function cutsFor(text: string): Cut[] {
   const cuts: Cut[] = [];
-  const size = SIZE_TYPE.exec(text);
+  const size = /^ACTIONS\b/.test(text) ? null : SIZE_TYPE.exec(text);
   if (size?.index !== undefined)
     cuts.push({ at: size.index + size[0].length, from: size.index, label: null });
-  for (const m of text.matchAll(INLINE_SCORES))
-    if (m.index !== undefined)
-      cuts.push({ at: m.index + m[0].length, from: m.index, label: null });
   const hdr = ABILITY_HEADER.exec(text);
+  for (const m of text.matchAll(INLINE_SCORES))
+    if (m.index !== undefined && (!hdr || m.index < hdr.index || m.index >= hdr.index + hdr[0].length))
+      cuts.push({ at: m.index + m[0].length, from: m.index, label: null });
   if (hdr?.index !== undefined) {
     const values = VALUE_RUN.exec(text.slice(hdr.index + hdr[0].length));
     cuts.push({
@@ -436,7 +487,7 @@ function parseStatBlock(text: string): Parsed {
     reactions: [],
     prose: [],
   };
-  const size = SIZE_TYPE.exec(text);
+  const size = /^ACTIONS\b/.test(text) ? null : SIZE_TYPE.exec(text);
   if (size?.[1] && size[2])
     out.type = `${size[1]} ${size[2].trim()}`.replace(/\s+/g, " ").trim();
   const challenge = /(?:^|\s)CHALLENGE\s+(\d+(?:\/\d+)?(?:\s*\([^)]*\))?)/.exec(text);
@@ -444,19 +495,17 @@ function parseStatBlock(text: string): Parsed {
   let prev = 0;
   let current: string | null = null;
   const flush = (raw: string) => {
-    const seg = raw.replace(/\s+/g, " ").trim();
+    const seg = raw.replace(/\u2019/g, "'").replace(/\s+/g, " ").trim();
     if (!seg) return;
     if (!current) {
-      const m = TRAIT_LEAD.exec(seg);
-      if (m?.[1] && m[0].length < seg.length)
-        out.traits.push({ name: m[1].trim(), text: seg.slice(m[0].length).trim() });
+      if (TRAIT_LEAD.test(seg)) out.traits.push(...parseItems(seg));
       else out.prose.push(seg);
       return;
     }
     if (ITEM_BUCKET.has(current))
       (out[current as "traits" | "actions" | "reactions"] as Item[]).push(...parseItems(seg));
     else {
-      const [value, tails] = proseSplit(seg);
+      const [value, tails] = /_(?:immunities|resistances)$/.test(current) || /^understands /.test(seg) ? [seg, []] as [string,string[]] : proseSplit(seg);
       if (value)
         out.stats[current] = out.stats[current]
           ? `${out.stats[current]} ${value}`
@@ -465,11 +514,19 @@ function parseStatBlock(text: string): Parsed {
     }
   };
   for (const c of cutsFor(text)) {
+    if (c.at <= prev) continue;
     flush(text.slice(prev, Math.max(prev, c.from)));
-    prev = c.at;
     current = c.label;
+    prev = c.at;
   }
   flush(text.slice(prev));
+  // A stat value may end on a period that came from interleaved biography
+  // ("…Orcish standards.") — trim it unless it terminates a unit/abbrev.
+  for (const [k, v] of Object.entries(out.stats)) {
+    const m = /^(.*?)([.:;]+)$/.exec(v);
+    if (m?.[1] && !/\b(?:ft|yd|gp|sp|cp|xp|min|mins|sec|hrs|hr|approx|dept|nos?)$/i.test(m[1]))
+      out.stats[k] = m[1].trim();
+  }
   return out;
 }
 
@@ -484,7 +541,14 @@ type Candidate = {
 export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[] {
   const pages = Array.isArray(input) ? input : input.flow;
   const registry = indexRegistry(pages);
-  const byPage = new Map<number, FlowPage>(pages.map((p) => [p.page, p]));
+  const byPage = new Map<number | string, FlowPage>();
+  for (const p of pages) {
+    // Flow JSON carries page numbers as strings; lookups may compute with
+    // them (`c.page - 1` yields a number), so index both spellings.
+    byPage.set(p.page as unknown as number, p);
+    const n = Number(p.page);
+    if (Number.isFinite(n)) byPage.set(n, p);
+  }
   const blocks: Candidate[] = [];
   for (const p of pages)
     for (const b of p.blocks)
@@ -566,6 +630,12 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
         if (isChapterLabel(raw, p) || /^[a-z]/.test(raw)) continue;
         const name = canonical(raw, pg);
         if (!name || tokens(name).length === 0 || STOP.has(name.toLowerCase())) continue;
+        // A small body-sized name label is only trusted when the index
+        // confirms the entity (page furniture never reaches the index).
+        if (h.kind === "body" && h.size < 12) {
+          const k = entityKey(name);
+          if (!registry.some((r) => entityKey(r.name) === k)) continue;
+        }
         if (!registry.some((r) => entityKey(r.name) === entityKey(name))) {
           const covering = [
             ...new Map(
@@ -595,11 +665,40 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
           );
           const pick =
             fullest.length === 1 ? fullest[0] : covering.length === 1 ? covering[0] : undefined;
-          if (pick) {
+          if (pick && (fullest.length || h.size < 12)) {
             if (claim(pick.name)) return { name: pick.name, source: "index" };
           }
         }
         if (claim(name, raw)) return { name, source: "heading" };
+      }
+    }
+    // Wrapped-column continuation, part 0: reading order runs the previous
+    // page's LAST (right-hand) column into the next page's first column
+    // (Elladan and Elrohir p. 43→44). Prefer that column over the same-x
+    // column when the candidate enters at the top of the first column.
+    if (c.block.x < 200 && !blocks.some(q => q.page === c.page && q.block.x < 200 && q.block.y > c.block.y)) {
+      const p = byPage.get(c.page - 1);
+      if (p) {
+        const inCol = (b: FlowBlock) => b.x >= 260;
+        const foreign = (s: FlowBlock) =>
+          blocks.some((q) => q.name && q.block === s);
+        const hogs = p.blocks
+          .filter(
+            (h) =>
+              isNameHeading(h) &&
+              inCol(h) &&
+              h.size >= 12 &&
+              !p.blocks.some((s) => isStatBlock(s) && inCol(s) && s.y < h.y && !foreign(s)),
+          )
+          .sort((a, b) => a.y - b.y); // lowest heading first — nearest the column end
+        for (const h of hogs) {
+          const raw = clean(h.text);
+          if (isChapterLabel(raw, p) || /^[a-z]/.test(raw)) continue;
+          const name = canonical(raw, c.page - 1);
+          if (!name || !claim(name, raw)) continue;
+          if (name !== raw && !used.has(entityKey(name))) used.add(entityKey(name));
+          return { name, source: "heading-wrap" };
+        }
       }
     }
     // Wrapped-column continuation, part 1: a block at the top of a page is
@@ -768,6 +867,44 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
     c.nameSource = "merged:" + host.name;
   }
 
+  // Continuation fragments without their own stat lines — an "ACTIONS"
+  // column printed beside the entry's stat block (Osklhûg p. 125) — attach
+  // to the named entry their text spells out. A column already holding a
+  // named entry's stat block belongs to that entry, not to a mention.
+  for (const [pg, p] of byPage) {
+    if (typeof pg === "string" && !Number.isFinite(Number(pg))) continue;
+    for (const b of p.blocks) {
+      if (isStatBlock(b) || isNameHeading(b) || b.text.length < 60) continue;
+      const k = norm(b.text);
+      const named = blocks.filter((q) => q.name && !q.nameSource.startsWith("merged:"));
+      const hosts = named.filter(
+        (h) =>
+          h.parsed &&
+          (h.page as unknown as string) === (p.page as unknown as string) &&
+          entityKey(h.name ?? "").length > 3 &&
+          k.includes(" " + entityKey(h.name ?? "") + " "),
+      );
+      const eligible = hosts.filter(
+        (h) =>
+          !named.some(
+            (q) =>
+              q.name !== h.name &&
+              Math.abs((q.page as unknown as number) - (p.page as unknown as number)) < 1 &&
+              Math.abs(q.block.x - b.x) < 60,
+          ),
+      );
+      const host = eligible[0];
+      if (!host?.name || !host.parsed) continue;
+      const frag = parseStatBlock(b.text);
+      for (const [kk, v] of Object.entries(frag.scores)) host.parsed.scores[kk] ??= v;
+      for (const [kk, v] of Object.entries(frag.stats)) host.parsed.stats[kk] ??= v;
+      host.parsed.traits.push(...frag.traits);
+      host.parsed.actions.push(...frag.actions);
+      host.parsed.reactions.push(...frag.reactions);
+      host.parsed.prose.push(...frag.prose);
+    }
+  }
+
   // Orphan split social rows (e.g. Lord Celeborn's INT/WIS/CHA line, whose
   // real block sits in the next column): inject scores into that entry.
   const orphans = splitNames.filter(
@@ -787,6 +924,15 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
     const tags = ["adversary", "keepers-elven-rings"];
     if (PATRONS.some((p) => norm0.includes(p))) tags.push("patron");
     const parsed = c.parsed;
+    // Narrow final column: CHA may land in the adjacent text block.
+    if (parsed.scores.wis && !parsed.scores.cha && parsed.scores.str) {
+      const cells = byPage.get(c.page)?.blocks.flatMap(b => {
+        if (b.x <= c.block.x || Math.abs(b.y - c.block.y) > 40) return [];
+        const match = /\bCHA\s+(?:[^()\d]{0,100}?)?(\d+)\s*\([+−-]\d+\)/.exec(b.text);
+        return match ? [Number(match[1])] : [];
+      });
+      if (cells?.length === 1) parsed.scores.cha = cells[0]!;
+    }
     for (const s of orphans)
       if (entityKey(s.name) === entityKey(c.name))
         for (const [k, v] of Object.entries(s.scores)) parsed.scores[k] ??= v;
@@ -841,4 +987,11 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
   return entries;
 }
 /** @internal test seam */
-export const __test = { indexRegistry, trimHeadingTail, isTrackedNoise };
+export const __test = {
+  indexRegistry,
+  trimHeadingTail,
+  isTrackedNoise,
+  parseScores,
+  parseStatBlock,
+  proseSplit,
+};

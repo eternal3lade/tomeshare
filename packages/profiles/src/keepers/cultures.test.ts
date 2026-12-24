@@ -15,3 +15,25 @@ const entries=cultures(fixture([136,"High Elves"],[137,"C u l tura l T raits"],[
 const bg=entries.find(e=>e.name==="Test Pilot");expect(bg).toMatchObject({skillProficiencies:["Fly","Land"],toolProficiencies:["A kit"],tags:expect.arrayContaining(["backgrounds"])});
 expect(entries.find(e=>e.name==="High Elves")).toMatchObject({skillProficiencies:[],relationships:expect.arrayContaining([expect.objectContaining({entryId:bg?.id})]),body:expect.arrayContaining([{type:"definition",term:"Languages",text:"You can speak, read, and write Testish, a language."},expect.objectContaining({term:"Ability Score Increase",text:expect.stringContaining(". Then, increase")})])});
 });
+function flow2(...rows:[number,string][]):Flow {
+return {flow:rows.map(([page,text])=>({page,half:0,width:600,height:800,bodySize:8.5,blocks:[{kind:text==="High Elves"||text==="Wood-elves"?"heading":"body",size:text==="High Elves"||text==="Wood-elves"?33:9,x:10,y:500,col:0,text}]}))};
+}
+it("extracts cultural virtues that print no Prerequisite (Keepers p. 138 additions)",()=>{
+const entries=cultures(flow2([136,"High Elves"],[138,"Virtues of the High Elves"],[138,"BEAUTY OF THE STARS Your poise and grace are unearthly. Increase your Charisma score by 1, to a maximum of 20."],[139,"Wood-elves"]),opts);
+const v=entries.find((e)=>e.name==="Beauty of the Stars");
+expect(v).toMatchObject({tags:expect.arrayContaining(["virtue","cultural","section:virtues of the high elves"])});
+expect(v?.links).toEqual([]);
+expect(JSON.stringify(v?.body)).toContain("poise and grace");
+});
+import {existsSync,readFileSync} from "node:fs";
+const path="../TomeShare-workspace/P25-keepers/fixed/flow.json";
+it.skipIf(!existsSync(path))("separates the interleaved culture spreads",()=>{
+ const entries=cultures(JSON.parse(readFileSync(path,"utf8")),opts);
+ const get=(name:string)=>entries.find(e=>e.name===name);
+ expect(get("Noble Blood")).toMatchObject({kind:"background",skillProficiencies:["Intimidation","Old Lore"]});
+ expect(get("Raft-elf")).toMatchObject({skillProficiencies:["Athletics","Travel"]});
+ expect(get("Envoy of the Realm")).toMatchObject({skillProficiencies:["Insight","Riddle"]});
+ expect(get("Talan Runner")).toMatchObject({skillProficiencies:["Acrobatics","Explore"]});
+ expect(entries.filter(e=>e.tags.includes("virtue")).map(e=>e.name).sort()).toEqual(["Artificer of Eregion","Beauty of the Stars","Folk of the Dusk","Might of the Firstborn","Skill of the Eldar"]);
+ expect(entries.flatMap(e=>e.warnings)).toEqual([]);
+});

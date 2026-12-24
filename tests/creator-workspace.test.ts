@@ -786,6 +786,41 @@ describe("creator workspace", () => {
     expect(t.app().element.innerHTML).toContain(`<details data-doc="${key}">`);
   });
 
+  it("P25.4 filters by book and name together without losing cross-book badges", async () => {
+    const t = setup();
+    Object.assign(t.docs[0].flags.tomeshare, { contentHash: "a".repeat(64) });
+    t.docs.push(packDoc("race", "other00000000000", "Bardings", "other:culture", {
+      bundleId: "cdcdcdcdcdcdcdcd", contentHash: "a".repeat(64),
+    }));
+    t.game.settings.get = (...args: unknown[]): unknown => args[1] === "bundles"
+      ? { abababababababab: "Core", cdcdcdcdcdcdcdcd: "Keepers" } : false;
+    const app = await t.open();
+    await t.step("culture");
+    const html = t.html();
+    expect(html).toContain('aria-label="Filter by book"');
+    expect(html).not.toContain("cdcdcdcdcdcdcdcd");
+    expect(html.match(/Duplicate/g)).toHaveLength(2);
+    const cards = Array.from(html.matchAll(/data-card="culture" data-name="([^"]+)" data-book="([^"]+)"/g),
+      ([,name,book]) => ({dataset:{name,book}, hidden:false}));
+    expect(cards).toHaveLength(3);
+    const change = vi.fn();
+    const select = {value: html.match(/value="([^"]+)">Keepers<\/option>/)?.[1], addEventListener:change};
+    const search = {value:"bard",addEventListener:vi.fn()};
+    app.element.querySelector = (q:string) => q === "[data-book-filter]" ? select : null;
+    app.element.querySelectorAll = (q:string) => q === "input[type=search]" ? [search] : q === '[data-card="culture"]' ? cards : [];
+    await app._onRender();
+    expect(change).toHaveBeenCalledWith("change",expect.any(Function));
+    const apply = change.mock.calls[0][1];
+    apply();
+    expect(cards.filter(c=>!c.hidden).map(c=>c.dataset.book)).toEqual([select.value]);
+    select.value = "";
+    apply();
+    expect(cards.filter(c=>!c.hidden)).toHaveLength(2);
+    search.value = "";
+    apply();
+    expect(cards.every(c=>!c.hidden)).toBe(true);
+  });
+
   it("labels cards with the imported book title, never the raw bundle id", async () => {
     const t = setup();
     t.game.settings.get = (...args: unknown[]): unknown =>
@@ -804,5 +839,52 @@ describe("creator workspace", () => {
     await t.open();
     await t.step("culture");
     expect(t.html()).not.toContain("abababababababab");
+  });
+
+  it("keeps an existing calling locked but offers eligible additional callings", async () => {
+    const t = setup();
+    const s = await pickCore(t);
+    await t.commit();
+    const row = {...s.selected.calling, name:"Elf-Lord", uuid:uuidOf("elflord000000000"), blocked:"Level 11"};
+    s.rows.push(row);
+    await t.step("calling");
+    expect(t.html()).not.toContain('data-action="addCalling"');
+    row.blocked = "";
+    await t.step("calling");
+    expect(t.html()).toContain('data-action="addCalling"');
+    expect(t.html()).toContain("already on the sheet");
+  });
+
+  it("offers imported patrons in the Identity picker and persists the selection on finish", async () => {
+    const t = setup();
+    const s = await pickCore(t);
+    await t.commit();
+    // A book patron (Keepers p. 59 imports tag the Patron section).
+    s.rows.push({
+      type: "feat",
+      name: "Celeborn and Galadriel",
+      book: "ab".repeat(8),
+      entry: "p:59",
+      collection,
+      uuid: uuidOf("patron0000000000"),
+      id: "patron0000000000",
+      hash: "f".repeat(64),
+      patron: true,
+      requires: [],
+    });
+    await t.step("identity");
+    expect(t.html()).toContain('data-identity="patron"');
+    expect(t.html()).toContain("Celeborn and Galadriel");
+    s.identity = { patron: uuidOf("patron0000000000") };
+    await t.next(); // identity -> ... -> review path is exercised by the finish test
+    await t.step("equipment");
+    for (let i = 0; i < 50 && !s.gearHtml; i++)
+      await new Promise((r) => setTimeout(r, 0));
+    s.gearSel = { group0: "0" };
+    await t.step("review");
+    const actions = t.app().constructor.DEFAULT_OPTIONS.actions;
+    await actions.finish.call(t.app(), {}, { disabled: false });
+    expect((t.actor as unknown as {flags:{tomeshare:{patron:string}}}).flags.tomeshare.patron).toBe(uuidOf("patron0000000000"));
+    expect(t.app().closed).toBe(true);
   });
 });

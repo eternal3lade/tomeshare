@@ -423,6 +423,45 @@ it("resolves a second clean destination without cached UUIDs", async () => {
     "@UUID[Compendium.world.fresh.Item.freshItem]",
   );
 });
+it("P25.4 imports independent books, compares printed content and replays Core in place", async () => {
+  const { item } = await setup();
+  const { catalog } = await import("../apps/foundry-module/src/creator.js");
+  const { localInput } = await import("../apps/foundry-module/src/input.js");
+  const { __tomeshareImport: load, game } = globalThis as typeof globalThis & {
+    __tomeshareImport(input: unknown, slug: string): Promise<unknown>;
+    game: { packs: unknown; system: object };
+  };
+  const packs = [pack("world.tomeshare-core", "Item"), pack("world.tomeshare-keepers", "Item")];
+  game.system = { id: "dnd5e" };
+  game.packs = Object.assign(packs, { get: (key: string) => packs.find(p => p.collection === key) });
+  const packImport = new Map(packs.map(p => [p,p.importDocument]));
+  for (const p of packs) Object.assign(p, {
+    visible: true, testUserPermission: () => true,
+    getIndex: async () => (await p.getDocuments()).map(d => ({ ...d, _id: d.id })),
+    importDocument: vi.fn(async (doc: object) => {
+      const saved = await packImport.get(p)!(doc);
+      return Object.assign(saved, { id: "a".repeat(16) });
+    }),
+  });
+  async function source(title: string, digit: string, text = "Sample") {
+    const book = { title, fingerprint: digit.repeat(64) };
+    return localInput({ ...bundle, book, bundleId: digit.repeat(16), entries: [{
+      ...feature, id: digit.repeat(16), provenance: { ...feature.provenance, book },
+      body: [{type:"paragraph",text}],
+    }] });
+  }
+  const core = await source("Core", "a");
+  const keepers = await source("Keepers", "b");
+  const rows = () => catalog({ isOwner: true, type: "character" });
+  expect(await load(core, "")).toMatchObject({ slug: "tomeshare-core", actions: { create: 1 } });
+  expect(await load(keepers, "")).toMatchObject({ slug: "tomeshare-keepers", actions: { create: 1 } });
+  expect(item.importDocument).not.toHaveBeenCalled();
+  expect(await rows()).toMatchObject(["a","b"].map(c => ({book:c.repeat(16),entry:c.repeat(16),duplicate:true,revision:false})));
+  expect(await load(await source("Keepers", "b", "Changed"), "")).toMatchObject({ actions:{ update:1 } });
+  expect(await load(core, "")).toMatchObject({ actions:{ unchanged:1 } });
+  expect(await rows()).toMatchObject(["a","b"].map(c => ({book:c.repeat(16),duplicate:false,revision:true})));
+});
+
 async function setup(data: object = bundle) {
   vi.resetModules();
   const item = pack("world.audit", "Item"),
