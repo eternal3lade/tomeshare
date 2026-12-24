@@ -574,7 +574,12 @@ function mapAdversary(
       const ab = m[1]!.toLowerCase();
       const total = Number(m[2]!.replace(/\s/g, "").replace("−", "-"));
       if (!Number.isFinite(total) || !abilities[ab]) continue;
-      abilities[ab].save = Math.round(total - abilities[ab].mod);
+      // dnd5e 6.x abilities.x.save is a RollConfigField. prepareData
+      // recomputes save.bonus/save.value from `save.roll.bonus` + global
+      // bonuses, so the printed total must ride in save.roll.bonus as a
+      // flat formula (mod + bonus = printed total; proficiency untouched).
+      const flatBonus = Math.round(total - abilities[ab].mod);
+      abilities[ab].save = { roll: { bonus: String(flatBonus) } } as never;
     }
   }
   // The English edition of this line prints "ARMOUR CLASS"; accept either
@@ -716,15 +721,26 @@ function mapAdversary(
           ? `<p><strong>${opts.label}.</strong></p>` + blocksToHtml(x.body)
           : blocksToHtml(x.body),
       },
-      ...(opts.activation
-        ? { activation: { type: opts.activation, cost: 1, condition: "" } }
-        : {}),
       ...(x.usage
         ? {
-            usage: {
-              value: x.usage.value,
-              max: x.usage.value,
-              per: x.usage.per,
+            // dnd5e 6.x UsesField: max is a formula, value is derived
+            // (max − spent), recovery carries the refresh period
+            // (sr/lr/day…). `activation` does not exist in v6 feats —
+            // Action/Reaction is stated in the description label instead.
+            uses: {
+              max: String(x.usage.value),
+              spent: 0,
+              recovery: [
+                {
+                  period:
+                    x.usage.per === "short"
+                      ? "sr"
+                      : x.usage.per === "long"
+                        ? "lr"
+                        : "day",
+                  type: "recoverAll",
+                },
+              ],
             },
           }
         : {}),

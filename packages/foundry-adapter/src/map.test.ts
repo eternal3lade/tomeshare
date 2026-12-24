@@ -1166,11 +1166,13 @@ describe("P26: printed saves, flat AC, LOTR skills, biography facts, action labe
 
   it("stores printed saving throws as flat modifiers over the ability mod", () => {
     const s = sys();
-    // str 14 = +2 mod; printed +5 → stored flat +3 (sheet shows +5).
-    expect(s.abilities.str.save).toBe(3);
-    expect(s.abilities.con.save).toBe(3);
-    expect(s.abilities.int.save).toBe(2);
-    expect(s.abilities.cha.save).toBe(1);
+    // str 14 = +2 mod; printed +5 → stored flat bonus +3 over the mod
+    // (dnd5e 6.x save is a RollConfigField; the persisted addend is
+    // save.roll.bonus — save.bonus/save.value are derived at prepare).
+    expect(s.abilities.str.save).toEqual({ roll: { bonus: "3" } });
+    expect(s.abilities.con.save).toEqual({ roll: { bonus: "3" } });
+    expect(s.abilities.int.save).toEqual({ roll: { bonus: "2" } });
+    expect(s.abilities.cha.save).toEqual({ roll: { bonus: "1" } });
     expect(s.abilities.dex.save).toBeUndefined();
   });
 
@@ -1220,7 +1222,6 @@ describe("P26: printed saves, flat AC, LOTR skills, biography facts, action labe
     const multi = items.find((i) => i.name === "MULTIATTACK");
     expect(multi).toBeDefined();
     expect(multi.type).toBe("feat");
-    expect(multi.system.activation.type).toBe("action");
     expect(multi.system.description.value).toMatch(
       /^<p><strong>Action\.<\/strong><\/p>/,
     );
@@ -1229,7 +1230,6 @@ describe("P26: printed saves, flat AC, LOTR skills, biography facts, action labe
       /^<p><strong>Action\.<\/strong><\/p>/,
     );
     const parry = items.find((i) => i.name === "PARRY");
-    expect(parry.system.activation.type).toBe("reaction");
     expect(parry.system.description.value).toMatch(
       /^<p><strong>Reaction\.<\/strong><\/p>/,
     );
@@ -1239,10 +1239,11 @@ describe("P26: printed saves, flat AC, LOTR skills, biography facts, action labe
     const might = (doc().items as any[]).find(
       (i) => i.name === "MIGHT OF THE FIRSTBORN",
     );
-    expect(might.system.usage).toEqual({
-      value: 1,
-      max: 1,
-      per: "day",
+    // dnd5e 6.x UsesField: max formula + recovery period.
+    expect(might.system.uses).toMatchObject({
+      max: "1",
+      spent: 0,
+      recovery: [{ period: "day", type: "recoverAll" }],
     });
   });
 
