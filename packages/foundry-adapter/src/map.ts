@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.16";
+export const MAPPER_VERSION = "1.17";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -397,6 +397,9 @@ const leadingNum = (s: string | undefined): number | undefined => {
 };
 
 // dnd5e 6.1.2 CONFIG.DND5E.skills: only configured keys survive validation.
+// LOTR5e replaces the default skill list (History→Old Lore, Survival→
+// Hunting/Travel, Religion→Riddle, …); the labels below are verified
+// against the live CONFIG.DND5E.skills of the installed LOTR5e game system.
 const SKILLS = new Map<string, [string, string]>([
   ["acrobatics", ["acr", "dex"]],
   ["animalhandling", ["ani", "wis"]],
@@ -407,7 +410,7 @@ const SKILLS = new Map<string, [string, string]>([
   ["insight", ["ins", "wis"]],
   ["intimidation", ["itm", "cha"]],
   ["investigation", ["inv", "int"]],
-  ["medicine", ["med", "wis"]],
+  ["medicine", ["mdc", "int"]],
   ["nature", ["nat", "int"]],
   ["perception", ["prc", "wis"]],
   ["performance", ["prf", "cha"]],
@@ -416,6 +419,12 @@ const SKILLS = new Map<string, [string, string]>([
   ["sleightofhand", ["slt", "dex"]],
   ["stealth", ["ste", "dex"]],
   ["survival", ["sur", "wis"]],
+  // LOTR5e game-system skills (label/ability pairs verified live)
+  ["explore", ["exp", "wis"]],
+  ["hunting", ["hun", "wis"]],
+  ["oldlore", ["lor", "int"]],
+  ["travel", ["tra", "wis"]],
+  ["riddle", ["rid", "int"]],
 ]);
 
 type Skill = {
@@ -430,7 +439,9 @@ function mapSkills(entry: AdversaryEntryT, cr: number, passive?: number) {
   const proficiency = Math.floor((Math.max(cr, 1) + 7) / 4);
   let perception = modOf(entry.scores.wis ?? 10);
   for (const part of entry.stats.skills?.split(/[,;]/) ?? []) {
-    const match = /^([a-z\s]+?)\s*([+−-]\d+)$/i.exec(part.trim());
+    const match = /^([a-z\s]+?)\s*([+−-]\d+)$/i.exec(
+      part.replace(/^\s*\([^)]*\)\s*/, "").trim(),
+    );
     if (!match) continue;
     const skill = SKILLS.get(match[1]!.toLowerCase().replace(/\s/g, ""));
     if (!skill) continue;
@@ -539,14 +550,36 @@ function mapAdversary(
     reactions: entry.reactions.map((r) => ({ name: r.name })),
   };
 
-  const abilities: Record<string, { value: number; mod: number }> = {};
+  const abilities: Record<
+    string,
+    { value: number; mod: number; save?: number }
+  > = {};
   for (const k of ABILITY_KEYS) {
     const v = entry.scores[k];
     if (typeof v === "number") abilities[k] = { value: v, mod: modOf(v) };
   }
 
   const stats = entry.stats;
-  const ac = leadingNum(stats["armor_class"]);
+  // PRINTED SAVING THROWS ("Str +5, Con +5, Int +4, Cha +3"): dnd5e's
+  // abilities.x.save is a flat modifier ADDED to the ability modifier, so
+  // store printed-total − mod. Proficiency guessing (value:true) would
+  // misprint every nonstandard total, so the printed number is the source.
+  if (stats["saving_throws"]) {
+    for (const part of stats["saving_throws"].split(/[,;]/)) {
+      const m =
+        /^(str|dex|con|int|wis|cha)\s*[+−-]\s*(\d+|\d+\s*\/\s*\d+)$/i.exec(
+          part.trim(),
+        );
+      if (!m) continue;
+      const ab = m[1]!.toLowerCase();
+      const total = Number(m[2]!.replace(/\s/g, "").replace("−", "-"));
+      if (!Number.isFinite(total) || !abilities[ab]) continue;
+      abilities[ab].save = Math.round(total - abilities[ab].mod);
+    }
+  }
+  // The English edition of this line prints "ARMOUR CLASS"; accept either
+  // spelling so AC never silently drops.
+  const ac = leadingNum(stats["armor_class"] ?? stats["armour_class"]);
   const hp = leadingNum(stats["hit_points"]);
   // dnd5e 6.x MovementField: speeds is a numeric ft mapping.
   const speeds: Record<string, number> = {};
@@ -637,28 +670,98 @@ function mapAdversary(
   // SheetTraits field); `details.languages` is ignored by the sheet.
   if (languages) nativeTraits.languages = languages;
 
-  // biography: flavor prose ONLY. Mechanics (ability scores, traits, attacks)
-  // live natively on the sheet — the NPC sheet renders scores/AC/HP, and
-  // traits/attacks/reactions are embedded items — so duplicating them in the
-  // Details tab would restate what the sheet already shows. The full printed
-  // stat block remains available in flags.structured.
-  const bio: Block[] = [...entry.body];
+  // biography: flavor prose plus the OCCUPATION / DISTINCTIVE FEATURES rows,
+  // which have no native dnd5e field and would otherwise only live in flags.
+  // Mechanics (ability scores, traits, attacks) stay native on the sheet —
+  // duplicating them in the Details tab would restate what the sheet shows.
+  // The full printed stat block remains available in flags.structured.
+  const bio: Block[] = [];
+  if (stats["occupation"])
+    bio.push({
+      type: "definition",
+      term: "Occupation",
+      text: stats["occupation"],
+    });
+  if (stats["distinctive_features"])
+    bio.push({
+      type: "definition",
+      term: "Distinctive Features",
+      text: stats["distinctive_features"],
+    });
+  bio.push(...entry.body);
 
   // Deterministic 16-char child ids (same derivation as advancement nodes)
   // so repeated imports produce byte-identical embedded documents.
   const itemId = (section: string, index: number, name: string) =>
     advancementNodeId(entry.id, `item:${section}:${index}:${name}`);
+  // The sheet's feature items carry no native "which action type" marker,
+  // so label each description's first line, matching the printed ACTIONS /
+  // REACTIONS sections the item was extracted under.
+  const LABELS = { action: "Action", reaction: "Reaction" } as const;
   const feat = (
     section: string,
     index: number,
-    x: { name: string; body: Block[] },
+    x: { name: string; body: Block[]; usage?: { value: number; per: string } },
+    opts: {
+      label?: (typeof LABELS)[keyof typeof LABELS];
+      activation?: string;
+    } = {},
   ) => ({
     _id: itemId(section, index, x.name),
     name: x.name,
     type: "feat",
-    system: { description: { value: blocksToHtml(x.body) } },
+    system: {
+      description: {
+        value: opts.label
+          ? `<p><strong>${opts.label}.</strong></p>` + blocksToHtml(x.body)
+          : blocksToHtml(x.body),
+      },
+      ...(opts.activation
+        ? { activation: { type: opts.activation, cost: 1, condition: "" } }
+        : {}),
+      ...(x.usage
+        ? {
+            usage: {
+              value: x.usage.value,
+              max: x.usage.value,
+              per: x.usage.per,
+            },
+          }
+        : {}),
+    },
   });
   const items = entry.traits.map((t, i) => feat("trait", i, t));
+  const actionItems = entry.attacks.concat(entry.activities).flatMap((a, i) => {
+    const mapped = adversaryAttackItems(a);
+    if (!mapped.length)
+      // Multiattack and any action that is not a weapon attack line
+      // previously produced no item at all — keep it as a feat.
+      return [
+        feat("attack", i, a, { label: LABELS.action, activation: "action" }),
+      ];
+    return mapped.map((item) => ({
+      ...item,
+      _id: itemId("attack", i, item.name),
+      system: {
+        ...item.system,
+        description: {
+          value:
+            `<p><strong>${LABELS.action}.</strong></p>` +
+            (item.system as { description: { value: string } }).description
+              .value,
+        },
+        ...("usage" in a && a.usage
+          ? {
+              usage: {
+                value: a.usage.value,
+                max: a.usage.value,
+                per: a.usage.per,
+              },
+            }
+          : {}),
+      },
+    }));
+  });
 
   return {
     documentType: "Actor",
@@ -668,7 +771,11 @@ function mapAdversary(
       system: {
         abilities,
         attributes: {
-          ac: { override: ac ?? 0 },
+          // dnd5e 6.x computes AC from formulas; `override` is inert legacy.
+          // Printed AC must enter via the "flat" calculation mode.
+          ac: ac
+            ? { calc: "flat", flat: ac, value: ac, formula: "" }
+            : { override: 0 },
           hp: { value: hp ?? 0, max: hp ?? 0 },
           movement: { speeds },
           senses: { ranges: senseRanges },
@@ -682,11 +789,13 @@ function mapAdversary(
       },
       items: [
         ...items,
-        ...entry.attacks.flatMap(adversaryAttackItems).map((item, index) => ({
-          ...item,
-          _id: itemId("attack", index, item.name),
-        })),
-        ...entry.reactions.map((r, i) => feat("reaction", i, r)),
+        ...actionItems,
+        ...entry.reactions.map((r, i) =>
+          feat("reaction", i, r, {
+            label: LABELS.reaction,
+            activation: "reaction",
+          }),
+        ),
       ],
       flags: baseFlags,
     },

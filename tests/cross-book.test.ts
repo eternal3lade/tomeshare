@@ -53,8 +53,10 @@ it.runIf(["core-regression", "fixed"].every((dir) => existsSync(path(dir))))(
         .map((e) => e.id),
     ).toEqual(["9cff440157ad96f7", "97237d392788f47f"]);
     expect(core.filter(twins)).toEqual([]);
+    // P26: the printed twin block becomes two separate adversary actors.
     expect(keepers.filter(twins)).toMatchObject([
-      { ...adversary, id: "d392aa240646030d" },
+      { kind: "adversary", name: "Elladan", id: "ef7565421c858c49" },
+      { kind: "adversary", name: "Elrohir", id: "ee0649188e7dd090" },
       {
         kind: "journal",
         name: "p. 073 — Elladan and Elrohir",

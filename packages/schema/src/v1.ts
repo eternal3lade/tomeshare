@@ -240,6 +240,13 @@ export const BackgroundEntrySchema = z.object({
     .default([]),
 });
 
+/** Use counter printed in a feature heading, e.g. "MIGHT OF THE FIRSTBORN
+ * (1/day)" → {value: 1, per: "day"} ("3/day", "1/scene", "1/rest"…). */
+const ItemUsageSchema = z.object({
+  value: z.number().int().positive(),
+  per: z.enum(["day", "scene", "dawn", "short", "long", "recharge"]),
+});
+
 export const AdversaryEntrySchema = z.object({
   kind: z.literal("adversary"),
   ...entryBase,
@@ -252,6 +259,7 @@ export const AdversaryEntrySchema = z.object({
       z.object({
         name: z.string().min(1),
         body: RichTextSchema,
+        usage: ItemUsageSchema.optional(),
         warnings: z.array(WarningSchema).default([]),
       }),
     )
@@ -262,6 +270,7 @@ export const AdversaryEntrySchema = z.object({
         name: z.string().min(1),
         toHit: z.string().optional(),
         damage: z.string().optional(),
+        usage: ItemUsageSchema.optional(),
         body: RichTextSchema.default([]),
       }),
     )
@@ -273,6 +282,7 @@ export const AdversaryEntrySchema = z.object({
         name: z.string().min(1),
         toHit: z.string().optional(),
         damage: z.string().optional(),
+        usage: ItemUsageSchema.optional(),
         body: RichTextSchema.default([]),
       }),
     )
@@ -283,6 +293,7 @@ export const AdversaryEntrySchema = z.object({
       z.object({
         name: z.string().min(1),
         body: RichTextSchema,
+        usage: ItemUsageSchema.optional(),
         warnings: z.array(WarningSchema).default([]),
       }),
     )

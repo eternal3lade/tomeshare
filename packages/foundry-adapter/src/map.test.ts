@@ -479,7 +479,9 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
 
   it("maps AC, HP, movement, senses, skills, CR", () => {
     const sys = (payload.data as any).system;
-    expect(sys.attributes.ac.override).toBe(13);
+    expect(sys.attributes.ac.flat).toBe(13);
+    expect(sys.attributes.ac.calc).toBe("flat");
+    expect(sys.attributes.ac.value).toBe(13);
     expect(sys.attributes.hp.max).toBe(45);
     expect(sys.attributes.movement.speeds.walk).toBe(30);
     expect(sys.attributes.movement.speeds.climb).toBe(30);
@@ -517,18 +519,20 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
       slt: { ability: "dex", value: 2 },
       prc: { ability: "wis", value: 1, bonuses: { passive: "2" } },
       ani: { ability: "wis", value: 0, roll: { bonus: "-1" } },
+      // P26: Explore now resolves against the LOTR5e skill list too.
+      exp: { ability: "wis", value: 0, roll: { bonus: "7" } },
     });
     // Mechanics are not restated in the biography (the sheet renders them);
-    // the unmapped skill line survives verbatim in the structured flags.
+    // an entirely unmapped skill line survives verbatim in the flags.
     expect(sys.details.biography.value).not.toContain("Explore +7");
     expect(
       (
         mapEntry(
-          entry({ ...adv, stats: { skills: "Explore +7" } }),
+          entry({ ...adv, stats: { skills: "Whistling +7" } }),
           "b".repeat(16),
         )!.data as any
       ).flags[FLAG_KEY].structured.stats.skills,
-    ).toBe("Explore +7");
+    ).toBe("Whistling +7");
   });
 
   it("splits printed languages into config keys plus verbatim custom text", () => {
@@ -722,7 +726,12 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // table results split printed heading (name) from body (description).
     // 1.14: printed skill-proficiency choices map to live CONFIG.DND5E
     // skill keys (advancement emitted only when every option resolves).
-    expect(MAPPER_VERSION).toBe("1.16");
+    // 1.17: printed AC uses the flat calc mode, printed saving throws become
+    // abilities.x.save flat bonuses, LOTR5e skill labels resolve, Occupation
+    // / Distinctive Features surface in biography, Action/Reaction labels
+    // prefix feature descriptions, (N/day) use counters, non-weapon actions
+    // like Multiattack become feat items instead of being dropped.
+    expect(MAPPER_VERSION).toBe("1.17");
   });
 
   it("maps damage resistances to native traits.dr with template-valid values only", () => {
@@ -1089,6 +1098,168 @@ describe("formatCitation", () => {
   it("renders single and ranged pages", () => {
     expect(formatCitation(prov as never)).toBe(
       "Synthetic Testbook, pp. 12, 13–14",
+    );
+  });
+});
+
+describe("P26: printed saves, flat AC, LOTR skills, biography facts, action labels, uses", () => {
+  const twin = entry({
+    id: "9999999999999998",
+    kind: "adversary",
+    name: "Elladan",
+    body: [{ type: "paragraph", text: "One of the twin sons of Elrond." }],
+    scores: { str: 14, dex: 14, con: 14, int: 14, wis: 14, cha: 14 },
+    stats: {
+      creature_type: "Medium humanoid (Elf)",
+      armor_class: "19 (elven-mail)",
+      hit_points: "78",
+      speed: "30 ft.",
+      saving_throws: "Str +5, Con +5, Int +4, Cha +3",
+      skills:
+        "Animal Handling +5, Athletics +5, Explore +8, Hunting +8, Old Lore +4, Perception +8, Stealth +7, Travel +5, Riddle +6, Medicine +6",
+      occupation: "Captain of the Guard of Rivendell",
+      distinctive_features: "Bold, Wary",
+      senses: "passive Perception 18",
+      languages: "Elvish, Westron",
+      challenge: "7",
+      challenge_rating: "7",
+    },
+    traits: [
+      {
+        name: "MIGHT OF THE FIRSTBORN",
+        body: [
+          {
+            type: "paragraph",
+            text: "Once per day, he may reroll a failed saving throw.",
+          },
+        ],
+        usage: { value: 1, per: "day" },
+      },
+    ],
+    attacks: [
+      {
+        name: "MULTIATTACK",
+        body: [
+          {
+            type: "paragraph",
+            text: "He makes two attacks with his sword.",
+          },
+        ],
+      },
+      {
+        name: "Sword",
+        toHit: "+8",
+        damage: "1d8+3 slashing",
+        body: [],
+      },
+    ],
+    reactions: [
+      {
+        name: "PARRY",
+        body: [{ type: "paragraph", text: "He adds 2 to his AC." }],
+      },
+    ],
+    provenance: prov,
+  });
+  const sys = () => mapEntry(twin, "b".repeat(16))!.data.system as any;
+  const doc = () => mapEntry(twin, "b".repeat(16))!.data as any;
+
+  it("stores printed saving throws as flat modifiers over the ability mod", () => {
+    const s = sys();
+    // str 14 = +2 mod; printed +5 → stored flat +3 (sheet shows +5).
+    expect(s.abilities.str.save).toBe(3);
+    expect(s.abilities.con.save).toBe(3);
+    expect(s.abilities.int.save).toBe(2);
+    expect(s.abilities.cha.save).toBe(1);
+    expect(s.abilities.dex.save).toBeUndefined();
+  });
+
+  it("puts printed AC into the flat calc mode, not the inert override", () => {
+    expect(sys().attributes.ac).toMatchObject({
+      calc: "flat",
+      flat: 19,
+    });
+  });
+
+  it("maps LOTR5e skill labels to their live CONFIG keys with flat bonuses", () => {
+    const sk = sys().skills;
+    // All these labels are absent from the dnd5e default CONFIG and were
+    // silently dropped before P26.
+    expect(Object.keys(sk).sort()).toEqual(
+      [
+        "ani",
+        "ath",
+        "exp",
+        "hun",
+        "lor",
+        "mdc",
+        "prc",
+        "rid",
+        "ste",
+        "tra",
+      ].sort(),
+    );
+    // Explore +8 with wis 14 (+2) at CR 7 (pb +3) → delta 6 = 2×pb, so it
+    // encodes as double proficiency; Old Lore +4 is a nonstandard total and
+    // must stay a flat +2 roll bonus.
+    expect(sk.exp).toEqual({ ability: "wis", value: 2 });
+    expect(sk.lor).toMatchObject({ roll: { bonus: "2" } });
+    expect(sk.rid.ability).toBe("int");
+    expect(sk.mdc.ability).toBe("int");
+  });
+
+  it("surfaces occupation and distinctive features in the biography", () => {
+    const bio: string = sys().details.biography.value;
+    expect(bio).toContain("Captain of the Guard of Rivendell");
+    expect(bio).toContain("Bold, Wary");
+    expect(bio.indexOf("Occupation")).toBeLessThan(bio.indexOf("twin sons"));
+  });
+
+  it("keeps Multiattack as an item and labels actions and reactions", () => {
+    const items = doc().items as any[];
+    const multi = items.find((i) => i.name === "MULTIATTACK");
+    expect(multi).toBeDefined();
+    expect(multi.type).toBe("feat");
+    expect(multi.system.activation.type).toBe("action");
+    expect(multi.system.description.value).toMatch(
+      /^<p><strong>Action\.<\/strong><\/p>/,
+    );
+    const sword = items.find((i) => i.name === "Sword");
+    expect(sword.system.description.value).toMatch(
+      /^<p><strong>Action\.<\/strong><\/p>/,
+    );
+    const parry = items.find((i) => i.name === "PARRY");
+    expect(parry.system.activation.type).toBe("reaction");
+    expect(parry.system.description.value).toMatch(
+      /^<p><strong>Reaction\.<\/strong><\/p>/,
+    );
+  });
+
+  it("carries (N/day) use counters into the feature's usage tracker", () => {
+    const might = (doc().items as any[]).find(
+      (i) => i.name === "MIGHT OF THE FIRSTBORN",
+    );
+    expect(might.system.usage).toEqual({
+      value: 1,
+      max: 1,
+      per: "day",
+    });
+  });
+
+  it("accepts the English-edition ARMOUR CLASS spelling", () => {
+    const stats = (twin as any).stats;
+    const e = entry({
+      ...twin,
+      stats: { ...stats, armour_class: "22 (mithril-shirt)" },
+    });
+    delete (e as any).stats.armor_class;
+    const ac = (mapEntry(e, "b".repeat(16))!.data as any).system.attributes.ac;
+    expect(ac).toMatchObject({ calc: "flat", flat: 22 });
+  });
+
+  it("produces the same payload twice (stable ids survive the rework)", () => {
+    expect(doc().items.map((i: any) => i._id)).toEqual(
+      mapEntry(twin, "b".repeat(16))!.data.items.map((i: any) => i._id),
     );
   });
 });

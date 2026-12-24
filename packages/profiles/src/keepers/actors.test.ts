@@ -236,7 +236,8 @@ describe("keepers actors against the real flow", () => {
         "Celeborn",
         "Galadriel",
         "Glorfindel",
-        "Elladan and Elrohir",
+        "Elladan",
+        "Elrohir",
         "Arwen Undómiel",
         "Morlhoss, the Dark Whisper",
         "Zagruk, the Voice From Beyond",
@@ -263,7 +264,7 @@ describe("keepers actors against the real flow", () => {
       // ALL-CAPS multi-word attack names survive intact
       const elladan = es.find(
         (e): e is Extract<(typeof es)[number], { kind: "adversary" }> =>
-          e.kind === "adversary" && e.name === "Elladan and Elrohir",
+          e.kind === "adversary" && e.name === "Elladan",
       );
       const attackNames = (elladan?.attacks ?? []).map((a) => a.name);
       expect(attackNames).toContain("MAGIC GREAT BOW");
@@ -328,15 +329,27 @@ describe.skipIf(
     expect(el!.stats["skills"]).toContain("Riddle +11");
     expect(el!.provenance.pages[0]!.start).toBe(43);
 
-    const twins = byName.get("Elladan and Elrohir");
-    expect(twins).toBeDefined();
-    // the p.44 block's own social fields — never Elrond's
-    expect(twins!.stats["occupation"]).toBe("Scouts, Wardens");
-    expect(twins!.stats["senses"]).toBe("passive Perception 18");
-    expect(twins!.stats["skills"]).toContain("Explore +8");
-    expect(twins!.stats["distinctive_features"]).toContain("Bold (Elladan)");
-    expect(twins!.attacks.map((a) => a.name)).toContain("MAGIC GREAT BOW");
-    expect(twins!.provenance.pages[0]!.start).toBeGreaterThanOrEqual(44);
+    // P26: the twins print as one stat block but split into separate
+    // actors (per-person SKILLS rows); shared fields stay on both.
+    for (const [who, own] of [
+      ["Elladan", "Bold"],
+      ["Elrohir", "Eager"],
+    ] as const) {
+      const twin = byName.get(who);
+      expect(twin).toBeDefined();
+      // the p.44 block's own social fields — never Elrond's
+      expect(twin!.stats["occupation"]).toBe("Scouts, Wardens");
+      expect(twin!.stats["senses"]).toBe("passive Perception 18");
+      expect(twin!.stats["skills"]).toContain(
+        who === "Elladan" ? "Explore +8" : "Explore +5",
+      );
+      expect(twin!.stats["skills"]).not.toMatch(/\(/);
+      expect(twin!.stats["distinctive_features"]).toContain(own);
+      expect(twin!.stats["distinctive_features"]).not.toMatch(/\(/);
+      expect(twin!.attacks.map((a) => a.name)).toContain("MAGIC GREAT BOW");
+      expect(twin!.provenance.pages[0]!.start).toBeGreaterThanOrEqual(44);
+    }
+    expect(byName.get("Elladan and Elrohir")).toBeUndefined();
   });
 
   it("reads score pairs split by an interleaved biography line", async () => {
@@ -434,7 +447,7 @@ describe.skipIf(
 
   it("audits every entry: no header keys, page heads or cross-block bleed in stats fields", async () => {
     const es = await load();
-    expect(es).toHaveLength(44);
+    expect(es).toHaveLength(45);
     expect(es.flatMap((e) => e.warnings)).toEqual([]);
     expect(es.map((e) => e.name)).toContain("Damron the Smith");
     const KEY_HDR =
@@ -449,5 +462,65 @@ describe.skipIf(
         );
       }
     }
+  });
+});
+
+describe("P26: use counters and paired stat blocks", () => {
+  it("captures (N/day) use counters, keeps other parens verbatim", () => {
+    const items = __test.parseItems(
+      "MIGHT OF THE FIRSTBORN (1/day). Once per day, reroll a failed save. SKILL OF THE ELDAR (3/day). He has three uses. SHIELD WALL (at will). He forms a wall.",
+    );
+    expect(items[0]).toMatchObject({
+      name: "MIGHT OF THE FIRSTBORN",
+      usage: { value: 1, per: "day" },
+    });
+    expect(items[1]!.usage).toEqual({ value: 3, per: "day" });
+    expect(items[2]!.usage).toBeUndefined();
+    expect(items[2]!.text).toContain("(at will)");
+  });
+
+  it("splits a two-person stat block on its per-person SKILLS rows", () => {
+    const parsed = {
+      scores: {},
+      stats: {
+        skills:
+          "(Elladan) Animal Handling +5, Explore +8 (Elrohir) Animal Handling +8, Explore +5",
+        distinctive_features: "Bold (Elladan), Eager (Elrohir), Wary",
+      },
+      prose: [],
+      traits: [],
+      actions: [],
+      reactions: [],
+    } as never;
+    const split = __test.pairedPersons(parsed, "Elladan and Elrohir");
+    expect(split).toHaveLength(2);
+    const names = split!.map((s) => s.name).sort();
+    expect(names).toEqual(["Elladan", "Elrohir"]);
+    const elladan = split!.find((s) => s.name === "Elladan")!;
+    expect(elladan.skills).toBe("Animal Handling +5, Explore +8");
+    expect(elladan.features).toBe("Bold, Wary");
+  });
+
+  it("never splits group blocks or unprefixed skill rows", () => {
+    const g = {
+      scores: {},
+      stats: { skills: "Stealth +7, Perception +5" },
+      prose: [],
+      traits: [],
+      actions: [],
+      reactions: [],
+    } as never;
+    expect(__test.pairedPersons(g, "Dwarves of Copperhall")).toBeNull();
+    expect(
+      __test.pairedPersons(
+        {
+          ...g,
+          stats: {
+            skills: "(Followers) Stealth +7 (Chieftain) Perception +5",
+          },
+        } as never,
+        "Followers of Arblaud",
+      ),
+    ).toBeNull();
   });
 });

@@ -43,7 +43,24 @@ const VALUE_RUN = /^((?:\s*\d+\s*\([+−-]\d+\))+\s*)/;
 const INLINE_SCORES =
   /(?:^|\s)(?:STR|DEX|CON|INT|WIS|CHA)\s+\d+\s*\([+−-]\d+\)(?:\s+(?:STR|DEX|CON|INT|WIS|CHA)\s+\d+\s*\([+−-]\d+\))*/g;
 const TRAIT_LEAD =
-  /^([A-Z][A-Z'’][A-Z'’\-, ]{1,38}?)(?:\s*\([^)]*\))?\s*[.:]\s+(?=\S)/;
+  /^([A-Z][A-Z'’][A-Z'’\-, ]{1,38}?)(\s*\([^)]*\))?\s*[.:]\s+(?=\S)/;
+/** Use counters printed inside feature heading parens: "(1/day)", "(3/day)",
+ * "(1/scene)". Anything else in parens stays in the body text verbatim. */
+const USE_COUNTER =
+  /^\s*\(\s*(\d+)\s*\/\s*(long rest|short rest|day|scene|dawn|rest)\s*\)$/i;
+function parseUsage(paren: string | undefined): Item["usage"] | null {
+  if (!paren) return null;
+  const m = USE_COUNTER.exec(paren);
+  if (!m) return null;
+  const per = (
+    /^(?:long|rest)$/i.test(m[2]!)
+      ? "long"
+      : /^short$/i.test(m[2]!)
+        ? "short"
+        : m[2]!.toLowerCase()
+  ) as "day" | "scene" | "dawn" | "short" | "long";
+  return { value: Number(m[1]), per };
+}
 /** An item (trait/attack) name starts a segment or follows sentence-ending
  * punctuation; anything else — even ALL-CAPS runs inside a name — stays
  * attached. (A plain `(?=[A-Z]…[.:]\s)` lookahead splits mid-name:
@@ -418,7 +435,11 @@ function isStatBlock(b: FlowBlock): boolean {
   );
 }
 
-type Item = { name: string; text: string };
+type Item = {
+  name: string;
+  text: string;
+  usage?: { value: number; per: "day" | "scene" | "dawn" | "short" | "long" };
+};
 type Parsed = {
   type: string;
   scores: Record<string, number>;
@@ -536,9 +557,18 @@ function parseItems(text: string): Item[] {
     const lead = part.trim();
     if (!lead) continue;
     const m = TRAIT_LEAD.exec(lead);
-    if (m?.[1] && m.index !== undefined)
-      out.push({ name: m[1].trim(), text: lead.slice(m[0].length).trim() });
-    else {
+    if (m?.[1] && m.index !== undefined) {
+      const usage = parseUsage(m[2]);
+      // A non-usage parenthetical in a heading (e.g. "(at will)") stays
+      // verbatim at the head of the body instead of being dropped.
+      const kept = m[2] && !usage ? `${m[2].trim()} ` : "";
+      const item: Item = {
+        name: m[1].trim(),
+        text: (kept + lead.slice(m[0].length).trim()).trim(),
+      };
+      if (usage) item.usage = usage;
+      out.push(item);
+    } else {
       const last = out[out.length - 1];
       if (last) last.text += " " + lead;
     }
@@ -623,6 +653,62 @@ type Candidate = {
   name?: string;
   nameSource: string;
 };
+
+/** Detect a printed stat block that describes two named individuals with
+ * per-person SKILLS rows, e.g. "SKILLS (Elladan) Animal Handling +5, …
+ * (Elrohir) Animal Handling +8, …". Returns one descriptor per person —
+ * own name, own skills row, and distinctive features filtered to entries
+ * not attributed to the *other* person ("Wary" stays shared, "Bold
+ * (Elladan)" goes only to Elladan). Returns null unless every skill row is
+ * person-prefixed and each prefix is a single name token of the entry name
+ * (group blocks like "Dwarves of Copperhall" must never split). */
+function pairedPersons(
+  parsed: Parsed,
+  entryName: string,
+): { name: string; skills: string; features: string }[] | null {
+  const skills = parsed.stats["skills"] ?? "";
+  const rows = [
+    ...skills.matchAll(
+      /\((\p{Lu}\p{Ll}[\p{Ll}’-]*)\)\s*([^()]+?)(?=\s*\(\p{Lu}|\s*$)/gu,
+    ),
+  ];
+  if (rows.length < 2) return null;
+  const names = [...new Set(rows.map((r) => r[1]!))];
+  if (names.length < 2 || new Set(names).size !== rows.length) return null;
+  const nameTokens = new Set(
+    entryName
+      .split(/[^\p{L}]+/u)
+      .map((t) => t.toLowerCase())
+      .filter(Boolean),
+  );
+  if (!names.every((n) => nameTokens.has(n.toLowerCase()))) return null;
+  const allSkillRows =
+    (skills.match(/\(\p{Lu}/gu) ?? []).length === rows.length;
+  if (!allSkillRows || !rows.every((r) => /\+\d/.test(r[2]!))) return null;
+  const rawFeatures = parsed.stats["distinctive_features"];
+  const splitFeatures = (): string[] =>
+    rawFeatures
+      ? rawFeatures
+          .split(/,(?![^(]*\))/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+  return names.map((target) => ({
+    name: target,
+    skills:
+      rows
+        .filter((r) => r[1] === target)
+        .map((r) => r[2]!.trim())
+        .join(", ") || "",
+    features: splitFeatures()
+      .filter((f) => {
+        const m = /\((\p{Lu}\p{Ll}[\p{Ll}’-]*)\)\s*$/u.exec(f);
+        return !m || m[1] === target;
+      })
+      .map((f) => f.replace(/\s*\((\p{Lu}\p{Ll}[\p{Ll}’-]*)\)\s*$/u, ""))
+      .join(", "),
+  }));
+}
 
 export function actors(
   input: Flow | FlowPage[],
@@ -1092,42 +1178,70 @@ export function actors(
         message: `Stat block on p.${c.page} x${Math.round(c.block.x)} yielded fewer than three ability scores.`,
         page: c.page,
       });
-    entries.push({
-      id: stableId(o.fingerprint, "adversary", c.name),
-      kind: "adversary",
-      name: c.name,
-      body: parsed.prose.length
-        ? parsed.prose.map((text) => ({ type: "paragraph" as const, text }))
-        : [],
-      scores: parsed.scores,
-      stats: parsed.stats,
-      traits: parsed.traits.map((t) => ({
-        name: t.name,
-        body: [{ type: "paragraph" as const, text: t.text }],
-        warnings: [],
-      })),
-      attacks: parsed.actions.map((a) => ({
-        name: a.name,
-        body: [{ type: "paragraph" as const, text: a.text }],
-      })),
-      activities: [],
-      reactions: parsed.reactions.map((a) => ({
-        name: a.name,
-        body: [{ type: "paragraph" as const, text: a.text }],
-        warnings: [],
-      })),
-      tags,
-      provenance: {
-        book: {
-          fingerprint: o.fingerprint,
-          title: o.bookTitle,
-          edition: o.edition,
+    // A single printed stat block can describe two named individuals with
+    // per-person SKILLS rows ("(Elladan) … (Elrohir) …"). Split those into
+    // one entry per person: shared physical/statistic block, individual
+    // skills, and only that person's own distinctive features.
+    const persons = pairedPersons(parsed, c.name);
+    const variants: { name: string; parsed: Parsed }[] = persons
+      ? persons.map((p) => ({
+          name: p.name,
+          parsed: {
+            ...parsed,
+            stats: {
+              ...parsed.stats,
+              skills: p.skills,
+              ...(parsed.stats["distinctive_features"]
+                ? { distinctive_features: p.features }
+                : {}),
+            },
+          },
+        }))
+      : [{ name: c.name, parsed }];
+    for (const v of variants) {
+      entries.push({
+        id: stableId(o.fingerprint, "adversary", v.name),
+        kind: "adversary",
+        name: v.name,
+        body: v.parsed.prose.length
+          ? v.parsed.prose.map((text) => ({
+              type: "paragraph" as const,
+              text,
+            }))
+          : [],
+        scores: v.parsed.scores,
+        stats: v.parsed.stats,
+        traits: v.parsed.traits.map((t) => ({
+          name: t.name,
+          body: [{ type: "paragraph" as const, text: t.text }],
+          ...(t.usage ? { usage: t.usage } : {}),
+          warnings: [],
+        })),
+        attacks: v.parsed.actions.map((a) => ({
+          name: a.name,
+          body: [{ type: "paragraph" as const, text: a.text }],
+          ...(a.usage ? { usage: a.usage } : {}),
+        })),
+        activities: [],
+        reactions: v.parsed.reactions.map((a) => ({
+          name: a.name,
+          body: [{ type: "paragraph" as const, text: a.text }],
+          ...(a.usage ? { usage: a.usage } : {}),
+          warnings: [],
+        })),
+        tags,
+        provenance: {
+          book: {
+            fingerprint: o.fingerprint,
+            title: o.bookTitle,
+            edition: o.edition,
+          },
+          pages: [{ start: c.page }],
+          sectionPath: ["Adversaries and Allies", v.name],
         },
-        pages: [{ start: c.page }],
-        sectionPath: ["Adversaries and Allies", c.name],
-      },
-      warnings,
-    } as unknown as ContentEntry);
+        warnings,
+      } as unknown as ContentEntry);
+    }
   }
   const dropped = blocks.filter(
     (c) => !c.name || c.nameSource.startsWith("merged:"),
@@ -1148,5 +1262,8 @@ export const __test = {
   isTrackedNoise,
   parseScores,
   parseStatBlock,
+  parseItems,
+  parseUsage,
+  pairedPersons,
   proseSplit,
 };
