@@ -132,11 +132,22 @@ async function boot(preset: string[], filed = false, title = "Synthetic") {
       collection,
       metadata: { packageType: "world" },
       ownership: { PLAYER: legacy ? "OBSERVER" : "NONE", TRUSTED: "NONE" },
-      getIndex: async () =>
+      getIndex: async ({ fields }: { fields?: string[] } = {}) =>
         new Map(
           rows
             .filter(mine)
-            .map((r) => [r._id, { _id: r._id, flags: clone(r.flags) }]),
+            // Foundry omits fields not explicitly requested (dotted
+            // flags.* paths count); a stub that always returns flags would
+            // hide getIndex() misuse.
+            .map((r) => [
+              r._id,
+              {
+                _id: r._id,
+                ...(fields?.some((f) => String(f).split(".")[0] === "flags")
+                  ? { flags: clone(r.flags) }
+                  : {}),
+              },
+            ]),
         ),
       getDocument: async (id: string) => {
         const row = rows.find((r) => mine(r) && r._id === id);
@@ -159,7 +170,9 @@ async function boot(preset: string[], filed = false, title = "Synthetic") {
       },
       ...(legacy
         ? {
-            delete: async () => {
+            // CompendiumCollection's own delete API; the inherited
+            // DirectoryCollection#delete(id) is what the module used to call.
+            deleteCompendium: async () => {
               deleted.push(collection);
             },
           }

@@ -447,7 +447,7 @@ async function resolveSlug(input) {
   const pack = findWorldPack(slug);
   if (!pack) return slug;
   try {
-    const index = await pack.getIndex();
+    const index = await pack.getIndex({ fields: ["flags"] });
     const foreign = [...index.values()].some(
       (m) =>
         m.flags?.tomeshare?.bundleId &&
@@ -530,14 +530,16 @@ async function retireLegacyPacks(libraryKey, slug) {
       name.startsWith(`${slug}-`)
     )
       continue;
-    if (typeof pack.delete !== "function") continue;
+    // CompendiumCollection owns deleteCompendium(); the inherited
+    // DirectoryCollection#delete(id) is a keyed no-op without an id.
+    if (typeof pack.deleteCompendium !== "function") continue;
     try {
-      const index = await pack.getIndex();
+      const index = await pack.getIndex({ fields: ["flags"] });
       const foreign = [...index.values()].some(
         (m) => m.flags?.tomeshare?.bundleId !== libraryKey,
       );
       if (foreign) continue;
-      await pack.delete();
+      await pack.deleteCompendium();
       retired.push(pack.collection);
     } catch {
       /* leave an unreadable pack untouched */
@@ -571,6 +573,9 @@ async function runImport(file, packId, opts = {}) {
     const result = dryRun
       ? await execute()
       : await withWriter(game.world?.id ?? "test", execute);
+    // Source labels come from the import itself, not the completion dialog:
+    // programmatic imports (tests, scripts) must record the title too.
+    if (!dryRun && result?.ok) await recordBundleTitle(result);
     if (!dryRun && result?.ok) {
       result.filedPacks = await organizePacks(
         result.targets ?? [],
