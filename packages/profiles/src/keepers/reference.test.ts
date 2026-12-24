@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { existsSync } from "node:fs";
 import { ContentEntrySchema } from "@tomeshare/schema";
-import type { FlowBlock } from "../flow.js";
+import type { Flow, FlowBlock } from "../flow.js";
 import { references } from "./reference.js";
 function run(...blocks: FlowBlock[]) {
   const entries = references(
@@ -76,4 +77,89 @@ it("pairs roll rows by baseline and rejects missing rolls", () => {
   });
   rows.pop();
   expect(tables()).toHaveLength(0);
+});
+
+describe("keepers references against the real fixed flow", () => {
+  const candidates = [
+    process.env.KEEPERS_FLOW,
+    "../TomeShare-workspace/P25-keepers/fixed/flow.json",
+  ].filter((p): p is string => Boolean(p));
+  const flowPath = candidates.find((p) => existsSync(p));
+  it.skipIf(!flowPath)(
+    "extracts the full reference inventory from the corrected flow",
+    async () => {
+      const { readFile } = await import("node:fs/promises");
+      const flow = JSON.parse(
+        await readFile(flowPath as string, "utf8"),
+      ) as Flow;
+      const entries = references(flow, {
+        fingerprint: "c".repeat(64),
+        bookTitle: "Keepers of the Elven Rings",
+        edition: "one",
+      });
+      for (const entry of entries) ContentEntrySchema.parse(entry);
+      const names = (kind: string) =>
+        entries.filter((e) => e.kind === kind).map((e) => e.name);
+      // Every magic-item sidebar, once each, no mention-only duplicates.
+      expect([...names("equipment")].sort()).toEqual(
+        [
+          "Dragon-belt",
+          "Horn of Echoes",
+          "Methacharn",
+          "Mirror of Galadriel",
+          "Narya, the Ring of Fire",
+          "Nenya, the Ring of Water",
+          "Phinidaeg, the Hair-splitter",
+          "Vilya, the Ring of Air",
+        ].sort(),
+      );
+      // Patron as a single feature carrying its metadata.
+      const patron = entries.find((e) => e.tags.includes("patron"));
+      expect(patron).toMatchObject({
+        kind: "feature",
+        name: "Celeborn and Galadriel",
+      });
+      expect(patron?.tags).toEqual(
+        expect.arrayContaining([
+          "fellowship-bonus:1",
+          "favoured-calling:Messenger",
+          "favoured-calling:Warden",
+        ]),
+      );
+      expect(patron?.body.length).toBeGreaterThan(3);
+      // Three realms and twelve landmarks, each linked to its page journals.
+      const locations = entries.filter((e) => e.tags.includes("location"));
+      expect(
+        locations.filter((e) => e.tags.includes("realm")).map((e) => e.name),
+      ).toEqual(["Lindon", "Rivendell", "Lothlórien"]);
+      const landmarks = locations.filter((e) => e.tags.includes("landmark"));
+      expect(landmarks.length).toBe(12);
+      expect(landmarks.map((e) => e.name)).toContain("Ost Breniellin");
+      expect(landmarks.map((e) => e.name)).toContain("Whitethorn Hay");
+      for (const loc of locations) {
+        expect(loc.links.length, `no pages linked for ${loc.name}`).toBeGreaterThan(0);
+      }
+      // All three d12 roll tables, complete and sequenced.
+      const tables = entries.filter((e) => e.kind === "table");
+      expect([...names("table")].sort()).toEqual(
+        ["Elf-minstrel Songs", "Exploring the Markets", "Many Meetings in Rivendell"].sort(),
+      );
+      for (const table of tables) {
+        expect(table.formula).toBe("1d12");
+        expect(table.results).toHaveLength(12);
+        expect(table.results.map((r) => r.range?.min)).toEqual(
+          Array.from({ length: 12 }, (_, i) => i + 1),
+        );
+      }
+      // Page journals, with letter-spaced headings rejoined by the fixed flow.
+      const pages = entries.filter((e) => e.tags.includes("page"));
+      expect(pages.length).toBeGreaterThan(100);
+      const pageNames = pages.map((e) => e.name);
+      expect(pageNames.some((n) => n.includes("The Third Age"))).toBe(true);
+      expect(
+        pageNames.some((n) => n.includes("The Nine Houses of Mithlond")),
+      ).toBe(true);
+      expect(pageNames.some((n) => /T h e T h/.test(n))).toBe(false);
+    },
+  );
 });

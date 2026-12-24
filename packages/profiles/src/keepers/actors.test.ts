@@ -166,9 +166,34 @@ describe("keepers actors", () => {
 describe("keepers actors against the real flow", () => {
   const candidates = [
     process.env.KEEPERS_FLOW,
+    "../TomeShare-workspace/P25-keepers/fixed/flow.json",
     "../TomeShare-workspace/P25-keepers/audit-c611fd8/flow.json",
   ].filter((p): p is string => Boolean(p));
   const flowPath = candidates.find((p) => existsSync(p));
+  it.skipIf(!flowPath)(
+    "separates adjacent entities on the corrected (P25.0) flow",
+    async () => {
+      const { readFile } = await import("node:fs/promises");
+      const flow = JSON.parse(await readFile(flowPath as string, "utf8")) as {
+        flow: FlowPage[];
+      };
+      const es = actors(flow.flow, opts);
+      const names = es.map((e) => e.name);
+      for (const want of ["Celeborn", "Galadriel", "Vorag the Elf-hunter", "Morlhoss, the Dark Whisper"])
+        expect(names, `missing ${want}`).toContain(want);
+      // descriptive spread headings and drifting section titles are not people
+      for (const bad of ["The Lord and Lady of Lórien", "Waylayers and Pilgrims"])
+        expect(names, `bogus entity ${bad}`).not.toContain(bad);
+      // the Orc stat table on p.67 belongs to Vorag (its traits name him),
+      // not to the robber who appears on p.68 without a stat block
+      const sc = (n: string) =>
+        ((es.find((e) => e.name === n) as unknown as { scores: Record<string, number> })
+          ?.scores ?? {}) as Record<string, number>;
+      expect(sc("Vorag the Elf-hunter").str).toBe(16);
+      expect(sc("Celeborn").cha).toBe(20);
+      expect(sc("Galadriel").wis).toBe(20);
+    },
+  );
   it.skipIf(!flowPath)(
     "names every expected figure on the real audit flow",
     async () => {

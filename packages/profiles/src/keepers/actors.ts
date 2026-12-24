@@ -269,9 +269,22 @@ export function isTrackedNoise(text: string): boolean {
   return toks.filter((t) => t.length === 1).length / toks.length > 0.25;
 }
 
+/** A single-line size-12+ block that reads as a name/epithet rather than a
+ * sentence ("Arblaud the Misguided", "Captain of Mithlond"). */
+function isNameLikeText(text: string): boolean {
+  const t = text.trim();
+  if (t.length < 3 || t.length > 60 || /[.!?]$/.test(t) || /\s{2,}/.test(t)) return false;
+  const toks = t.split(/\s+/);
+  if (toks.length > 5) return false;
+  if (!/^[A-Z]/.test(toks[0] ?? "")) return false;
+  return !toks.some((w) => /^[a-z]{2,}$/.test(w) && !/^(the|of|and|a|an|and|el|the)$/.test(w.toLowerCase()));
+}
+
 function isNameHeading(b: FlowBlock): boolean {
   return (
-    (b.kind === "heading" || b.kind === "subhead") &&
+    (b.kind === "heading" ||
+      b.kind === "subhead" ||
+      (b.kind === "body" && isNameLikeText(b.text))) &&
     b.size >= 12 &&
     b.size < 15 &&
     b.text.trim().length >= 3 &&
@@ -545,14 +558,10 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
   const resolveP1 = (c: Candidate): { name: string; source: string } | null => {
     // Standard: nearest heading above in the same column, same page, then
     // previous page (top-of-page blocks only).
-    for (const [pg] of [
-      [c.page, c.block.y] as const,
-      [c.page - 1, 550] as const,
-    ]) {
+    for (const [pg] of [[c.page, c.block.y] as const]) {
       const p = byPage.get(pg);
       if (!p) continue;
-      if (pg < c.page && c.block.y < 550) continue;
-      for (const h of headingAbove(p, c, pg === c.page ? c.block.y : 550)) {
+      for (const h of headingAbove(p, c, c.block.y)) {
         const raw = clean(h.text);
         if (isChapterLabel(raw, p) || /^[a-z]/.test(raw)) continue;
         const name = canonical(raw, pg);
@@ -568,36 +577,61 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
                 .map((r) => [entityKey(r.name), r] as const),
             ).values(),
           ];
-          if (covering.length === 1 && covering[0]) {
-            const rec = covering[0];
-            if (claim(rec.name)) return { name: rec.name, source: "index" };
+          // A spread shared by two named subjects ("The Lord and Lady of
+          // Lórien" over both Galadriel's and Celeborn's blocks) leaves the
+          // covering set ambiguous; the block's own text settles it.
+          const self = norm(c.block.text);
+          const mentioned = covering.filter((r) => {
+            const k = entityKey(r.name);
+            return k.length > 3 && self.includes(" " + k + " ");
+          });
+          // Index often carries both "Celeborn" and "Lord Celeborn"; keep
+          // the most complete mention.
+          const fullest = mentioned.filter(
+            (r) =>
+              !mentioned.some(
+                (q) => q !== r && entityKey(q.name).endsWith(" " + entityKey(r.name)),
+              ),
+          );
+          const pick =
+            fullest.length === 1 ? fullest[0] : covering.length === 1 ? covering[0] : undefined;
+          if (pick) {
+            if (claim(pick.name)) return { name: pick.name, source: "index" };
           }
         }
         if (claim(name, raw)) return { name, source: "heading" };
       }
     }
     // Wrapped-column continuation, part 1: a block at the top of a page is
-    // labelled by the last heading ending the same column on the previous
-    // page (Elladan and Elrohir p. 43→44; Lady Galadriel p. 58→59).
+    // labelled by the deepest same-column heading on the previous page whose
+    // column runs unbroken to the page bottom (Morlhoss p. 64→65; Lady
+    // Galadriel p. 58→59; Elladan and Elrohir p. 43→44).
     if (c.block.y >= 550) {
       const p = byPage.get(c.page - 1);
-      if (p)
-        for (const h of [...p.blocks]
+      if (p) {
+        const inCol = (b: FlowBlock) => Math.abs(b.x - c.block.x) < 60;
+        // A stat block already attributed to another entity (Celeborn's
+        // social row drifting into the neighbouring column) does not
+        // interrupt this column's flow.
+        const foreign = (s: FlowBlock) =>
+          blocks.some((q) => q.name && q.block === s);
+        const hogs = p.blocks
           .filter(
             (h) =>
               isNameHeading(h) &&
-              h.y < 560 &&
-              !p.blocks.some((s) => isStatBlock(s) && Math.abs(s.x - h.x) < 60 && s.y < h.y),
+              inCol(h) &&
+              !p.blocks.some((s) => isStatBlock(s) && inCol(s) && s.y < h.y && !foreign(s)),
           )
-          .sort(
-            (a, b) =>
-              Math.abs(a.x - c.block.x) - Math.abs(b.x - c.block.x) || b.y - a.y,
-          )) {
+          .sort((a, b) => a.y - b.y);
+        for (const h of hogs) {
           const raw = clean(h.text);
           if (isChapterLabel(raw, p) || /^[a-z]/.test(raw)) continue;
           const name = canonical(raw, c.page - 1);
-          if (claim(name, raw)) return { name, source: "heading-wrap" };
+          if (!name || !claim(name, raw)) continue;
+          if (name !== raw && !used.has(entityKey(name))) used.add(entityKey(name));
+          return { name, source: "heading-wrap" };
         }
+      }
     }
     // Wrapped-column continuation, part 2: block at the top of a page's
     // second column is labelled by a heading at the bottom of page N's
@@ -614,6 +648,35 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
           const name = canonical(raw, c.page);
           if (claim(name, raw)) return { name, source: "heading-wrap" };
         }
+    }
+    // Spread heading: the name is printed on the art side of the spread and
+    // the block sits in the facing column (same page or next page):
+    // Zagruk p.66→67, Osklhûg p.125. Only headings whose own column carries
+    // no stat block between it and the candidate (column-exclusive).
+    for (const pg of [c.page, c.page - 1]) {
+      const p = byPage.get(pg);
+      if (!p) continue;
+      const cands = p.blocks
+        .filter(
+          (h) =>
+            isNameHeading(h) &&
+            Math.abs(h.x - c.block.x) >= 60 &&
+            Math.abs(h.y - c.block.y) < 500 &&
+            !p.blocks.some(
+              (s) =>
+                isStatBlock(s) &&
+                Math.abs(s.x - h.x) < 60 &&
+                s.y > h.y - 5 &&
+                (pg !== c.page || s.y < c.block.y),
+            ),
+        )
+        .sort((a, b) => Math.abs(a.y - c.block.y) - Math.abs(b.y - c.block.y));
+      for (const h of cands) {
+        const raw = clean(h.text);
+        if (isChapterLabel(raw, p) || /^[a-z]/.test(raw)) continue;
+        const name = canonical(raw, pg);
+        if (claim(name, raw)) return { name, source: "spread-heading" };
+      }
     }
     return null;
   };
@@ -632,7 +695,9 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
   };
 
   const resolveLead = (c: Candidate): { name: string; source: string } | null => {
-    const head = c.block.text.split(/\s+/).slice(0, 10).join(" ").toLowerCase();
+    // Window must clear the leading score tokens ("INT 18 (+4) WIS 18 (+4)
+    // CHA 20 (+5) Lord Celeborn …" puts the name at word 11).
+    const head = c.block.text.split(/\s+/).slice(0, 24).join(" ").toLowerCase();
     const rec = registry.find(
       (r) =>
         r.page - 1 <= c.page &&
@@ -654,6 +719,17 @@ export function actors(input: Flow | FlowPage[], o: AssembleOpts): ContentEntry[
       claim(free[0].name);
       return { name: free[0].name, source: "index" };
     }
+    // Ambiguous covering set: the block text names its own subject.
+    const self = norm(c.block.text);
+    const mentioned = free.filter((r) => {
+      const k = entityKey(r.name);
+      return k.length > 3 && self.includes(" " + k + " ");
+    });
+    const fullest = mentioned.filter(
+      (r) => !mentioned.some((q) => q !== r && entityKey(q.name).endsWith(" " + entityKey(r.name))),
+    );
+    if (fullest.length === 1 && fullest[0] && claim(fullest[0].name))
+      return { name: fullest[0].name, source: "index-mention" };
     return null;
   };
 
