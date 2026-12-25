@@ -641,6 +641,9 @@ function parseStatBlock(text: string): Parsed {
       .replace(/\s+/g, " ")
       .trim();
     if (!seg) return;
+    // Leftover from the SIZE_TYPE cut: a bare parenthesised creature-type
+    // fragment ("(Orc)", "(Elf)") — the type is already in out.type.
+    if (/^\([\p{L} ,.'’-]+\)$/u.test(seg)) return;
     if (!current) {
       if (TRAIT_LEAD.test(seg)) out.traits.push(...parseItems(seg));
       else out.prose.push(seg);
@@ -1145,13 +1148,29 @@ export function actors(
       const named = blocks.filter(
         (q) => q.name && !q.nameSource.startsWith("merged:"),
       );
-      const hosts = named.filter(
+      // P27.2: a biography paragraph mentions its subject by head-name only
+      // ("Zagruk was born…" — never the full "Zagruk, the Voice From
+      // Beyond"), so a full entity key never matches. Try the full key
+      // first, then fall back to the head token (the distinguishing first
+      // word). Multi-host ambiguity is resolved below by column ownership,
+      // then by preferring an unambiguous full-key host.
+      const fullHits = named.filter(
         (h) =>
           h.parsed &&
           (h.page as unknown as string) === (p.page as unknown as string) &&
           entityKey(h.name ?? "").length > 3 &&
           k.includes(" " + entityKey(h.name ?? "") + " "),
       );
+      const headHits = named.filter((h) => {
+        if (
+          !h.parsed ||
+          (h.page as unknown as string) !== (p.page as unknown as string)
+        )
+          return false;
+        const head = tokens(h.name ?? "")[0] ?? "";
+        return head.length > 3 && k.includes(" " + head + " ");
+      });
+      const hosts = fullHits.length === 1 ? fullHits : headHits;
       const eligible = hosts.filter(
         (h) =>
           !named.some(

@@ -9,11 +9,10 @@ it("rejects truncated layouts", () =>
 describe("keepers Elf-lord against the real fixed flow", () => {
   const candidates = [
     process.env.KEEPERS_FLOW,
-    // The analyzer-fixed flow (flow.mjs output, verified per
-    // P26.2-analyzer-regression.md): the hyphen-corruption fixes make the
-    // "ELF-WARRIOR"-style anchors tight again, so this profile parser is
-    // pinned against the fixed flow, not the corrupted P25 snapshot.
-    "../TomeShare-workspace/P25-keepers/flow2/flow.json",
+    // P27.2: pinned to the CURRENT (P26.3) extraction — flow4-keepers,
+    // 0 margin artifacts, byte-identical to the P27.1 browser probe
+    // re-extraction. Replaces the P26.2-era flow2/ golden (2 artifacts).
+    "../TomeShare-workspace/P25-keepers/flow4-keepers/flow.json",
   ].filter((p): p is string => Boolean(p));
   const flowPath = candidates.find((p) => existsSync(p));
   it.skipIf(!flowPath)(

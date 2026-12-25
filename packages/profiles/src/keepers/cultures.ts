@@ -30,21 +30,25 @@ function columns(raw: string, widths: number[]) {
   for (const [i, w] of widths.entries()) {
     const line = t.slice(pos, pos + w);
     pos += w;
-    if (line.length !== w || (pos < t.length && t[pos] !== " ")) return null;
+    // P27.2: the current extraction hyphen-joins line-end splits, so a
+    // column boundary can fall inside a joined token ("…originally pre|"
+    // "maximum…") with no space to consume. A space is still skipped
+    // when present; the tables below were re-fit for the P27.2 golden by
+    // ../TomeShare-workspace/P272/refit-spread-tables.py, so exact-space validation is no
+    // longer the safety net — the culture tests' content assertions are.
+    if (line.length !== w) return null;
     sides[i % 2]!.push(line);
-    pos++;
+    if (pos < t.length && t[pos] === " ") pos++;
   }
-  return pos === t.length + 1
-    ? sides.map((lines) => clean(lines.join(" ")))
-    : null;
+  return pos === t.length ? sides.map((lines) => clean(lines.join(" "))) : null;
 }
 function spread(page: number, raw: string): string[] {
   if (page === 139 && raw.startsWith("MIGHT OF THE FIRSTBORN HIGH")) {
     const pair = columns(
       raw,
       [
-        22, 13, 58, 24, 13, 49, 54, 51, 14, 44, 55, 45, 21, 47, 55, 36, 243, 55,
-        74, 18, 61, 61, 58, 40, 56, 54, 26, 80,
+        23, 14, 59, 25, 14, 50, 55, 49, 15, 45, 56, 46, 22, 47, 56, 35, 244, 56,
+        75, 19, 59, 62, 59, 41, 57, 55, 27, 80,
       ],
     );
     if (pair) {
@@ -64,8 +68,8 @@ function spread(page: number, raw: string): string[] {
       columns(
         raw,
         [
-          18, 12, 58, 61, 61, 61, 58, 55, 59, 57, 55, 62, 57, 12, 18, 40, 36,
-          38, 43, 33, 37,
+          19, 13, 59, 62, 62, 61, 59, 56, 60, 58, 56, 63, 58, 13, 19, 41, 37,
+          39, 44, 34, 37,
         ],
       ) ?? [clean(raw)]
     );
@@ -77,8 +81,8 @@ function spread(page: number, raw: string): string[] {
     const pair = columns(
       raw,
       [
-        58, 57, 56, 60, 59, 56, 61, 10, 115, 16, 47, 57, 43, 62, 33, 64, 35, 99,
-        9, 14, 60, 47, 59, 48, 57, 56, 63, 33, 59, 66, 30, 70, 38, 32, 70,
+        59, 58, 57, 61, 60, 56, 62, 11, 116, 17, 48, 57, 44, 60, 34, 65, 36,
+        100, 9, 15, 60, 48, 59, 49, 58, 57, 64, 34, 60, 66, 31, 71, 39, 33, 70,
       ],
     );
     if (pair) {

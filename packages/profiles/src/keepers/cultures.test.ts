@@ -135,7 +135,8 @@ it("extracts cultural virtues that print no Prerequisite (Keepers p. 138 additio
   expect(JSON.stringify(v?.body)).toContain("poise and grace");
 });
 import { existsSync, readFileSync } from "node:fs";
-const path = "../TomeShare-workspace/P25-keepers/fixed/flow.json";
+// P27.2: current (P26.3) extraction golden — see actors.test.ts.
+const path = "../TomeShare-workspace/P25-keepers/flow4-keepers/flow.json";
 it.skipIf(!existsSync(path))(
   "separates the interleaved culture spreads",
   () => {

@@ -82,7 +82,8 @@ it("pairs roll rows by baseline and rejects missing rolls", () => {
 describe("keepers references against the real fixed flow", () => {
   const candidates = [
     process.env.KEEPERS_FLOW,
-    "../TomeShare-workspace/P25-keepers/fixed/flow.json",
+    // P27.2: current (P26.3) extraction golden — see actors.test.ts.
+    "../TomeShare-workspace/P25-keepers/flow4-keepers/flow.json",
   ].filter((p): p is string => Boolean(p));
   const flowPath = candidates.find((p) => existsSync(p));
   it.skipIf(!flowPath)(
