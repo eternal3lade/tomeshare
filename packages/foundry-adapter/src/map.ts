@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.20";
+export const MAPPER_VERSION = "1.21";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];

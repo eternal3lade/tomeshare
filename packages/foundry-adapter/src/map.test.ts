@@ -739,7 +739,7 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // attack activities with valid 16-char ids and activation types) so the
     // sheet groups them instead of dumping every item in Features; the
     // printed-type labels come out of descriptions.
-    expect(MAPPER_VERSION).toBe("1.20");
+    expect(MAPPER_VERSION).toBe("1.21");
   });
 
   it("maps damage resistances to native traits.dr, qualifying nonmagical clauses", () => {

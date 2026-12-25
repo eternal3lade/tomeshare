@@ -1,5 +1,15 @@
 # Project Status
 
+## P26.3 — margin furniture in flow text (December 24, 2026, local + live, module `0.3.0-rc.9`, MAPPER 1.21)
+
+- Live defect: `by - them` in Tuliad's SUMMON RIVER SPIRITS — margin bullets and standalone margin words (`of` in running headers, `+6 Elven-mastery`-style stat-table lowercase words) were merged into body text by Y-grouping.
+- `stripMarginFurniture` in `flow.mjs`: v1's dominant-X-start heuristic was wrong on multi-region pages (a profile guard caught it dropping a load-bearing lowercase word from `8 +6 Elven-mastery`). Shipped rule clusters X-starts with ≥30 chars of text into supported regions; an item is margin furniture only left of *every* supported region. 706/706 tests incl. multi-region goldens; tsc/eslint/prettier clean.
+- `restoreHeader` in `profiles/src/keepers/calling.ts` re-inserts the header `of` the stripper removes — validation stays strict, no-op on old flows. `flow.d.mts` exports the new API.
+- Deployment: flows regenerated with the official `layout.mjs --flow` entrypoint (manual flow writes must carry the CLI's PDF fingerprint — hand-built `flow.json` files are rejected by the importer), extracted to `keepers-p263`/`core-p263`, module rc.9 deployed, imported live: Keepers 271 update / 5 protected, Core 733 create (first world import).
+- Live audit after import surfaced 8 stale entries frozen at MAPPER 1.18 — silently protected by the `bindChildren` ambiguity guard (embedded items had drifted across mapper generations), with zero user edits; their 1.18-era titles still contained the old margin artifacts (`Elf- wardens`). Deleted + re-imported: final pass 5 create / 12 update / 259 unchanged / 0 protected, Core 733/733 unchanged (idempotent). Read-back: all 231 Keepers entries at 1.21, 0 `word - word` artifacts world-wide, Galadriel/Tuliad clean.
+- Follow-up candidate (roadmap): a mapper-staleness audit — protected entries can strand old mapper versions indefinitely with no signal in the import report.
+- Ops notes: the world can be started headless (GM seat open for the browser GM client) by setting `world: <id>` in Foundry `Config/options.json` and restarting the app server; v14 pack deletes are `doc.delete({deleteDialog:false})`, not `pack.deleteDocuments()`.
+
 ## P26 / P26.2 / P26.2b — Keepers `keepers-elven-rings` extraction to live parity (December 24, 2026, local + live)
 
 - Phase naming note: these commits carry the Keepers-extraction sequence (P26 → P26.2b, module `0.3.0-rc.8`, MAPPER 1.14→1.20). The roadmap's "P26 — Free onboarding and settings" has not started.

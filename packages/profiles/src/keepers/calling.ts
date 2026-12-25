@@ -376,18 +376,30 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
   const wrathRevealed = clean(wr.w!);
   // VIRTUE spans p. 146 columns: "Chapter 4 of" and the closing ")." of its
   // citations were captured inside the Calling Mastery continuation block.
+  // P26.3: flow margin-furniture stripping drops the running header's
+  // standalone "of" on p.146; the split anchors below expect it. Restore
+  // it before parsing (no-op on pre-P26.3 flows, which still carry it).
+  const restoreHeader = (t: string) =>
+    t.replace(
+      "a creature Chapter 4 regains",
+      "a creature Chapter 4 of regains",
+    );
   const v0 = findBlock(p146, "At 2nd level, and again at 4th");
   const vt = toks(v0.text);
   check(vt.shift() === "VIRTUE", "virtue block does not start with VIRTUE");
-  const v6 = split(findBlock(p146, "If you choose Scholar").text, "x", [
-    { to: "cm", s: "♦ If you choose Scholar," },
-    { to: "ch4", s: "Chapter 4 of" },
-    { to: "cm", s: "regains when you use Hands" },
-    { to: "choose", s: "lords can always choose" },
-    { to: "cm", s: "to 1d12. In addition," },
-    { to: "close", s: ")." },
-    { to: "cm", s: "♦ If you choose Warden," },
-  ]);
+  const v6 = split(
+    restoreHeader(findBlock(p146, "If you choose Scholar").text),
+    "x",
+    [
+      { to: "cm", s: "♦ If you choose Scholar," },
+      { to: "ch4", s: "Chapter 4 of" },
+      { to: "cm", s: "regains when you use Hands" },
+      { to: "choose", s: "lords can always choose" },
+      { to: "cm", s: "to 1d12. In addition," },
+      { to: "close", s: ")." },
+      { to: "cm", s: "♦ If you choose Warden," },
+    ],
+  );
   const i = only(vt, "Elftheir");
   vt.splice(i, 1, "Elf-", "lords", "can", "always", "choose", "their");
   const see = after(vt, "(see", 1);

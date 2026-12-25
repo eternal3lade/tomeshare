@@ -34,3 +34,4 @@ export function readFlow(
     onPage?: (p: number, n: number) => void;
   },
 ): Promise<{ results: unknown[]; flow: FlowHalfPage[]; repeated: unknown[] }>;
+export function stripMarginFurniture(items: FlowItem[]): FlowItem[];

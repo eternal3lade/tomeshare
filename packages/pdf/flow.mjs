@@ -54,6 +54,66 @@ function joinItems(items) {
   return out;
 }
 export { joinItems, spacedLetters };
+export { stripMarginFurniture };
+
+// Margin furniture (P26.3): this book family prints feature bullets
+// (standalone dashes) and marginal glyphs (short lowercase words) in
+// the margin band left of the body indent. Y-grouping sorts them
+// into body lines ("their AC includes - their", "shared a language.
+// earth"). An item that carries no neighbor within 2x its own font
+// size on its baseline band is margin furniture, not text. Only
+// body-sized punctuation and lowercase words are candidates — display
+// letters, uppercase headings, and every word with a normal neighbor
+// keep their place.
+function stripMarginFurniture(colItems) {
+  const sizeBy = new Map();
+  for (const i of colItems)
+    sizeBy.set(i.size, (sizeBy.get(i.size) ?? 0) + (i.str?.length ?? 0));
+  const body = [...sizeBy.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+  // Text-start clusters, weighted by characters. Pages can hold
+  // several real regions (stat table + sidebar); a word only counts
+  // as margin if it sits left of EVERY supported region.
+  const xStart = new Map();
+  for (const o of colItems) {
+    const t = (o.str ?? "").trim();
+    if (t.length > 2) {
+      const b = Math.round(o.x / 20) * 20;
+      xStart.set(b, (xStart.get(b) ?? 0) + t.length);
+    }
+  }
+  const clusters = [...xStart.entries()]
+    .filter(([, support]) => support >= 30)
+    .map(([b]) => b)
+    .sort((a, b) => a - b);
+  return colItems.filter((it) => {
+    const s = (it.str ?? "").trim();
+    const punct = /^[-–—·•‧▪]+$/u.test(s);
+    const word = /^[a-z][a-z'’]{1,11}$/u.test(s);
+    if (!s || (!punct && !word) || it.size > body * 1.2) return true;
+    // Left of every supported text region: margin furniture.
+    if (
+      clusters.length &&
+      clusters.every((c) => c > it.x + (it.w ?? 0) + body * 1.5)
+    )
+      return false;
+    // A dash with no baseline neighbor is ornament, never prose.
+    if (!punct) return true;
+    const reach = 2 * Math.max(it.size, 1);
+    for (const o of colItems) {
+      if (o === it || !(o.str ?? "").trim()) continue;
+      if (Math.abs(o.y - it.y) > 6) continue;
+      const gap =
+        it.x + it.w <= o.x
+          ? o.x - (it.x + it.w)
+          : it.x <= o.x + o.w
+            ? it.x - (o.x + o.w)
+            : -1;
+      if (gap < reach) return true;
+    }
+    return false;
+  });
+}
+
 export { lineGroups, isCapsRunText, CAPS_ITEM };
 function lineGroups(items, yTol) {
   const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
@@ -273,6 +333,8 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
         const c = Math.min(nCols - 1, Math.max(0, colOf(i)));
         perCol[c].push(i);
       }
+      for (const arr of perCol)
+        arr.splice(0, arr.length, ...stripMarginFurniture(arr));
       const lines = [];
       perCol.forEach((colItems, ci) => {
         for (const l of lineGroups(colItems, 3)) {

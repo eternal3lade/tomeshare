@@ -199,3 +199,91 @@ it("joins tracked subheads below display size", async () => {
   ]);
   expect(blocks.some((b) => b.text === "Shore")).toBe(true);
 });
+
+describe("margin furniture (P26.3)", () => {
+  // The printed body band starts at x=60; margin bullets (standalone
+  // dashes) and marginal glyph words sit ~40pt left of it and were being
+  // merged into the text ("their AC includes - their", "a language. earth").
+  const band = Array.from({ length: 8 }, (_, k) =>
+    item(
+      `the shared a language paragraph continues normally on line ${k} here`,
+      60,
+      640 - k * 12,
+      380,
+      9,
+    ),
+  );
+  it("drops isolated margin dashes and marginal words from block text", async () => {
+    const blocks = await flowBlocks([
+      [
+        ...band,
+        item(
+          "no armour and wielding no shield, their AC includes",
+          60,
+          540,
+          300,
+          9,
+        ),
+        item("their Wisdom modifier.", 60, 528, 120, 9),
+        item("-", 20, 534, 5, 9), // margin bullet beside the join
+        item("earth", 20, 497, 22, 9), // marginal glyph word
+        item("WALK WITHOUT SOUND OR FOOTFALL.", 60, 509, 220, 9),
+        item("earth", 20, 485, 22, 9),
+      ],
+    ]);
+    const text = blocks.map((b) => b.text).join("\n");
+    expect(text).toContain("their AC includes their Wisdom modifier.");
+    expect(text).toContain("WALK WITHOUT SOUND OR FOOTFALL.");
+    expect(text).not.toMatch(/\w - \w/);
+    expect(text).not.toMatch(/\bearth\b/);
+  });
+  it("keeps in-band bullets and words with normal neighbors", async () => {
+    const blocks = await flowBlocks([
+      [
+        ...band,
+        item("out-of-", 60, 540, 40, 9),
+        item("pocket expenses", 104, 540, 90, 9),
+        item("•", 60, 528, 5, 9), // in-band bullet: gap to text is normal
+        item("a long rope", 68, 528, 60, 9), // lowercase word with a neighbor
+        item("earth", 20, 515, 22, 9), // marginal, dropped like in book 1
+      ],
+    ]);
+    const text = blocks.map((b) => b.text).join("\n");
+    expect(text).toContain("out-of-pocket expenses");
+    expect(text).toContain("a long rope");
+    expect(text).not.toMatch(/earth/);
+  });
+
+  it("keeps lowercase words inside a secondary text region and drops left-of-everything margin words", async () => {
+    const { stripMarginFurniture } = await import("../flow.mjs");
+    // stat-table region starts x=180; sidebar starts x=520; a marginal
+    // word sits at x=60 (left of both).
+    const items = [
+      ...Array.from({ length: 10 }, (_, i) => ({
+        x: 180,
+        y: 400 - i * 14,
+        w: 300,
+        size: 8,
+        str: `Elf-lord feature row ${i} description text`,
+      })),
+      ...Array.from({ length: 10 }, (_, i) => ({
+        x: 520,
+        y: 400 - i * 14,
+        w: 200,
+        size: 9,
+        str: `Sidebar paragraph body text ${i} continues here`,
+      })),
+      { x: 60, y: 396, w: 30, size: 9, str: "summarized" },
+      { x: 250, y: 383, w: 22, size: 8, str: "mastery" },
+    ];
+    const kept: string[] = stripMarginFurniture(items).map(
+      (i: { str: string }) => i.str,
+    );
+    expect(kept).toContain("mastery");
+    expect(kept.some((t: string) => t.startsWith("Elf-lord feature row 0")));
+    expect(
+      kept.some((t: string) => t.startsWith("Sidebar paragraph body text 0")),
+    );
+    expect(kept).not.toContain("summarized");
+  });
+});
