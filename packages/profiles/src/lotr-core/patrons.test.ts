@@ -248,15 +248,20 @@ const GOLDEN_CANDIDATES = [
 const golden = GOLDEN_CANDIDATES.find((p) => existsSync(p));
 
 describe.skipIf(!golden)("golden Core flow", () => {
-  const flow: Flow & { fingerprint: string } = JSON.parse(
-    readFileSync(golden!, "utf8"),
-  );
-  const entries = extractPatronEntries(flow.flow, {
-    fingerprint: flow.fingerprint,
-    bookTitle: "The Lord of the Rings Roleplaying Core Rulebook",
-    edition: "one",
-  });
+  // Read lazily inside the tests: describe callbacks still run when the
+  // suite is skipped, and CI has no workspace fixture.
+  const load = () => {
+    const flow: Flow & { fingerprint: string } = JSON.parse(
+      readFileSync(golden!, "utf8"),
+    );
+    return extractPatronEntries(flow.flow, {
+      fingerprint: flow.fingerprint,
+      bookTitle: "The Lord of the Rings Roleplaying Core Rulebook",
+      edition: "one",
+    });
+  };
   it("extracts the full printed roster with clean tags", () => {
+    const entries = load();
     expect(entries.map((e) => e.name)).toEqual([
       "Balin, Son of Fundin",
       "Bilbo Baggins",
@@ -292,6 +297,7 @@ describe.skipIf(!golden)("golden Core flow", () => {
     );
   });
   it("ends every description with the structured summary lines", () => {
+    const entries = load();
     for (const e of entries) {
       const texts = (e.body as { type: string; text: string }[]).map(
         (p) => p.text,
