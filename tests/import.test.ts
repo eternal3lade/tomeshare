@@ -55,7 +55,7 @@ it("previews the selected PDF without upload and imports that same snapshot only
     },
   );
   const { openDialog } = await import("../apps/foundry-module/src/main.js");
-  openDialog();
+  await openDialog();
   expect(dialogs[0].content).toContain(
     'value="keepers-elven-rings">Keepers of the Elven Rings',
   );
@@ -197,16 +197,23 @@ it("mounts one GM-only TomeShare control and restores it after redraw", async ()
   render();
   expect(buttons).toHaveLength(0);
 });
-it("opens PDF first and only reads bundles and library on demand", async () => {
+it("opens a two-tab workspace sized for the Library table, no Bundles or Settings", async () => {
   const { buttons, render, packs } = await settingsFixture();
   const browse = vi.fn(async () => ({ files: [] }));
   vi.stubGlobal("FilePicker", { browse });
-  const dialogs: { title: string; content: string }[] = [];
+  const dialogs: {
+    title: string;
+    content: string;
+    options?: Record<string, number>;
+  }[] = [];
   vi.stubGlobal(
     "Dialog",
     class {
-      constructor(data: (typeof dialogs)[number]) {
-        dialogs.push(data);
+      constructor(
+        data: { title: string; content: string },
+        options?: Record<string, number>,
+      ) {
+        dialogs.push({ ...data, options });
       }
       render() {}
     },
@@ -215,12 +222,24 @@ it("opens PDF first and only reads bundles and library on demand", async () => {
   await buttons[0].click();
   expect(dialogs).toHaveLength(1);
   expect(dialogs[0].title).toBe("TomeShare");
-  for (const name of ["Import", "Bundles", "Library", "Settings"])
-    expect(dialogs[0].content).toContain(name);
-  expect(browse).not.toHaveBeenCalled();
-  const { workspacePanels } =
+  expect(dialogs[0].content).toContain('data-ts-tab="import"');
+  expect(dialogs[0].content).toContain('data-ts-tab="library"');
+  expect(dialogs[0].content).not.toContain('data-ts-tab="bundles"');
+  expect(dialogs[0].content).not.toContain('data-ts-tab="settings"');
+  expect(dialogs[0].content).toContain('data-ts-action="help"');
+  expect(dialogs[0].content).toContain('data-ts-action="membership"');
+  const { workspacePanels, workspaceOptions } =
     await import("../apps/foundry-module/src/main.js");
-  expect(workspacePanels.import().content).toContain('name="pdf"');
+  const size = workspaceOptions();
+  expect(size.width).toBeGreaterThanOrEqual(900);
+  expect(size.height).toBeGreaterThanOrEqual(640);
+  expect(dialogs[0].options).toMatchObject({
+    width: size.width,
+    height: size.height,
+  });
+  // No tab reads the server bundles directory any more.
+  expect(browse).not.toHaveBeenCalled();
+  expect((await workspacePanels.import()).content).toContain('name="pdf"');
   expect((await workspacePanels.library()).content).toContain(
     "No imported books found",
   );
@@ -231,11 +250,37 @@ it("opens PDF first and only reads bundles and library on demand", async () => {
   const partial = await workspacePanels.library();
   expect(partial.content).toContain("Could not read: world.bad");
   expect(partial.content).not.toContain("No imported books found");
-  expect((await workspacePanels.bundles())?.content).toContain(
-    "no bundles found",
+});
+it("updates the pack that already holds a book instead of creating a duplicate set", async () => {
+  const digits = ["1", "2", "3", "4", "5", "6", "7", "8"];
+  const data = {
+    ...bundle,
+    entries: digits.map((d, i) => ({
+      ...(i % 2 ? journal : feature),
+      id: d.repeat(16),
+      name: `Entry ${i}`,
+    })),
+  };
+  const { run, notifications } = await setup(data);
+  const game = (globalThis as unknown as { game: Record<string, unknown> })
+    .game;
+  const set = vi.fn();
+  game.settings = { get: () => ({}), set };
+  expect(await run()).toMatchObject({ actions: { create: 8 } });
+  // The same book under a different destination slug — the exact failure the
+  // GM hit with the Core book — must find and update the existing pack.
+  const { runImport } = await import("../apps/foundry-module/src/main.js");
+  const second = (await runImport(
+    "modules/tomeshare-import/bundles/test.json",
+    "brand-new-destination",
+  )) as { slug?: string; actions?: Record<string, number> };
+  expect(second.slug).toBe("audit");
+  expect(second.actions?.create ?? 0).toBe(0);
+  expect(notifications.info).toHaveBeenCalledWith(
+    expect.stringContaining("already holds"),
   );
-  expect(browse).toHaveBeenCalledTimes(1);
-  expect(workspacePanels.settings().content).toContain('name="defaultBook"');
+  // The successful import records the book as the world's next default.
+  expect(set).toHaveBeenCalledWith("tomeshare-import", "lastBook", "Synthetic");
 });
 it("writes a heroic culture to its journal and its race companion to the item pack", async () => {
   const data = { ...bundle, entries: [culture] };

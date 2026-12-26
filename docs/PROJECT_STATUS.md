@@ -5,11 +5,20 @@
 > to Keepers extraction, sheet fidelity, and import-staleness work; they do **not** mean
 > roadmap P25/P26/P27. Consult `ROADMAP.md` for phase status and acceptance gates.
 
-## Roadmap P30 — Single TomeShare button (local, 0.3.0-rc.12)
+## Roadmap P30 — Single TomeShare button (local, 0.3.0-rc.13)
 
-Settings → TomeShare opens Import, Bundles, Library and Settings. The GM-only workspace retains form entries across tabs and reads the library on demand. Tested in Edge with Foundry 14.371 Dialog and simulated world data; the development GM seat was occupied, so in-world acceptance remains open.
+Settings → TomeShare opens a GM-only workspace with **Import** and **Library** tabs. The workspace retains form entries across tabs and reads the library on demand.
 
-Independent review passed with no blocking issues or security concerns. All four non-blocking suggestions were addressed: the Bundles failure message no longer says to select the tab the user already has open, the empty-directory notice HTML-escapes the bundle path, the tab-handler re-registration is documented as correct behavior, and the old two-control duplicate-mount case is carried over as a legacy-control upgrade test. Re-verified: 806/806 tests, lint, formatting, build.
+GM acceptance round (December 26) changed the shape, all four requested:
+
+- **Sizing.** The 760px dialog squished the Library table. `workspaceOptions()` sizes the dialog to ~86% of the viewport width (min 900, max 1180) and ~92% of its height (min 640); the Library no longer nests its own scrollbar.
+- **Bundles and Settings tabs removed.** Bundle imports stay available via `console.tomeshareImport` and `window.openBundles`. There is no Settings tab; Help and Membership are header buttons.
+- **No default-book setting.** `defaultBook` is unregistered. A successful import stores the book title in a hidden `lastBook` world setting, and the Import dropdown opens on it (first supported book when unset).
+- **Duplicate pack sets fixed.** The GM's Core book exists twice in `tomeshare-dev` (`tomeshare-lord-of-the-rings-roleplaying-core-rulebook*`, bundleId `21127a9f…`, and `tomeshare-lotr-core*`, bundleId `41af4e2c…`) — a second import under a different title slug produced a second full set. Within a pack the entryId upsert is correct (verified: zero duplicate entryIds in either set; 335 shared ids identical). Fix: `findExistingBookPack` in `runImport` reads the first extraction chunk, unions entryId matches across each world pack's sibling set, and when ≥50% (min 8) of the chunk already exists in another pack it retargets the import there and says so. Imports of genuinely new books are untouched (sub-threshold overlap). Regression E2E in `tests/import.test.ts` reproduces the exact failure and asserts zero creates on the second path.
+
+Independent review (pre-rc.13) passed with no blocking issues. All four non-blocking suggestions were addressed in `775e6d6`: the Bundles failure message no longer says to select the tab the user already has open, the empty-directory notice HTML-escapes the bundle path, the tab-handler re-registration is documented as correct behavior, and the old two-control duplicate-mount case is carried over as a legacy-control upgrade test.
+
+Cleanup left to the GM in-world: the world now holds two Core pack sets; after this build either set can serve as the live one, and the other can be deleted from the Compendium sidebar (the importer will target the set that matches the re-imported entries).
 
 ## Roadmap P28 — Paused: integration incomplete
 

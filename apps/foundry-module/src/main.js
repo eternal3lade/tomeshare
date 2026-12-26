@@ -17,12 +17,24 @@ const notify = (message, type = "info") => {
 
 import { readLibrary } from "./library.js";
 import { MAPPER_VERSION } from "@tomeshare/foundry-adapter";
-function bookOptions() {
-  const selected = game.settings?.get?.("tomeshare-import", "defaultBook");
+function bookOptions(selectedTitle) {
+  const selected = BOOKS.find((b) => b.title === selectedTitle)?.id ?? "";
   return BOOKS.map(
     ({ id, label, title }) =>
       `<option value="${escapeHtml(id)}"${id === selected ? " selected" : ""}>${escapeHtml(label ?? title)}</option>`,
   ).join("");
+}
+async function lastBookTitle() {
+  try {
+    return String(
+      (await globalThis.game?.settings?.get?.(
+        "tomeshare-import",
+        "lastBook",
+      )) || "",
+    );
+  } catch {
+    return "";
+  }
 }
 async function readLibrarySafe() {
   return readLibrary(
@@ -40,10 +52,10 @@ function libraryPanel({ books, failed }) {
       (book) => `<h3>${escapeHtml(book.title)} · ${book.count} documents</h3>
  <p>Source ID: ${escapeHtml(book.key)}</p>
  <table><thead><tr><th>Pack</th><th>Entries</th><th>Visibility</th><th>Mapper status</th></tr></thead><tbody>${book.packs.map((pack) => `<tr><td style="overflow-wrap:anywhere;width:42%">${escapeHtml(pack.id)}</td><td>${pack.count}</td><td>${escapeHtml(pack.access)}</td><td>${pack.stale ? `${pack.stale} outdated or unknown` : "Current"}</td></tr>`).join("")}</tbody></table>
- ${book.stale ? "<p>Preview a reimport with the original PDF and destination. Review changes before applying.</p>" : ""}`,
+ ${book.stale ? "<p>Import the updated PDF to preview and apply the changes.</p>" : ""}`,
     )
     .join("");
-  return `<section class="ts-library" style="max-height:56vh;overflow:auto"><p>Local world · Mapper ${escapeHtml(String(MAPPER_VERSION))}. Status compares imported records, not PDF editions.</p>${warning}${books.length || failed.length ? list : "<p>No imported books found. Choose Import, select the matching book and browse for your PDF.</p>"}</section>`;
+  return `<section class="ts-library"><p>Local world · Mapper ${escapeHtml(String(MAPPER_VERSION))}. Status compares imported records, not PDF editions.</p>${warning}${books.length || failed.length ? list : "<p>No imported books found. Choose Import, select the matching book and browse for your PDF.</p>"}</section>`;
 }
 import { registerStyles, stylesStep } from "./creator-styles.js";
 registerStyles();
@@ -59,15 +71,12 @@ Hooks.on("renderActorSheetV2", (sheet) => stylesStep(sheet.actor));
 function ensureSettings() {
   const s = globalThis.game?.settings;
   if (!s) return;
-  if (!s.settings?.has("tomeshare-import.defaultBook"))
-    s.register("tomeshare-import", "defaultBook", {
+  if (!s.settings?.has("tomeshare-import.lastBook"))
+    s.register("tomeshare-import", "lastBook", {
       scope: "WORLD",
+      config: false,
       type: String,
-      config: true,
-      name: "Default book for PDF imports",
-      hint: "Initial selection only. This does not change existing packs or permissions.",
-      choices: Object.fromEntries(BOOKS.map((b) => [b.id, b.label ?? b.title])),
-      default: BOOKS[0].id,
+      default: "",
     });
   for (const key of ["lastBundle", "lastDestination"]) {
     if (s.settings?.has(`tomeshare-import.${key}`)) continue;
@@ -135,34 +144,11 @@ function info(title, content) {
 function openHelp() {
   info(
     "Help",
-    `<section class="ts-help"><h3>Import a book</h3><p>Choose the profile matching your PDF. Extraction runs locally. Check the preview before writing records to this world.</p><h3>Share with players</h3><p>Check each pack in Compendium Packs → Configure Ownership. The Library shows the Player role, not individual overrides. Keep GM material private.</p><h3>Update a book</h3><p>Use the same PDF and destination ID. Review the proposed updates before applying them. A new destination can create duplicate records.</p></section>`,
+    `<section class="ts-help"><h3>Import a book</h3><p>Choose the profile matching your PDF. Extraction runs locally. Check the preview before writing records to this world.</p><h3>Share with players</h3><p>Check each pack in Compendium Packs → Configure Ownership. The Library shows the Player role, not individual overrides. Keep GM material private.</p><h3>Update a book</h3><p>Import the new PDF. TomeShare finds the pack that already holds this book's entries and updates only what changed — no destination ID needed.</p></section>`,
   );
 }
 function membership() {
   showMembership(membershipApi);
-}
-function settingsPanel() {
-  return {
-    title: "TomeShare — World settings",
-    content: `<label>Default book for PDF imports<select name="defaultBook">${bookOptions()}</select></label><p>Sets the initial selection for all GMs in this world. Existing records and visibility are unchanged.</p>`,
-    buttons: {
-      save: {
-        label: "Save",
-        callback: async (html) => {
-          const id = html.find("[name=defaultBook]").val();
-          if (game.user.isGM && BOOKS.some((b) => b.id === id))
-            try {
-              await game.settings.set("tomeshare-import", "defaultBook", id);
-              notify("Default book saved for future imports.", "info");
-            } catch {
-              notify("Could not save the default book.", "error");
-            }
-        },
-      },
-      help: { label: "Help", callback: openHelp },
-      membership: { label: "Membership", callback: membership },
-    },
-  };
 }
 
 async function libraryView() {
@@ -212,16 +198,18 @@ async function remember(file, destination) {
   }
 }
 
-function pdfPanel() {
+// The default selection is whatever this world imported last; there is no
+// separate default-book world setting (GM request 2026-12-26).
+async function pdfPanel() {
   return {
     title: "TomeShare — Import a book",
     content: `<form>
   <label><strong>1 · Choose a supported book</strong>
-  <select name="book" style="width:100%;margin:6px 0 14px">${bookOptions()}</select></label>
+  <select name="book" style="width:100%;margin:6px 0 14px">${bookOptions(await lastBookTitle())}</select></label>
   <label><strong>2 · Browse this computer</strong>
   <input type="file" name="pdf" accept=".pdf,application/pdf" style="display:block;width:100%;margin:8px 0"></label>
-  <p>The PDF stays on this computer. Review the results before sending any extracted records to your world.</p>
-  <details><summary>Destination (optional)</summary><input type="text" name="pack" placeholder="Automatic by book · use the same ID for upgrades"></details></form>`,
+  <p>The PDF stays on this computer. Review the results before sending any extracted records to your world. Re-importing the same book updates the existing entries instead of duplicating them.</p>
+  <details><summary>Destination (optional)</summary><input type="text" name="pack" placeholder="Automatic · existing entries are found and updated automatically"></details></form>`,
     buttons: {
       preview: {
         label: "Import PDF",
@@ -233,8 +221,9 @@ function pdfPanel() {
     default: "preview",
   };
 }
-export function openDialog() {
-  if (game.user?.isGM) new Dialog(pdfPanel(), { width: 480 }).render(true);
+export async function openDialog() {
+  if (game.user?.isGM)
+    new Dialog(await pdfPanel(), { width: 480 }).render(true);
 }
 
 let reading = false;
@@ -404,22 +393,25 @@ export async function openBundles() {
   if (data) new Dialog(data).render(true);
 }
 
-export const workspacePanels = {
-  import: pdfPanel,
-  bundles: bundlePanel,
-  library: libraryView,
-  settings: settingsPanel,
-};
+// The workspace has two panels only. Bundles stay available via
+// console.tomeshareImport / window.openBundles for power users, and there is
+// no Settings tab: the sole import preference (the last book) persists
+// automatically (GM request 2026-12-26).
+export const workspacePanels = { import: pdfPanel, library: libraryView };
+export function workspaceOptions() {
+  // The old 760px dialog squished the Library table; size to the viewport.
+  const vw = globalThis.innerWidth ?? 1280;
+  const vh = globalThis.innerHeight ?? 800;
+  return {
+    width: Math.max(900, Math.min(1180, Math.floor(vw * 0.86))),
+    height: Math.max(640, Math.floor(vh * 0.92)),
+  };
+}
 function openWorkspace() {
   if (!game.user?.isGM) return;
-  const names = {
-    import: "Import",
-    bundles: "Bundles",
-    library: "Library",
-    settings: "Settings",
-  };
+  const names = { import: "Import", library: "Library" };
   const keys = Object.keys(names);
-  const content = `<nav aria-label="TomeShare" style="display:flex;gap:6px;margin-bottom:1em">${keys.map((key) => `<button type="button" data-ts-tab="${key}">${names[key]}</button>`).join("")}</nav>
+  const content = `<nav aria-label="TomeShare" style="display:flex;gap:6px;align-items:center;margin-bottom:1em">${keys.map((key) => `<button type="button" data-ts-tab="${key}">${names[key]}</button>`).join("")}<span style="margin-left:auto;display:flex;gap:6px"><button type="button" data-ts-action="help">Help</button><button type="button" data-ts-action="membership">Membership</button></span></nav>
  ${keys.map((key) => `<section data-ts-panel="${key}" hidden></section>`).join("")}`;
   const dialog = new Dialog(
     {
@@ -429,9 +421,6 @@ function openWorkspace() {
       render(html) {
         const root = html[0];
         const tabs = root.querySelectorAll("[data-ts-tab]");
-        function resize() {
-          dialog.setPosition({ height: "auto" });
-        }
         async function activate(key) {
           for (const tab of tabs) {
             const selected = tab.dataset.tsTab === key;
@@ -445,7 +434,6 @@ function openWorkspace() {
           // Keep each form mounted so switching tabs preserves the local file and destinations.
           const panel = html.find(`[data-ts-panel="${key}"]`);
           const node = panel[0];
-          resize();
           if (
             node.dataset.loading ||
             (node.childElementCount && key !== "library")
@@ -455,11 +443,6 @@ function openWorkspace() {
           node.textContent = "Loading…";
           try {
             const data = await workspacePanels[key]();
-            if (!data) {
-              node.textContent =
-                "Bundles unavailable. Reopen this tab to retry, or use Import for a local PDF.";
-              return;
-            }
             node.innerHTML = data.content;
             const actions = document.createElement("div");
             actions.style.cssText = "display:flex;gap:6px;margin:12px 0";
@@ -485,22 +468,24 @@ function openWorkspace() {
             node
               .querySelector("form")
               ?.addEventListener("submit", (e) => e.preventDefault());
-            node.querySelector("details")?.addEventListener("toggle", resize);
           } catch {
             node.textContent = `Could not load ${names[key]}. Select the tab to retry.`;
           } finally {
             delete node.dataset.loading;
-            if (node.isConnected && !node.hidden) resize();
           }
         }
         // Re-rendering regenerates the dialog content HTML, so old tab listeners are
         // discarded with the old nodes; re-registering here is correct, not a leak.
         for (const tab of tabs)
           tab.addEventListener("click", () => activate(tab.dataset.tsTab));
+        for (const action of root.querySelectorAll("[data-ts-action]"))
+          action.addEventListener("click", () =>
+            action.dataset.tsAction === "help" ? openHelp() : membership(),
+          );
         void activate("import");
       },
     },
-    { width: 760 },
+    workspaceOptions(),
   );
   dialog.render(true);
 }
@@ -750,6 +735,49 @@ async function retireLegacyPacks(libraryKey, slug) {
   return retired;
 }
 
+// A second copy of the same book used to appear when the destination slug
+// differed (a different PDF file yields a different title/libraryKey). Entry
+// ids are content-derived and stable, so before writing anywhere we look for
+// an existing world pack that already holds most of this book's entries and
+// update that pack instead of creating a duplicate set (GM request 2026-12-26).
+export async function findExistingBookPack(input, slug) {
+  try {
+    const first = await input.read?.(0);
+    const ids = new Set((first?.entries ?? []).map((e) => e.id));
+    if (ids.size < 8) return null;
+    const matches = new Map();
+    for (const pack of worldPacks()) {
+      const name = String(pack.collection).replace(/^world\./, "");
+      const base = name.replace(/-(actor|journalentry|rolltable)$/, "");
+      if (base === slug || base.startsWith(`${slug}-`)) continue;
+      let index;
+      try {
+        index = await pack.getIndex({ fields: ["flags.tomeshare.entryId"] });
+      } catch {
+        continue;
+      }
+      // A book is installed as a sibling pack set, so count the union of
+      // entry ids held anywhere under one base name.
+      const held = matches.get(base) ?? new Set();
+      for (const m of index.values())
+        if (ids.has(m.flags?.tomeshare?.entryId))
+          held.add(m.flags.tomeshare.entryId);
+      matches.set(base, held);
+    }
+    let best = null;
+    for (const [name, held] of matches)
+      if (
+        held.size >= 8 &&
+        held.size / ids.size >= 0.5 &&
+        (!best || held.size > best.hits)
+      )
+        best = { name, hits: held.size };
+    return best;
+  } catch {
+    return null;
+  }
+}
+
 async function runImport(file, packId, opts = {}) {
   const dryRun = Boolean(opts.dryRun);
   if (importing) return notify("TomeShare: import already running", "warn");
@@ -760,11 +788,19 @@ async function runImport(file, packId, opts = {}) {
     const input =
       typeof file === "string" ? await openInput(file, opts.signal) : file;
 
-    const slug = packId || (await resolveSlug(input));
+    let slug = packId || (await resolveSlug(input));
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug))
       throw new Error(
         "use a lowercase pack id with letters, numbers, hyphens or underscores",
       );
+    const existing = await findExistingBookPack(input, slug);
+    if (existing) {
+      notify(
+        `TomeShare: world.${existing.name} already holds ${existing.hits} of these entries — updating that pack instead of creating world.${slug}.`,
+        "info",
+      );
+      slug = existing.name;
+    }
     const options = { ...opts, mapOptions: { skillKeys: collectSkillKeys() } };
     const execute = () =>
       streamImport(input, slug, options, {
@@ -778,6 +814,16 @@ async function runImport(file, packId, opts = {}) {
     // Source labels come from the import itself, not the completion dialog:
     // programmatic imports (tests, scripts) must record the title too.
     if (!dryRun && result?.ok) await recordBundleTitle(result);
+    if (!dryRun && result?.ok && input.title)
+      try {
+        await game.settings.set(
+          "tomeshare-import",
+          "lastBook",
+          String(input.title),
+        );
+      } catch {
+        /* next-import default is best-effort */
+      }
     if (!dryRun && result?.ok) {
       result.filedPacks = await organizePacks(
         result.targets ?? [],
