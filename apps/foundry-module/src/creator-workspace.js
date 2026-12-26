@@ -351,7 +351,7 @@ function workspaceClass() {
             (id === "equipment" && Object.keys(s.gearSel).length) ||
             (id === "identity" && Object.keys(s.identity).length) ||
             s.steps?.[id];
-          return `<button type="button" data-action="step" data-value="${id}" ${id === s.step ? 'aria-current="true"' : ""}>${done && id !== s.step ? '<i class="ok">✓</i>' : `<i>${i + 1}</i>`}<span>${esc(label)}</span>${id === "equipment" && isOptionalStep(id) ? '<small class="grow"></small><small>optional</small>' : ""}${id === "identity" && s.skipped.has(id) ? '<small class="grow"></small><small>skipped</small>' : ""}${id === "patron" && (s.selected.patron || s.skipped.has(id)) ? `<small class="grow"></small><small>${s.skipped.has("patron") ? "skipped" : "done"}</small>` : ""}</button>`;
+          return `<button type="button" data-action="step" data-value="${id}" ${id === s.step ? 'aria-current="true"' : ""}>${done && id !== s.step ? '<i class="ok">✓</i>' : `<i>${i + 1}</i>`}<span>${esc(label)}</span>${id === "equipment" && isOptionalStep(id) ? '<small class="grow"></small><small>optional</small>' : ""}${id === "identity" && s.skipped.has(id) ? '<small class="grow"></small><small>skipped</small>' : ""}${id === "patron" && (s.selected.patron || s.skipped.has(id)) ? `<small class="grow"></small><small>${s.selected.patron ? "done" : "skipped"}</small>` : ""}</button>`;
         })
         .join("");
       return `<nav><p class="caps">Character Creator</p>${buttons}<small class="grow"></small><small>Choices apply to ${esc(this.actor.name)} in this world. Nothing is deleted.</small></nav>`;

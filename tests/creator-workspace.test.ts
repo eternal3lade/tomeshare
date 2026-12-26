@@ -912,6 +912,14 @@ describe("creator workspace", () => {
     expect(t.html()).not.toContain('data-identity="patron"');
     await t.step("patron");
     await t.pick("patron", "patron0000000000");
+    // The step tab must read done once a patron is selected, even though the
+    // optional step was default-skipped (live acceptance found the inverse).
+    expect(t.html()).toMatch(
+      /data-value="patron"[^>]*>[\s\S]*?<small>done<\/small>/,
+    );
+    expect(t.html()).not.toMatch(
+      /data-value="patron"[^>]*>[\s\S]*?<small>skipped<\/small>/,
+    );
     await t.step("review");
     expect(t.html()).toContain("Celeborn and Galadriel");
     const actions = t.app().constructor.DEFAULT_OPTIONS.actions;
