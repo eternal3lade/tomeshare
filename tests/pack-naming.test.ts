@@ -318,10 +318,27 @@ it("leaves packs the GM already filed by hand", async () => {
   expect(result.filedPacks).toEqual([]);
 });
 
-it("files registered books by series with a separate Keepers slug", async () => {
+it("files registered books in the shared LOTR folder with a separate Keepers slug", async () => {
   const title = "Keepers of the Elven Rings";
   const { created, run } = await boot([], false, title);
   const result = await run();
   expect(result?.slug).toBe("tomeshare-keepers-elven-rings");
-  expect(created[0]?.name).toBe("The Lord of the Rings Roleplaying");
+  expect(created[0]?.name).toBe("The LOTR Roleplaying 5E");
+});
+
+it("labels packs with the book short name, never the importer name", async () => {
+  const { packLabelFor } = await loadMain();
+  const core = "The Lord of the Rings Roleplaying Core Rulebook";
+  expect(packLabelFor(core, "Item")).toBe("Core");
+  expect(packLabelFor(core, "JournalEntry")).toBe("Core - Journals");
+  expect(packLabelFor(core, "Actor")).toBe("Core - Adversaries");
+  expect(packLabelFor(core, "RollTable")).toBe("Core - Roll Tables");
+  expect(packLabelFor("Keepers of the Elven Rings", "JournalEntry")).toBe(
+    "Keepers of the Elven Rings - Journals",
+  );
+  // Unregistered books keep their own title (series prefix stripped).
+  expect(
+    packLabelFor("The Lord of the Rings Roleplaying Goblins of the Misty Mountains", "Actor"),
+  ).toBe("Goblins of the Misty Mountains - Adversaries");
+  expect(packLabelFor("Synthetic", "Item")).toBe("Synthetic");
 });

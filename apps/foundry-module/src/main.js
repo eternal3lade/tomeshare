@@ -1,4 +1,4 @@
-import { BOOKS } from "./books.js";
+import { BOOKS, SERIES } from "./books.js";
 import { privateOwnership } from "./references.js";
 import { streamImport } from "./stream.js";
 import { localInput, openInput } from "./input.js";
@@ -586,6 +586,7 @@ const BOOK_FOLDER_COLOR = "#1b5e20"; // deep green, per Spenser
 
 async function organizePacks(collections, bookTitle, slug) {
   const folderName =
+    BOOKS.find((b) => b.title === bookTitle)?.folderName ||
     BOOKS.find((b) => b.title === bookTitle)?.series ||
     String(bookTitle || "").trim() ||
     slug;
@@ -752,17 +753,27 @@ async function getDocumentClass(docName) {
 
 const PACK_KIND_LABEL = {
   Item: "Items",
-  Actor: "Actors",
+  Actor: "Adversaries",
   JournalEntry: "Journals",
   RollTable: "Roll Tables",
 };
+// Compendium pack labels are book-short-name + " - " + content kind
+// (GM request 2026-12-26): "Core - Journals", never "TomeShare — …".
+// Registered books declare packName in books.js; anything else keeps its
+// own title minus a leading series name.
+export function packLabelFor(bookTitle, documentName) {
+  const book = BOOKS.find((b) => b.title === bookTitle);
+  const base =
+    book?.packName ||
+    String(bookTitle || "")
+      .replace(new RegExp(`^${SERIES}\\s*[-—]?\\s*`), "")
+      .trim();
+  const kind = PACK_KIND_LABEL[documentName] ?? documentName;
+  return documentName === "Item" || !kind ? base : `${base} - ${kind}`;
+}
 async function createPack(slug, documentName, restricted, bookTitle) {
   const label = bookTitle
-    ? `TomeShare — ${bookTitle}${
-        documentName === "Item"
-          ? ""
-          : ` · ${PACK_KIND_LABEL[documentName] ?? documentName}`
-      }`
+    ? packLabelFor(bookTitle, documentName)
     : `TomeShare (${slug})`;
   await CompendiumCollection.createCompendium({
     type: documentName,
