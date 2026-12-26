@@ -1,0 +1,23 @@
+{
+  "name": "@tomeshare/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local end-to-end import command: inspect, extract, validate.",
+  "bin": {
+    "tomeshare": "./dist/main.js"
+  },
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@tomeshare/core": "workspace:*",
+    "@tomeshare/profiles": "workspace:*",
+    "@tomeshare/schema": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.0"
+  }
+}

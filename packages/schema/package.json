@@ -1,0 +1,24 @@
+{
+  "name": "@tomeshare/schema",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Versioned platform-independent content schema (zod).",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  }
+}

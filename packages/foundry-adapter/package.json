@@ -1,0 +1,26 @@
+{
+  "name": "@tomeshare/foundry-adapter",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Schema -> Foundry VTT document mapping (Node-testable subset).",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "@tomeshare/core": "workspace:*",
+    "@tomeshare/profiles": "workspace:*",
+    "@tomeshare/schema": "workspace:*"
+  }
+}
