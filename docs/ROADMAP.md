@@ -35,4 +35,9 @@ Only the guided wizard is planned for $3 USD/month. Target one GM membership per
 - **P28 — Authentication (Option B selected).** Implement [self-hosted Patreon OAuth](MONETIZATION_DECISION.md) via a Cloudflare Worker behind `isEntitled(user)`. Test GM binding, players, renewal, unlink, expiry and outages. Never interrupt play or invalidate actors. No dependency on Foundry's reply.
 - **P29 — Packaging and public beta.** Verify clean installs, upgrades, free-only and member distributions, cancellation and real member activation before opening sales. Publish install, support and privacy guidance.
 
+## Phase 3 — UI consolidation and native rules (P30–P31, requested 2026-12-26)
+
+- **P30 — Single TomeShare button.** Merge the TomeShare Import and TomeShare Library toolbar buttons into one TomeShare button; the dialog carries tabs for each former entry point (import, bundle list, library, settings as relevant). Keep existing handlers behind the tabs; no behavior change in the pipelines.
+- **P31 — Native LOTR5e integration.** Absorb the Lord of the Rings Roleplaying system module's functionality into our own system so no external module is required. This phase starts with a determination pass: enumerate exactly what the lotr5e module provides (sheets, dice pools, corruption/fellowship tracks, automation, actors/items semantics), how it implements it, and a mapping to our surfaces; only then implement, and full-feature verification closes the phase.
+
 Additional systems and adventure imports remain future work. Cloud sync and AI extraction are out of scope. See [project status](PROJECT_STATUS.md) for execution evidence.
