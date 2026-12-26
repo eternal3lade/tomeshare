@@ -1,0 +1,10 @@
+/* Match compendium sidebar labels to the warm tan the dnd5e system's own
+   folders use (measured rgb(231, 209, 177) from a live sidebar) instead of
+   the default off-white. Applied to every pack/folder label so the whole
+   compendium sidebar reads as one palette (GM request 2026-12-26).
+   Module stylesheets are injected into ApplicationV2 shadow roots, so these
+   plain selectors reach the sidebar's own tree. */
+.compendium-name,
+.compendium-name strong {
+  color: #e7d1b1 !important;
+}

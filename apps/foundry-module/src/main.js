@@ -208,8 +208,7 @@ async function pdfPanel() {
   <select name="book" style="width:100%;margin:6px 0 14px">${bookOptions(await lastBookTitle())}</select></label>
   <label><strong>2 · Browse this computer</strong>
   <input type="file" name="pdf" accept=".pdf,application/pdf" style="display:block;width:100%;margin:8px 0"></label>
-  <p>The PDF stays on this computer. Review the results before sending any extracted records to your world. Re-importing the same book updates the existing entries instead of duplicating them.</p>
-  <details><summary>Destination (optional)</summary><input type="text" name="pack" placeholder="Automatic · existing entries are found and updated automatically"></details></form>`,
+  <p>The PDF stays on this computer. Review the results before sending any extracted records to your world. Re-importing the same book updates the existing entries instead of duplicating them.</p></form>`,
     buttons: {
       preview: {
         label: "Import PDF",
@@ -236,7 +235,9 @@ async function previewPdf(html) {
     return;
   }
   const book = html.find('[name="book"]').val();
-  const packId = html.find('[name="pack"]').val().trim();
+  // Destination is automatic: runImport discovers and updates the book's
+  // existing compendium on its own.
+  const packId = "";
   const status = document.createElement("aside");
   status.setAttribute("role", "status");
   status.style.cssText =
@@ -399,12 +400,13 @@ export async function openBundles() {
 // automatically (GM request 2026-12-26).
 export const workspacePanels = { import: pdfPanel, library: libraryView };
 export function workspaceOptions() {
-  // The old 760px dialog squished the Library table; size to the viewport.
+  // The old 760px dialog squished the Library table; size to the viewport,
+  // then apply Spenser's trim: 25% narrower and 50% shorter than that.
   const vw = globalThis.innerWidth ?? 1280;
   const vh = globalThis.innerHeight ?? 800;
   return {
-    width: Math.max(900, Math.min(1180, Math.floor(vw * 0.86))),
-    height: Math.max(640, Math.floor(vh * 0.92)),
+    width: Math.max(675, Math.min(885, Math.floor(vw * 0.645))),
+    height: Math.max(320, Math.floor(vh * 0.46)),
   };
 }
 function openWorkspace() {
@@ -835,6 +837,7 @@ async function runImport(file, packId, opts = {}) {
     }
     return { ...result, slug, elapsedMs: Math.round(performance.now() - t0) };
   } catch (e) {
+    console.error("TomeShare import failed", e);
     if (opts.signal?.aborted && e === opts.signal.reason) {
       notify(
         "TomeShare paused. Import the same file and destination to resume.",

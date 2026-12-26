@@ -19,11 +19,13 @@ describe("approved step order", () => {
       "features",
       "equipment",
       "identity",
+      "patron",
       "review",
     ]);
     expect(steps[0]![1]).toBe("Ability Scores");
     expect(isOptionalStep("equipment")).toBe(true);
     expect(isOptionalStep("identity")).toBe(true);
+    expect(isOptionalStep("patron")).toBe(true);
     expect(isOptionalStep("review")).toBe(true);
     for (const required of ["abilities", "culture", "calling", "background"])
       expect(isOptionalStep(required)).toBe(false);
@@ -69,7 +71,7 @@ describe("required picks validation", () => {
 
   it("never blocks optional steps", () => {
     const s = { selected: {}, applied: new Set() };
-    for (const step of ["equipment", "identity", "review"])
+    for (const step of ["equipment", "identity", "patron", "review"])
       expect(stepComplete(step, s)).toBe(true);
   });
 });

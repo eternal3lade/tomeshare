@@ -7,6 +7,7 @@ export { assembleKeepers } from "./keepers/assemble.js";
 export const PACKAGE_NAME = "@tomeshare/profiles";
 export const PHASE = "0";
 export { extractReferenceJournals } from "./lotr-core/reference.js";
+export { extractPatronEntries } from "./lotr-core/patrons.js";
 export { extractReferenceTables } from "./lotr-core/reference-tables.js";
 
 export type { FlowBlock, FlowBlockKind, FlowPage, Flow } from "./flow.js";

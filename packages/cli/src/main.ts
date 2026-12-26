@@ -57,6 +57,7 @@ import {
   extractCommonVirtues,
   extractCrafts,
   extractHeroicCultures,
+  extractPatronEntries,
   extractReferenceJournals,
   extractReferenceTables,
   LOTR_VIRTUE_INLINE_REGIONS,
@@ -148,7 +149,7 @@ const KNOWN_BOOKS: Record<
   string,
   { editions: string[]; profileVersion: string }
 > = {
-  "lotr-core": { editions: ["one"], profileVersion: "lotr-core-p10-1" },
+  "lotr-core": { editions: ["one"], profileVersion: "lotr-core-p31-1" },
   "keepers-elven-rings": {
     editions: ["one"],
     profileVersion: "keepers-elven-rings-p25-1",
@@ -263,6 +264,12 @@ function assembleCore(
     entries.push(...bgs);
     console.error(`tomeshare: backgrounds: ${bgs.length} entries`);
   }
+  // P31: the appendix Patron chapter + the p.19 STARTING PATRONS table
+  // become patron-flagged feats (creator Identity offers them, mirroring
+  // the Keepers Celeborn/Galadriel feat).
+  const patrons = extractPatronEntries(flow, o);
+  entries.push(...patrons);
+  console.error(`tomeshare: patrons: ${patrons.length} entries`);
 
   // Collision policy (P09): never ship partial identity.
   const { ids, collisions } = assignIds(

@@ -880,10 +880,14 @@ describe("creator workspace", () => {
     expect(t.html()).toContain("already on the sheet");
   });
 
-  it("offers imported patrons in the Identity picker and persists the selection on finish", async () => {
+  it("applies core picks automatically at Features and offers book patrons in their own step", async () => {
     const t = setup();
     const s = await pickCore(t);
-    await t.commit();
+    // The Features apply-confirmation box is gone: entering the step applies.
+    await t.step("features");
+    for (let i = 0; i < 50 && !s.committed; i++)
+      await new Promise((r) => setTimeout(r, 0));
+    expect(s.committed).toBe(true);
     // A book patron (Keepers p. 59 imports tag the Patron section).
     s.rows.push({
       type: "feat",
@@ -897,16 +901,19 @@ describe("creator workspace", () => {
       patron: true,
       requires: [],
     });
-    await t.step("identity");
-    expect(t.html()).toContain('data-identity="patron"');
-    expect(t.html()).toContain("Celeborn and Galadriel");
-    s.identity = { patron: uuidOf("patron0000000000") };
-    await t.next(); // identity -> ... -> review path is exercised by the finish test
-    await t.step("equipment");
-    for (let i = 0; i < 50 && !s.gearHtml; i++)
+    await t.step("patron");
+    for (let i = 0; i < 50 && !s.patronDocs; i++)
       await new Promise((r) => setTimeout(r, 0));
-    s.gearSel = { group0: "0" };
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.html()).toContain("Celeborn and Galadriel");
+    expect(t.html()).toContain('data-action="select" data-step="patron"');
+    // Identity must not duplicate the picker any more.
+    await t.step("identity");
+    expect(t.html()).not.toContain('data-identity="patron"');
+    await t.step("patron");
+    await t.pick("patron", "patron0000000000");
     await t.step("review");
+    expect(t.html()).toContain("Celeborn and Galadriel");
     const actions = t.app().constructor.DEFAULT_OPTIONS.actions;
     await actions.finish.call(t.app(), {}, { disabled: false });
     expect(

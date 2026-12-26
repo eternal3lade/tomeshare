@@ -37,6 +37,24 @@ const bundle = {
 };
 it("previews the selected PDF without upload and imports that same snapshot only on confirmation", async () => {
   const { item, page } = await setup();
+  // Destination is automatic now: a book the world does not have yet gets
+  // its compendiums created on import (the real-world fresh-book case).
+  const made: { importDocument: ReturnType<typeof vi.fn> }[] = [];
+  vi.stubGlobal("CompendiumCollection", {
+    // Real Foundry createCompendium returns the created collection.
+    createCompendium: async ({ name }: { name: string }) => {
+      const p = pack(`world.${name}`, "Item");
+      const g = (globalThis as Record<string, unknown>).game as {
+        packs: Array<{ collection?: string }> & {
+          get?: (k: string) => unknown;
+        };
+      };
+      g.packs.push(p);
+      g.packs.get ??= (k: string) => g.packs.find((x) => x.collection === k);
+      made.push(p);
+      return p;
+    },
+  });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const extractPdf = vi.fn(async () => bundle);
@@ -59,13 +77,15 @@ it("previews the selected PDF without upload and imports that same snapshot only
   expect(dialogs[0].content).toContain(
     'value="keepers-elven-rings">Keepers of the Elven Rings',
   );
+  // The dialog offers no destination choice: placement is automatic.
+  expect(dialogs[0].content).not.toContain('name="pack"');
   const file = new File(["synthetic"], "local.pdf");
   await dialogs[0].buttons.preview.callback({
     find: (sel: string) =>
       sel.includes("pdf")
         ? [{ files: [file] }]
         : {
-            val: () => (sel.includes("book") ? "keepers-elven-rings" : "audit"),
+            val: () => (sel.includes("book") ? "keepers-elven-rings" : ""),
           },
   });
   expect(extractPdf).toHaveBeenCalledWith(
@@ -78,8 +98,9 @@ it("previews the selected PDF without upload and imports that same snapshot only
   expect(item.importDocument).not.toHaveBeenCalled();
   expect(page.importDocument).not.toHaveBeenCalled();
   await dialogs[1].buttons.import.callback();
-  expect(item.importDocument).toHaveBeenCalledOnce();
-  expect(page.importDocument).toHaveBeenCalledOnce();
+  expect(made.reduce((n, p) => n + p.importDocument.mock.calls.length, 0)).toBe(
+    2,
+  );
   expect(fetch).not.toHaveBeenCalled();
   expect(extractPdf).toHaveBeenCalledOnce();
   vi.doUnmock("../apps/foundry-module/src/pdf.js");
@@ -231,8 +252,12 @@ it("opens a two-tab workspace sized for the Library table, no Bundles or Setting
   const { workspacePanels, workspaceOptions } =
     await import("../apps/foundry-module/src/main.js");
   const size = workspaceOptions();
-  expect(size.width).toBeGreaterThanOrEqual(900);
-  expect(size.height).toBeGreaterThanOrEqual(640);
+  // Spenser's trim: 25% narrower and 50% shorter than the rc.13 viewport
+  // sizing — a 675x320 floor on any screen.
+  expect(size.width).toBeGreaterThanOrEqual(675);
+  expect(size.width).toBeLessThanOrEqual(885);
+  expect(size.height).toBeGreaterThanOrEqual(320);
+  expect(size.height).toBeLessThanOrEqual(368);
   expect(dialogs[0].options).toMatchObject({
     width: size.width,
     height: size.height,
@@ -240,6 +265,8 @@ it("opens a two-tab workspace sized for the Library table, no Bundles or Setting
   // No tab reads the server bundles directory any more.
   expect(browse).not.toHaveBeenCalled();
   expect((await workspacePanels.import()).content).toContain('name="pdf"');
+  // Destination selection is automatic — the dialog no longer asks for it.
+  expect((await workspacePanels.import()).content).not.toContain('name="pack"');
   expect((await workspacePanels.library()).content).toContain(
     "No imported books found",
   );

@@ -9,6 +9,7 @@ export const steps = [
   ["features", "Features", "feat"],
   ["equipment", "Starting Equipment", null],
   ["identity", "Identity", null],
+  ["patron", "Patron", null],
   ["review", "Review", null],
 ];
 export const STEP_IDS = steps.map(([id]) => id);

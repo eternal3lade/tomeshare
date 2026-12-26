@@ -382,7 +382,7 @@ describe("tomeshare CLI (P10)", () => {
   it("produces manifest, chunks and a redacted (text-free) summary", () => {
     const m = manifest1() as Record<string, unknown>;
     expect(m.manifestVersion).toBe(1);
-    expect(m.profileVersion).toBe("lotr-core-p10-1");
+    expect(m.profileVersion).toBe("lotr-core-p31-1");
     expect(m.schemaVersion).toBe(1);
     expect(m.mapperVersion).toBe("dnd5e-p07-1");
     const dir = join(runDir1(), "chunks");

@@ -1,16 +1,8 @@
 import { escapeHtml } from "@tomeshare/foundry-adapter";
 
-export function identityHtml(actor, identity = {}, patrons = []) {
-  const selected = identity.patron ?? actor?.flags?.tomeshare?.patron ?? "";
-  const choices = patrons.filter((p) => p.patron && p.uuid);
-  const picker =
-    choices.length || selected
-      ? `<label>Patron <select data-identity="patron">
-    <option value="">None</option>
-    ${selected && !choices.some((p) => p.uuid === selected) ? "<option selected disabled>Source unavailable</option>" : ""}
-    ${choices.map((p) => `<option value="${escapeHtml(p.uuid)}"${p.uuid === selected ? " selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
-  </select></label>`
-      : "";
+// Patron selection lives in its own Creator step, not here; identityPatch
+// remains the single source of truth for the flags.tomeshare.patron write.
+export function identityHtml(actor, identity = {}, _patrons = []) {
   const name = String(identity.name ?? actor?.name ?? "");
   const portrait = String(identity.portrait ?? actor?.img ?? "");
   const token = String(
@@ -27,7 +19,6 @@ export function identityHtml(actor, identity = {}, patrons = []) {
   );
 
   return `<div class="ts22-identity">
-  ${picker}
   <label>Name <input type="text" data-identity="name" value="${escapeHtml(name)}"/></label>
   <label>Portrait <input type="text" data-identity="portrait" value="${escapeHtml(portrait)}"/> <button type="button" data-image="portrait">Browse…</button></label>
   <label>Token <input type="text" data-identity="token" value="${escapeHtml(token)}"/> <button type="button" data-image="token">Browse…</button></label>
