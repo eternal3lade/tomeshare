@@ -1,5 +1,46 @@
 import { expect, it } from "vitest";
 import { reconcileSkills } from "../apps/foundry-module/src/creator-skills.js";
+it("transfers one unconditional per-level HP bonus on a culture copy only", () => {
+  const item = {
+    synthetic: true,
+    type: "race",
+    effects: [],
+    system: { advancement: {} },
+    flags: {
+      tomeshare: {
+        creatorReview: {
+          details: [
+            {
+              name: "Hardy",
+              body: "<p>Your hit point maximum increases by 1, and it increases by an additional 1 every time you gain a level.</p>",
+            },
+          ],
+        },
+      },
+    },
+  };
+  const conditional = structuredClone(item);
+  conditional.flags.tomeshare.creatorReview.details[0]!.body +=
+    " While outdoors.";
+  reconcileSkills(conditional, {});
+  expect(conditional.effects).toEqual([]);
+  reconcileSkills(item, {});
+  reconcileSkills(item, {});
+  expect(item.effects).toMatchObject([
+    {
+      transfer: true,
+      system: {
+        changes: [
+          {
+            key: "system.attributes.hp.bonuses.level",
+            type: "add",
+            value: "1",
+          },
+        ],
+      },
+    },
+  ]);
+});
 const skills = {
   hunting: "hun",
   nature: "nat",

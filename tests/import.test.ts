@@ -112,7 +112,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-it("mounts one importer per GM settings render even when the tab appears after ready", async () => {
+async function settingsFixture() {
   vi.resetModules();
   const hooks: Record<string, (app?: object, el?: object) => void> = {};
   vi.stubGlobal("Hooks", {
@@ -121,19 +121,35 @@ it("mounts one importer per GM settings render even when the tab appears after r
     },
   });
   const user = { isGM: true };
-  vi.stubGlobal("game", { user });
-  vi.stubGlobal("ui", {});
-  vi.stubGlobal("document", {
-    querySelector: () => null,
-    createElement: () => ({ style: {}, addEventListener: vi.fn() }),
+  const packs: object[] = [];
+  vi.stubGlobal("game", {
+    user,
+    packs,
+    settings: { register: vi.fn(), get: () => ({}) },
   });
+  vi.stubGlobal("ui", {});
+  const createElement = () => ({
+    className: "",
+    style: {},
+    click: async () => {},
+    addEventListener(event: string, handler: () => Promise<void>) {
+      if (event === "click") this.click = handler;
+    },
+  });
+  vi.stubGlobal("document", { querySelector: () => null, createElement });
   await import("../apps/foundry-module/src/with-creator.js");
   expect(hooks.getHeaderControlsActorSheetV2).toBeTypeOf("function");
   hooks.ready();
-  const buttons: object[] = [];
+  type Button = ReturnType<typeof createElement>;
+  const buttons: Button[] = [];
   const section = {
-    querySelector: () => buttons[0],
-    appendChild: (b: object) => buttons.push(b),
+    querySelector: (s: string) =>
+      buttons.find((b) =>
+        s.split(",").some((selector) => selector.trim() === `.${b.className}`),
+      ) ?? null,
+    appendChild: (b: Button) => {
+      buttons.push(b);
+    },
   };
   const render = () =>
     hooks.renderSettings?.(
@@ -143,16 +159,59 @@ it("mounts one importer per GM settings render even when the tab appears after r
           s === "section.settings" ? section : null,
       },
     );
+  return { buttons, user, render, packs };
+}
+it.each(["tomeshare-import", "tomeshare-library"])(
+  "restores missing %s without duplicating GM controls after ready",
+  async (missing) => {
+    const { buttons, user, render } = await settingsFixture();
+    render();
+    render();
+    expect(buttons.map((b) => b.className)).toEqual([
+      "tomeshare-import",
+      "tomeshare-library",
+    ]);
+    buttons.splice(
+      buttons.findIndex((b) => b.className === missing),
+      1,
+    );
+    const survivor = buttons[0];
+    render();
+    render();
+    expect(buttons.map((b) => b.className).sort()).toEqual([
+      "tomeshare-import",
+      "tomeshare-library",
+    ]);
+    expect(buttons).toContain(survivor);
+    buttons.length = 0;
+    user.isGM = false;
+    render();
+    expect(buttons).toHaveLength(0);
+  },
+);
+it("only reports an empty library after a successful library scan", async () => {
+  const { buttons, render, packs } = await settingsFixture();
+  const dialogs: string[] = [];
+  vi.stubGlobal(
+    "Dialog",
+    class {
+      constructor({ content }: { content: string }) {
+        dialogs.push(content);
+      }
+      render() {}
+    },
+  );
   render();
-  render();
-  expect(buttons).toHaveLength(1);
-  buttons.pop();
-  render();
-  expect(buttons).toHaveLength(1);
-  buttons.pop();
-  user.isGM = false;
-  render();
-  expect(buttons).toHaveLength(0);
+  const library = buttons.find((b) => b.className === "tomeshare-library")!;
+  await library.click();
+  expect(dialogs[0]).toContain("No imported books found");
+  packs.push({
+    collection: "world.bad",
+    getIndex: vi.fn().mockRejectedValue(new Error("unreadable")),
+  });
+  await library.click();
+  expect(dialogs[1]).toContain("Could not read: world.bad");
+  expect(dialogs[1]).not.toContain("No imported books found");
 });
 it("writes a heroic culture to its journal and its race companion to the item pack", async () => {
   const data = { ...bundle, entries: [culture] };

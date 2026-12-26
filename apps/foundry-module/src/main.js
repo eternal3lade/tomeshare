@@ -13,6 +13,36 @@ const notify = (message, type = "info") => {
   console[type === "warn" ? "warn" : "error"](message);
 };
 
+import { readLibrary } from "./library.js";
+import { MAPPER_VERSION } from "@tomeshare/foundry-adapter";
+function bookOptions() {
+  const selected = game.settings?.get?.("tomeshare-import", "defaultBook");
+  return BOOKS.map(
+    ({ id, label, title }) =>
+      `<option value="${escapeHtml(id)}"${id === selected ? " selected" : ""}>${escapeHtml(label ?? title)}</option>`,
+  ).join("");
+}
+async function readLibrarySafe() {
+  return readLibrary(
+    Array.from(game.packs.values()),
+    game.settings.get("tomeshare-import", "bundles") ?? {},
+    MAPPER_VERSION,
+  );
+}
+function libraryPanel({ books, failed }) {
+  const warning = failed.length
+    ? `<p role="alert">Partial results. Could not read: ${escapeHtml(failed.join(", "))}</p>`
+    : "";
+  const list = books
+    .map(
+      (book) => `<h3>${escapeHtml(book.title)} · ${book.count} documents</h3>
+ <p>Source ID: ${escapeHtml(book.key)}</p>
+ <table><thead><tr><th>Pack</th><th>Entries</th><th>Visibility</th><th>Mapper status</th></tr></thead><tbody>${book.packs.map((pack) => `<tr><td style="overflow-wrap:anywhere;width:42%">${escapeHtml(pack.id)}</td><td>${pack.count}</td><td>${escapeHtml(pack.access)}</td><td>${pack.stale ? `${pack.stale} outdated or unknown` : "Current"}</td></tr>`).join("")}</tbody></table>
+ ${book.stale ? "<p>Preview a reimport with the original PDF and destination. Review changes before applying.</p>" : ""}`,
+    )
+    .join("");
+  return `<section class="ts-library" style="max-height:56vh;overflow:auto"><p>Local world · Mapper ${escapeHtml(String(MAPPER_VERSION))}. Status compares imported records, not PDF editions.</p>${warning}${books.length || failed.length ? list : "<p>No imported books found. Choose Import, select the matching book and browse for your PDF.</p>"}</section>`;
+}
 import { registerStyles, stylesStep } from "./creator-styles.js";
 registerStyles();
 Hooks.on("updateActor", (actor) => stylesStep(actor));
@@ -27,6 +57,16 @@ Hooks.on("renderActorSheetV2", (sheet) => stylesStep(sheet.actor));
 function ensureSettings() {
   const s = globalThis.game?.settings;
   if (!s) return;
+  if (!s.settings?.has("tomeshare-import.defaultBook"))
+    s.register("tomeshare-import", "defaultBook", {
+      scope: "WORLD",
+      type: String,
+      config: true,
+      name: "Default book for PDF imports",
+      hint: "Initial selection only. This does not change existing packs or permissions.",
+      choices: Object.fromEntries(BOOKS.map((b) => [b.id, b.label ?? b.title])),
+      default: BOOKS[0].id,
+    });
   for (const key of ["lastBundle", "lastDestination"]) {
     if (s.settings?.has(`tomeshare-import.${key}`)) continue;
     s.register("tomeshare-import", key, {
@@ -70,22 +110,99 @@ Hooks.on("ready", () => {
   if (!game.user.isGM) return;
   globalThis.__tomeshareImport = runImport; // debug/test entry point
   globalThis.__tomeshareProgress = importWithProgress;
+  globalThis.__tomeshareLibrary = readLibrarySafe;
+  globalThis.__tomeshareHelp = openHelp;
   mountImporter(ui.settings?.element ?? document.querySelector("#settings"));
 });
 
 Hooks.on("renderSettings", (_app, element) => mountImporter(element));
 
+function info(title, content) {
+  new Dialog({
+    title: `TomeShare — ${title}`,
+    content,
+    buttons: { close: { label: "Close" } },
+  }).render(true);
+}
+function openHelp() {
+  info(
+    "Help",
+    `<section class="ts-help"><h3>Import a book</h3><p>Choose the profile matching your PDF. Extraction runs locally. Check the preview before writing records to this world.</p><h3>Share with players</h3><p>Check each pack in Compendium Packs → Configure Ownership. The Library shows the Player role, not individual overrides. Keep GM material private.</p><h3>Update a book</h3><p>Use the same PDF and destination ID. Review the proposed updates before applying them. A new destination can create duplicate records.</p></section>`,
+  );
+}
+function membership() {
+  info(
+    "Membership",
+    `<section class="ts-membership"><p>Import, library and shared gameplay tools are free. No account is needed.</p><p>${globalThis.TomeShare?.openCreatorWorkspace ? "The guided Creator is enabled in this development build. Open it from a character sheet." : "The guided Creator is not included in this build."}</p><p>Membership sign-in is not available yet.</p></section>`,
+  );
+}
+function worldSettings() {
+  new Dialog({
+    title: "TomeShare — World settings",
+    content: `<label>Default book for PDF imports<select name="defaultBook">${bookOptions()}</select></label><p>Sets the initial selection for all GMs in this world. Existing records and visibility are unchanged.</p>`,
+    buttons: {
+      save: {
+        label: "Save",
+        callback: async (html) => {
+          const id = html.find("[name=defaultBook]").val();
+          if (game.user.isGM && BOOKS.some((b) => b.id === id))
+            try {
+              await game.settings.set("tomeshare-import", "defaultBook", id);
+            } catch {
+              notify("Could not save the default book.", "error");
+            }
+        },
+      },
+      cancel: { label: "Cancel" },
+    },
+  }).render(true);
+}
+async function showLibrary() {
+  if (!game.user?.isGM) return;
+  let content;
+  try {
+    content = libraryPanel(await readLibrarySafe());
+  } catch {
+    notify("Could not read the TomeShare library.", "error");
+    return;
+  }
+  new Dialog(
+    {
+      title: "TomeShare — Library",
+      content,
+      buttons: {
+        import: { label: "Import", callback: openDialog },
+        settings: { label: "World settings", callback: worldSettings },
+        help: { label: "Help", callback: openHelp },
+        membership: { label: "Membership", callback: membership },
+        close: { label: "Close" },
+      },
+    },
+    { width: 760 },
+  ).render(true);
+}
 function mountImporter(root) {
   if (!game.user?.isGM) return;
   const mount = root?.querySelector("section.settings");
-  if (!mount || mount.querySelector(".tomeshare-import")) return;
-  const btn = document.createElement("button");
-  btn.className = "tomeshare-import";
-  btn.type = "button";
-  btn.style.margin = "0.5em 0 0 0";
-  btn.innerHTML = '<i class="fas fa-file-import"></i> TomeShare Import';
-  btn.addEventListener("click", openDialog);
-  mount.appendChild(btn);
+  if (!mount) return;
+  if (!mount.querySelector(".tomeshare-import")) {
+    const btn = document.createElement("button");
+    btn.className = "tomeshare-import";
+    btn.type = "button";
+    btn.style.margin = "0.5em 0 0 0";
+    btn.innerHTML = '<i class="fas fa-file-import"></i> TomeShare Import';
+    btn.addEventListener("click", openDialog);
+    mount.appendChild(btn);
+  }
+  if (!mount.querySelector(".tomeshare-library")) {
+    const dash = document.createElement("button");
+    dash.type = "button";
+    dash.className = "tomeshare-library";
+    dash.style.marginLeft = ".5em";
+    dash.innerHTML = '<i class="fas fa-book"></i> TomeShare Library';
+    dash.addEventListener("click", showLibrary);
+    mount.appendChild(dash);
+  }
 }
 
 import { bundleLabel, bundleListing, selectDefaultBundle } from "./bundles.js";
@@ -126,7 +243,7 @@ export function openDialog() {
       title: "TomeShare — Import a book",
       content: `<form>
   <label><strong>1 · Choose a supported book</strong>
-  <select name="book" style="width:100%;margin:6px 0 14px">${BOOKS.map(({ id, label, title }) => `<option value="${id}">${escapeHtml(label ?? title)}</option>`).join("")}</select></label>
+  <select name="book" style="width:100%;margin:6px 0 14px">${bookOptions()}</select></label>
   <label><strong>2 · Browse this computer</strong>
   <input type="file" name="pdf" accept=".pdf,application/pdf" style="display:block;width:100%;margin:8px 0"></label>
   <p>The PDF stays on this computer. Review the results before sending any extracted records to your world.</p>

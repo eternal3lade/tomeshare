@@ -38,6 +38,39 @@ export function reconcileSkills(data, keys = collectSkillKeys()) {
   const review = data.flags?.tomeshare?.creatorReview;
   const nodes = data.system?.advancement;
   if (!review || !nodes || Array.isArray(nodes)) return;
+  // A transferred bonus scales with native advancement and goes away with the culture.
+  if (
+    data.type === "race" &&
+    Array.isArray(review.details) &&
+    !data.effects?.length
+  ) {
+    const hardy = review.details.find(
+      (d) =>
+        !d?.level &&
+        /^Your hit point maximum increases by 1, and it increases by an additional 1 every time you gain a level\.$/i.test(
+          String(d?.body)
+            .replace(/<[^>]*>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim(),
+        ),
+    );
+    if (hardy)
+      data.effects = [
+        {
+          name: hardy.name,
+          transfer: true,
+          system: {
+            changes: [
+              {
+                type: "add",
+                key: "system.attributes.hp.bonuses.level",
+                value: "1",
+              },
+            ],
+          },
+        },
+      ];
+  }
   const traits = Object.values(nodes).filter((n) => n.type === "Trait");
   function resolve(names) {
     if (!Array.isArray(names) || !names.length) return;

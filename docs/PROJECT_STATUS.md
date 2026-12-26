@@ -1,12 +1,27 @@
 # Project Status
 
+> **Numbering warning:** P-numbers in this document are a chronological task log and are
+> **not** the roadmap's phase IDs. In particular, this document's P25/P26/P27 entries refer
+> to Keepers extraction, sheet fidelity, and import-staleness work; they do **not** mean
+> roadmap P25/P26/P27. Consult `ROADMAP.md` for phase status and acceptance gates.
+
+## Roadmap P23, P21 and P26 — dev-world acceptance (December 25, 2026)
+
+Foundry 14.371 / dnd5e 6.1.2, `tomeshare-dev`. Evidence outside the repository: `TomeShare-workspace/P23/live26/`.
+
+- **P23 accuracy.** In addition to the Captain reference, `reference-b.json` and `checkB.py` cover Dwarf / Champion / Toil. The driver resolves one available skill or tool per rerender and applies Defence. Hardy adds one HP per level via a transferred culture effect. `live.py B` passed: gear and attack checks, AC 18, native average HP 13 → 22 → 31, Champion Way at level 3, identical snapshots after reload, reopen and repeat Finish.
+- **P23 later-level grants.** `auditmatrix.py` rechecked the saved level 1–10 runs for Captain, Champion, Messenger, Scholar, Treasure Hunter and Warden against `expected-levels.json`: 60 snapshots, 40 grant expectations and 8 expertise picks. Checks include proficiency, HP, attack scaling, stable gear IDs and final persistence. This covers automatic calling progression, not every optional subclass path or multiclassing.
+- **P21 split.** `accept26.py normal` and `accept26.py free` passed. The normal module was deployed; the free entry was substituted only in the test browser. Both exposed Import and shared automation hooks. Only development had both Creator controls. No reimport or membership service needed.
+- **P26 onboarding.** Settings → TomeShare Library lists the two local sources across eight populated packs, with counts, pack IDs, Player role visibility and mapper status. Missing/outdated revisions recommend a preview, not an automatic write. Legacy titles come from per-document provenance, not pack labels. Import, World settings, Help and Membership opened on both builds. Changing the world default changed the PDF dropdown; tests restored `core`. Membership is informational only. Probe actors removed; `seat.py normal` confirmed Gamemaster available.
+- **Next:** roadmap P27 Access UI. P28 remains blocked on Foundry; P29 remains gated.
+
 ## P27.3 close + mapper-staleness signal + module 0.3.0-rc.10 (December 25, 2026, local + live, closed)
 
 - **P27.3 (Core p.240 duplicate blurb) — root cause was NOT interleaving.** Raw item dump of Core PDF p.240 (back cover) showed the text layer is **embedded twice**: every line exists as two items with byte-identical string, x, y, and size (18 duplicate item pairs out of 46 on the page). The line merger printed the pairs side by side, doubling the blurb. Fix (`packages/pdf/flow.mjs`, one place, shared by Node and the browser path): while collecting `getTextContent` items, skip an item whose (string, x, y, size) was already seen on that page. Genuinely repeated words sit at different positions and are never touched.
 - **Regression proof, both books:** full-flow re-extracts (fixed pipeline vs the frozen `flow4-*` goldens) diff **exactly** the double-drawn pages — Core p.1 (cover), p.235, p.240; Keepers p.1, p.14, p.18, p.24, p.49 (cover title "KEEPERS OF THE ELVEN KEEPERS OF THE ELVEN--RINGS RINGS", map labels, doubled map numbers). Nothing else changed in 242+254 pages. New unit test `packages/pdf/src/duplicate-layer.test.ts` (PDF-free stub docs).
 - **Golden re-promotion:** Keepers tests now pin `../TomeShare-workspace/P25-keepers/flow5-keepers/flow.json` (P27.3-fixed). **Zero re-pins needed** — the five fixed blocks are decorative text no profile entry reads. Core flows are not test-pinned.
 - **Mapper-staleness signal (the flagged audit, now implemented):** `planImport` gains `plan.stale[]` — any document the import will leave untouched (`ambiguous`/`local_edit`/`no_baseline`, plus unsafe-to-prune in the module's `prune()`) whose stored `mapperVersion` differs from the running `MAPPER_VERSION`. `streamImport` surfaces it as `result.stale` + `result.actions.stale`; both UI dialogs state that stranded docs "will not be refreshed by this import". Unit-pinned in `map.test.ts` (local-edit old stamp, legacy no-stamp, current-stamp-not-stranded, unchanged-can't-be-stranded).
-- **Module 0.3.0-rc.10 deployed + live-verified** on `tomeshare-dev` (world relaunched headless: `"…Foundry Virtual Tabletop.exe" --headless --world=tomeshare-dev` — note the `=value` form; a bare `--port 30000` flag makes Foundry reject *all* CLI args and silently skip the world). Full 6-file deploy via `deploy.mjs` (hash-verified — the P27.1 half-deploy failure mode). Live imports (`run-p273.mjs`): Keepers **Create 1 / Update 8** (the five flow fixes touch cover/map docs; Celeborn/Galadriel pair re-verified intact); Core bundle into fresh `tomeshare-lotr-core*` packs **Create 733**; live `p. 240` journal entry reads **undoubled**; `stale: []` both books (nothing stranded; behavior covered by unit tests).
+- **Module 0.3.0-rc.10 deployed + live-verified** on `tomeshare-dev` (world relaunched headless: `"…Foundry Virtual Tabletop.exe" --headless --world=tomeshare-dev` — note the `=value` form; a bare `--port 30000` flag makes Foundry reject _all_ CLI args and silently skip the world). Full 6-file deploy via `deploy.mjs` (hash-verified — the P27.1 half-deploy failure mode). Live imports (`run-p273.mjs`): Keepers **Create 1 / Update 8** (the five flow fixes touch cover/map docs; Celeborn/Galadriel pair re-verified intact); Core bundle into fresh `tomeshare-lotr-core*` packs **Create 733**; live `p. 240` journal entry reads **undoubled**; `stale: []` both books (nothing stranded; behavior covered by unit tests).
 - **Open note:** the world also holds a **legacy** core pack set (`tomeshare-lord-of-the-rings-roleplaying-core-rulebook*`, pre-bundle-flags, from the P10-era imports) that the new bundle cannot match. Untouched. Cleaning it is a user decision.
 
 ## P27.2 close — profile goldens regenerated against the current extraction (December 25, 2026, local, closed)
@@ -69,7 +84,7 @@ Closed. The reloaded world with the correctly deployed module reproduces the Nod
 
 ## P26 / P26.2 / P26.2b — Keepers `keepers-elven-rings` extraction to live parity (December 24, 2026, local + live)
 
-- Phase naming note: these commits carry the Keepers-extraction sequence (P26 → P26.2b, module `0.3.0-rc.8`, MAPPER 1.14→1.20). The roadmap's "P26 — Free onboarding and settings" has not started.
+- Phase naming note: these commits carry the Keepers-extraction sequence (P26 → P26.2b, module `0.3.0-rc.8`, MAPPER 1.14→1.20). At that point roadmap P26 had not started; see the later acceptance above.
 - `P26` (`522071e`, rc.3): Keepers extraction at MAPPER 1.14, 44/44 entities, 316/316; 48/48/243/1/3 live pass. `P26.1` (rc.4): `retirePacks` default-off (the 0.2.x→0.3.0 pack rename is identity-preserving; the destructive pass would delete world-customized packs), verified 0/48/272/1/0 live. P19/P20/P25.4b audits pass (`P26-keepers/P19-P20-P25.4b-audit.md`).
 - User-reported defects on "Morlhoss, the Dark Whisper" (p.64–65): a printed LONG REST recovery was destroyed as a `conditionImmune` "long-rest" entry (the real immunity was `Condition: Paralysed`, misread as a page header by the flow column-splitter; no rest recovery anywhere), the printed "Intelligence" immunity was dropped entirely, and the two pages' prose was interleaved mid-sentence.
 - `P26.2` (`3052549`, MAPPER 1.20): flow narrow-column detection + split-boundary refinement (reflowed p.63–66); printed recovery lines → `UsesField` (`recovery`, `per:day`/`per:recharge` with formula max); qualified immunities → structured `bypasses`; buried feature headings attached to their blocks. 305 tests at the time; flow-shape regressions recorded in `P26-keepers/P26.2-analyzer-regression.md`.
@@ -174,7 +189,7 @@ Gates at this checkpoint: **611/611 vitest** (5 new regression tests: workspace 
 
 ## P21 — Free core and optional wizard (December 22, 2026)
 
-See [Phase 2 roadmap](ROADMAP.md) and DL-015. From the repository root after workspace build, `pnpm --dir apps/foundry-module build:free` emits `apps/foundry-module/build/free/`; normal `build` emits unlocked `dist/`. Both packaged entries booted under Node with stub Foundry hooks and network disabled; source maps contained zero wizard-only inputs in free and six in development. Both development controls reached the first dialog in synthetic tests. No live deployment, authentication, or data migration. Live dev-world smoke test remains before rollout.
+See [Phase 2 roadmap](ROADMAP.md) and DL-015. From the repository root after workspace build, `pnpm --dir apps/foundry-module build:free` emits `apps/foundry-module/build/free/`; normal `build` emits unlocked `dist/`. Both packaged entries booted under Node with stub Foundry hooks and network disabled; source maps contained zero wizard-only inputs in free and six in development. Both development controls reached the first dialog in synthetic tests. No live deployment, authentication, or data migration. Live smoke subsequently passed; see roadmap P21 acceptance above.
 
 ## P17 — implementation complete, Step 5 live acceptance open (December 20, 2026)
 
