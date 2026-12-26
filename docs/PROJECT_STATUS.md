@@ -11,6 +11,8 @@ Option B is implemented as a self-hosted Cloudflare Worker and Durable Object. P
 
 Builds now have three distinct modes: normal development remains fully unlocked; `build:free` emits the free distribution bundle; `build:release` emits the paid distribution bundle. Free and release bundle the production reader, which never contains `status: development`. `build:free` and `build:release` are gated by `tests/module-build.test.ts`.
 
+Local implementation commit: `48e35e1`.
+
 Implementation gates: 807 tests / 80 files, `tsc`, ESLint and Prettier pass. The Worker suite covers token exchange, tier validation, Durable-object storage, replay/race behavior, CORS, rate limits and expiry. Client and UI suites cover the browser boundary, popup fallback, polling, refresh, failed unlink, player behavior, and offline preservation. No deployment, live Patreon account, or live Foundry acceptance has occurred yet. Follow [`docs/DEPLOYMENT.md`](DEPLOYMENT.md) to build the three distributions, deploy the Worker, set the Worker URL from the GM dialog, and complete the live subscription checklist. Until that live evidence is recorded, P28 remains live-acceptance pending.
 
 ## Roadmap P27 — Access UI (December 26, 2026)
