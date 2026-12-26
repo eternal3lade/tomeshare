@@ -12,7 +12,7 @@ describe("keepers Elf-lord against the real fixed flow", () => {
     // P27.2: pinned to the CURRENT (P26.3) extraction — flow4-keepers,
     // 0 margin artifacts, byte-identical to the P27.1 browser probe
     // re-extraction. Replaces the P26.2-era flow2/ golden (2 artifacts).
-    "../TomeShare-workspace/P25-keepers/flow4-keepers/flow.json",
+    "../TomeShare-workspace/P25-keepers/flow5-keepers/flow.json",
   ].filter((p): p is string => Boolean(p));
   const flowPath = candidates.find((p) => existsSync(p));
   it.skipIf(!flowPath)(

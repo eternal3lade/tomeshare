@@ -1144,6 +1144,42 @@ describe("planImport (duplicate-safe)", () => {
     ).toBe("ambiguous");
   });
 
+  it("reports protected documents stranded on an older mapper (P27.2 follow-up)", () => {
+    // A local edit with an old mapper stamp will not be rewritten by this
+    // import: the stranding must surface instead of hiding behind the skip.
+    const localOld = planImport(
+      source,
+      tracked("f".repeat(64), "e".repeat(64), "0.9"),
+    );
+    expect(localOld.skip[0]?.reason).toBe("local_edit");
+    expect(localOld.stale).toEqual([
+      {
+        entryId: feature.id,
+        reason: "local_edit",
+        liveMapperVersion: "0.9",
+      },
+    ]);
+    // Same protection, current stamp: not stranded.
+    expect(
+      planImport(
+        source,
+        tracked("f".repeat(64), "e".repeat(64), MAPPER_VERSION),
+      ).stale,
+    ).toEqual([]);
+    // A legacy document without any stamp is stranded too.
+    const legacy = planImport(source, existingFor("c".repeat(16)));
+    expect(legacy.skip[0]?.reason).toBe("no_baseline");
+    expect(legacy.stale[0]).toMatchObject({
+      reason: "no_baseline",
+      liveMapperVersion: null,
+    });
+    // An unchanged document cannot be stranded: that branch already
+    // requires the current stamp.
+    expect(
+      planImport(source, tracked(hash, hash, MAPPER_VERSION)).stale,
+    ).toEqual([]);
+  });
+
   it("never duplicates within one bundle", () => {
     const dup = { ...bundle, entries: [feature, feature] };
     const plan = planImport(dup, []);

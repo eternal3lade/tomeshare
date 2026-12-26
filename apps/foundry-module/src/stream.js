@@ -161,6 +161,10 @@ export async function streamImport(
     records = new Map(),
     byKind = {},
     actions = counts();
+  // P27.2 follow-up: documents left untouched whose stored mapper stamp
+  // differs from the running MAPPER_VERSION, surfaced in the result so a
+  // stranded rendering can never hide behind a silent skip.
+  const strandedDocs = [];
   const packs = game.packs.filter((p) => p.metadata.packageType === "world");
   const phases = new Map();
   // Validation counts source entries. Writes count mapped documents plus link passes.
@@ -235,6 +239,10 @@ export async function streamImport(
           mapOptions: opts.mapOptions,
         });
         const skip = plan.skip.find((s) => s.entryId === key);
+        // P27.2 follow-up: a skipped document whose stored mapper stamp
+        // differs from the running MAPPER_VERSION is stranded at an old
+        // rendering. Surface it instead of reporting a silent skip.
+        const stranded = plan.stale.find((s) => s.entryId === key);
         const state = checkpoint?.get(key);
         const rec = {
           key,
@@ -249,6 +257,8 @@ export async function streamImport(
           grants: [],
           action: id ? "update" : "create",
         };
+        if (stranded && skip && skip.reason !== "unchanged")
+          rec.stranded = stranded.liveMapperVersion ?? "(none)";
         if (skip?.reason === "unchanged") rec.action = "unchanged";
         else if (skip) {
           if (
@@ -333,6 +343,13 @@ export async function streamImport(
         `TomeShare: ${r.job.collection} preserved ${r.key} (${r.reason})`,
         "warn",
       );
+    if (r.stranded && r.action === "protected")
+      strandedDocs.push({
+        entryId: r.key,
+        reason: r.reason,
+        collection: r.job.collection,
+        liveMapperVersion: r.stranded,
+      });
     if (["unchanged", "protected"].includes(r.action)) continue;
     for (const phase of [
       r.feat ? "features" : "write",
@@ -354,7 +371,14 @@ export async function streamImport(
     byKind,
     targets: [...jobs.values()].map((j) => j.collection),
     actions,
+    // Stranded documents: skipped (protected) with a mapper stamp other
+    // than the running MAPPER_VERSION. Live-updated through prune().
+    stale: strandedDocs,
   };
+  Object.defineProperty(result.actions, "stale", {
+    get: () => strandedDocs.length,
+    enumerable: true,
+  });
   // Scope cleanup by destination AND identity. A manifest library key can
   // be shared by many selections; only explicit remaps prove retirement there.
   async function prune() {
@@ -391,6 +415,13 @@ export async function streamImport(
         if (!safe) {
           actions.protected++;
           if (job) job.totals.protected++;
+          if (prior?.mapperVersion !== MAPPER_VERSION)
+            strandedDocs.push({
+              entryId,
+              reason: "unsafe_to_prune",
+              collection: pack.collection,
+              liveMapperVersion: prior?.mapperVersion ?? "(none)",
+            });
           if (!dryRun)
             notify(
               `TomeShare: ${pack.collection} preserved ${entryId} (unsafe to prune)`,

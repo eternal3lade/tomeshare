@@ -136,7 +136,7 @@ it("extracts cultural virtues that print no Prerequisite (Keepers p. 138 additio
 });
 import { existsSync, readFileSync } from "node:fs";
 // P27.2: current (P26.3) extraction golden — see actors.test.ts.
-const path = "../TomeShare-workspace/P25-keepers/flow4-keepers/flow.json";
+const path = "../TomeShare-workspace/P25-keepers/flow5-keepers/flow.json";
 it.skipIf(!existsSync(path))(
   "separates the interleaved culture spreads",
   () => {

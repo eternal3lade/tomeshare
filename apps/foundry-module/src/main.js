@@ -195,6 +195,7 @@ function showPreview(r, confirm) {
     title: "TomeShare — Dry run",
     content: `<p><strong>${escapeHtml(r.title || r.libraryKey)}</strong></p><p>No changes made. ${r.entries} entries checked.</p>
                 <p>Create: ${create} · Update: ${update}<br>Unchanged: ${unchanged} · Protected: ${r.actions.protected}<br>Remove: ${r.actions.removed ?? 0}</p>
+                ${r.actions.stale ? `<p><strong>${r.actions.stale}</strong> protected document(s) are on an older mapper version and will not be refreshed by this import.</p>` : ""}
                 <h3>Content</h3><ul>${Object.entries(r.byKind)
                   .map(([kind, n]) => `<li>${escapeHtml(kind)}: ${n}</li>`)
                   .join("")}</ul>
@@ -390,7 +391,7 @@ export function openCompletionBox(result) {
     title: "TomeShare — Import complete",
     content: `<p><strong>${escapeHtml(result.title || result.libraryKey || "")}</strong> imported.</p>
       <p>The ${escapeHtml(result.title || result.libraryKey || "imported")} items are available in the Compendium sidebar${packs.length ? ` — <strong>${packs.map(escapeHtml).join(", ")}</strong>` : ""}.</p>
-      <p>Created ${result.actions?.create ?? 0} · Updated ${result.actions?.update ?? 0} · Skipped ${result.actions?.unchanged ?? 0} (protected ${result.actions?.protected ?? 0})${result.actions?.removed ? ` · Removed ${result.actions.removed} stale` : ""}</p>`,
+      <p>Created ${result.actions?.create ?? 0} · Updated ${result.actions?.update ?? 0} · Skipped ${result.actions?.unchanged ?? 0} (protected ${result.actions?.protected ?? 0})${result.actions?.removed ? ` · Removed ${result.actions.removed} stale` : ""}${result.actions?.stale ? ` · <strong>${result.actions.stale}</strong> protected on an older mapper version` : ""}</p>`,
     buttons: {
       compendium: {
         label: "Open Compendium",

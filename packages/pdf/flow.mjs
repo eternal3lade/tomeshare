@@ -203,15 +203,26 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
       H = y1 - y0;
     const isSpread = W > 900;
     const tc = await page.getTextContent();
-    const items = tc.items
-      .filter((i) => "str" in i && i.str.trim().length > 0)
-      .map((i) => ({
-        str: i.str,
-        x: i.transform[4] - x0,
-        y: i.transform[5] - y0,
-        w: i.width,
-        size: Math.round(Math.hypot(i.transform[2], i.transform[3]) * 10) / 10,
-      }));
+    // P27.3: some covers embed the same text layer twice (Core back cover,
+    // PDF p.240, draws every line a second time at identical coordinates).
+    // The line merger emits those pairs side by side, doubling the blurb.
+    // Drop byte-identical duplicate items (same string at the same
+    // position); genuinely repeated words sit at different x/y and are
+    // never touched.
+    const seenItems = new Set();
+    const items = [];
+    for (const i of tc.items) {
+      if (!("str" in i) || !i.str.trim().length) continue;
+      const ix = i.transform[4] - x0;
+      const iy = i.transform[5] - y0;
+      const size =
+        Math.round(Math.hypot(i.transform[2], i.transform[3]) * 10) / 10;
+      const key =
+        i.str + "|" + ix.toFixed(2) + "|" + iy.toFixed(2) + "|" + size;
+      if (seenItems.has(key)) continue;
+      seenItems.add(key);
+      items.push({ str: i.str, x: ix, y: iy, w: i.width, size });
+    }
 
     const halves = isSpread ? [0, W / 2] : [0];
     const pageOut = {

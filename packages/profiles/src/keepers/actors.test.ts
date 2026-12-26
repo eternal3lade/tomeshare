@@ -185,7 +185,7 @@ describe("keepers actors", () => {
 // verified 0 `word - word` margin artifacts and byte-identical to the P27.1
 // browser probe re-extraction. The pre-P26.3 goldens (fixed/, audit-*,
 // flow2/) carried 627 margin artifacts and did not exercise the fix.
-const GOLDEN = "../TomeShare-workspace/P25-keepers/flow4-keepers/flow.json";
+const GOLDEN = "../TomeShare-workspace/P25-keepers/flow5-keepers/flow.json";
 describe("keepers actors against the real flow", () => {
   const candidates = [process.env.KEEPERS_FLOW, GOLDEN].filter(
     (p): p is string => Boolean(p),

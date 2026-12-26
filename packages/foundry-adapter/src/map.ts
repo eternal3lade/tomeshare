@@ -959,6 +959,18 @@ export type ImportPlan = {
       | "duplicate_in_bundle"
       | "unsupported_kind";
   }[];
+  /**
+   * Documents this import will leave untouched (skipped) whose stored
+   * mapper stamp differs from the running MAPPER_VERSION. Without this
+   * signal a protected entry can keep a stale mapper version forever:
+   * "unchanged" already requires the current stamp, so only skips can
+   * strand one. P27.2 follow-up: surfaced in import reports.
+   */
+  stale: {
+    entryId: string;
+    reason: "ambiguous" | "local_edit" | "no_baseline";
+    liveMapperVersion: string | null;
+  }[];
 };
 
 /**
@@ -1033,7 +1045,7 @@ export function planImport(
     if (eid && byEntryId.has(eid)) ambiguous.add(eid);
     if (eid) byEntryId.set(eid, d);
   }
-  const plan: ImportPlan = { create: [], update: [], skip: [] };
+  const plan: ImportPlan = { create: [], update: [], skip: [], stale: [] };
   const seen = new Set<string>();
   for (const entry of bundle.entries) {
     if (seen.has(entry.id)) {
@@ -1075,17 +1087,28 @@ export function planImport(
       return;
     }
     const prior = prev.flags?.[FLAG_KEY];
-    if (ambiguous.has(entryId))
+    const noteStale = (reason: "ambiguous" | "local_edit" | "no_baseline") => {
+      if (prior?.mapperVersion !== MAPPER_VERSION)
+        plan.stale.push({
+          entryId,
+          reason,
+          liveMapperVersion: prior?.mapperVersion ?? null,
+        });
+    };
+    if (ambiguous.has(entryId)) {
+      noteStale("ambiguous");
       plan.skip.push({ entryId, reason: "ambiguous" });
-    else if (
+    } else if (
       !prior?.baselineHash ||
       !prior.contentHash ||
       !/^[a-f0-9]{64}$/.test(prior.contentHash)
-    )
+    ) {
+      noteStale("no_baseline");
       plan.skip.push({ entryId, reason: "no_baseline" });
-    else if (prior.baselineHash !== prev.liveHash)
+    } else if (prior.baselineHash !== prev.liveHash) {
+      noteStale("local_edit");
       plan.skip.push({ entryId, reason: "local_edit" });
-    else if (
+    } else if (
       prior.contentHash === contentHash &&
       prior.mapperVersion === MAPPER_VERSION
     )
