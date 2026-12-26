@@ -23,6 +23,10 @@ it("boots import and gameplay without loading the optional wizard", async () => 
     );
     expect(events).not.toContain("getHeaderControlsActorSheetV2");
     expect(fetch).not.toHaveBeenCalled();
+    const membership = globalThis.TomeShare?.membership;
+    expect(membership?.message()).toContain("guided Creator");
+    expect(membership?.linked()).toBe(false);
+    expect(membership?.canManage()).toBe(false);
   } finally {
     vi.doUnmock("../apps/foundry-module/src/creator.js");
     vi.unstubAllGlobals();

@@ -1,4 +1,6 @@
 import { BOOKS, SERIES } from "./books.js";
+import { membership as membershipApi } from "./membership.js";
+import { showMembership } from "./membership-ui.js";
 import { privateOwnership } from "./references.js";
 import { streamImport } from "./stream.js";
 import { localInput, openInput } from "./input.js";
@@ -106,8 +108,14 @@ if (typeof globalThis.Hooks?.once === "function")
   globalThis.Hooks.once("init", ensureSettings);
 if (globalThis.game?.settings) ensureSettings();
 
+globalThis.TomeShare = {
+  ...(globalThis.TomeShare ?? {}),
+  membership: membershipApi,
+  membershipMessage: () => membershipApi.message(),
+};
 Hooks.on("ready", () => {
   if (!game.user.isGM) return;
+  membershipApi.initialize();
   globalThis.__tomeshareImport = runImport; // debug/test entry point
   globalThis.__tomeshareProgress = importWithProgress;
   globalThis.__tomeshareLibrary = readLibrarySafe;
@@ -131,10 +139,7 @@ function openHelp() {
   );
 }
 function membership() {
-  info(
-    "Membership",
-    `<section class="ts-membership"><p>Import, library and shared gameplay tools are free. No account is needed.</p><p>${escapeHtml(globalThis.TomeShare?.membershipMessage?.() ?? "The guided Creator is not included in this build.")}</p><p>Membership sign-in is not available yet.</p></section>`,
-  );
+  showMembership(membershipApi);
 }
 function worldSettings() {
   new Dialog({

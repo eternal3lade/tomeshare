@@ -5,6 +5,14 @@
 > to Keepers extraction, sheet fidelity, and import-staleness work; they do **not** mean
 > roadmap P25/P26/P27. Consult `ROADMAP.md` for phase status and acceptance gates.
 
+## Roadmap P28 — Patreon Worker implementation (local, December 26, 2026)
+
+Option B is implemented as a self-hosted Cloudflare Worker and Durable Object. Patreon returns OAuth authorization URL, token exchange and v2 identity-to-tier validation. The Worker binds one random public table ID to one verified Patreon identity and returns signed local receipts; browser admin and poll tokens are generated independently and are not stored in world settings. The module stores its world ID in a hidden world setting and its management token in browser-local storage, so only the original browser can unlink or refresh. `/check` revalidates at most hourly, confirmed expired clears the credential, and a transport failure preserves the prior verification time for seven days. The GM dialog uses a visible Patreon link for popup blockers, polls the bounded sign-in session for at most 120 seconds, requires explicit confirmation before binding, and exposes unlink as a separate confirmation.
+
+Builds now have three distinct modes: normal development remains fully unlocked; `build:free` emits the free distribution bundle; `build:release` emits the paid distribution bundle. Free and release bundle the production reader, which never contains `status: development`. `build:free` and `build:release` are gated by `tests/module-build.test.ts`.
+
+Implementation gates: 807 tests / 80 files, `tsc`, ESLint and Prettier pass. The Worker suite covers token exchange, tier validation, Durable-object storage, replay/race behavior, CORS, rate limits and expiry. Client and UI suites cover the browser boundary, popup fallback, polling, refresh, failed unlink, player behavior, and offline preservation. No deployment, live Patreon account, or live Foundry acceptance has occurred yet. Follow [`docs/DEPLOYMENT.md`](DEPLOYMENT.md) to build the three distributions, deploy the Worker, set the Worker URL from the GM dialog, and complete the live subscription checklist. Until that live evidence is recorded, P28 remains live-acceptance pending.
+
 ## Roadmap P27 — Access UI (December 26, 2026)
 
 Both sheet launch controls and the public workspace opener share a click-time guard. Membership reports the same decision. Test-only snapshots cover free, active, expired, offline grace, unavailable and development access; explicit expiry wins over recent verification. The normal build is private and unlocked, the free build omits the wizard. No live OAuth or billing yet. Option B is selected for P28, not blocked by Foundry.

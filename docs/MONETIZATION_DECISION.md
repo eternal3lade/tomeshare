@@ -36,6 +36,10 @@ Foundry's classic path issues an OBS authorization key; DTRPG auto-issues conten
 - Only transport outages after verified membership allow offline use for strictly less than seven days. Never refresh the timestamp on failure. Confirmed expiry or unlink cancels grace immediately for new launches. Do not interrupt an open session.
 - Budget for Patreon platform fees as well as processing and payout fees; check the actual creator plan. Measure writes per login and refresh before projecting Cloudflare costs. See support.patreon.com/hc/en-us/articles/11111747095181 and developers.cloudflare.com/kv/platform/limits/.
 
+## Implementation status (December 26, 2026)
+
+The repository implements the Option B boundary: Cloudflare Worker plus Durable Object, server-side Patreon secrets and identity-tier checks, one-time signed sign-in state, explicit GM binding confirmation, separate browser admin credentials, hidden world table ID, bounded polling, refresh, unlink and strictly less than seven days offline after a successful verification. Confirmed expiry or unlink ends grace immediately. Distribution builds use the production reader only. These claims are supported by local unit/integration tests, not by live deployment. Before sales, deploy the Worker with the secrets documented in `PROJECT_STATUS.md`, connect a real Patreon campaign, complete a live GM/player/renewal/expiry/offline test, and keep P29 packaging acceptance separate.
+
 ## Source anchors
 
 Publisher Handbook: foundryvtt.com/article/publisher-handbook/ · External premium mechanics: /article/premium-content-external/ · Content key FAQ: /article/faq-content-keys/ · Marketplace exit case: dunderdagar.substack.com/p/dunderdagar-is-leaving-the-foundry · Plutonium flow: installed module, `js/Bundle.js` (obfuscated) · Cloudflare limits: developers.cloudflare.com/workers/platform/limits/

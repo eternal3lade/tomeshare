@@ -1,0 +1,54 @@
+{
+  // P28 membership verification Worker (Option B: Patreon handles billing;
+  // this Worker only verifies table membership). Use wrangler secret put for
+  // PATREON_CLIENT_SECRET and WORKER_SIGNING_SECRET. See README.md.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tomeshare-membership",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "observability": {
+    "enabled": false,
+  },
+  "vars": {
+    // Strict, exact-origin configuration. The Worker answers 503 (fail closed)
+    // when WORKER_ORIGIN is missing/unparseable or an ALLOWED_ORIGINS entry is
+    // not a valid http(s) origin. ALLOWED_ORIGINS is comma-separated; the
+    // Worker origin itself is always allowed (same-origin).
+    "WORKER_ORIGIN": "",
+    "ALLOWED_ORIGINS": "",
+    // Non-secret Patreon OAuth configuration. PATREON_CLIENT_SECRET must be
+    // provided via `wrangler secret put` — never stored here.
+    "PATREON_CLIENT_ID": "",
+    "PATREON_CAMPAIGN_ID": "",
+    "PATREON_TIER_IDS": "",
+  },
+  // One Durable Object per table id; state lives in the DO's SQLite storage
+  // only. Nothing is logged that could contain tokens or secrets, and log
+  // shipping stays off so request data is never persisted off-box.
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TABLE",
+        "class_name": "Table",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Table"],
+    },
+  ],
+  // Coarse edge limit on the unauthenticated /start entry point; /poll,
+  // /check and /unlink are already gated by per-table secrets.
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER",
+      "namespace_id": "2801",
+      "simple": {
+        "limit": 30,
+        "period": 60,
+      },
+    },
+  ],
+}

@@ -1,7 +1,14 @@
 /**
- * Build the Foundry module: bundle main.js + the adapter package into dist/.
- * Output (dist/) is what gets copied to Data/modules/tomeshare-import —
- * never committed (module.json + src are).
+ * Build the Foundry module.
+ *
+ * `node build.mjs`             development Creator build → dist/
+ * `node build.mjs --release`   paid distribution build → build/release/
+ * `node build.mjs --free`      free distribution build → build/free/
+ *
+ * Output is what gets copied to Data/modules/tomeshare-import — never
+ * committed (module.json + src are). Distribution builds alias
+ * table-membership.js to the production reader, so the development-only
+ * reader is never present in a shipped bundle.
  */
 import { build } from "esbuild";
 import { cpSync, mkdirSync, rmSync } from "node:fs";
@@ -11,10 +18,29 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = here;
 const free = process.argv.includes("--free");
-const dist = free ? join(root, "build", "free") : join(root, "dist");
+const paidRelease = process.argv.includes("--release");
+if (free && paidRelease)
+  throw new Error("--free and --release are mutually exclusive");
+const release = free || paidRelease;
+const dist = free
+  ? join(root, "build", "free")
+  : release
+    ? join(root, "build", "release")
+    : join(root, "dist");
+const productionReader = join(root, "src", "table-membership.production.js");
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
+
+const distributionReader = {
+  name: "distribution-reader",
+  setup(buildOptions) {
+    if (!release) return;
+    buildOptions.onResolve({ filter: /^\.\/table-membership\.js$/ }, () => ({
+      path: productionReader,
+    }));
+  },
+};
 
 const options = {
   bundle: true,
@@ -22,9 +48,15 @@ const options = {
   platform: "browser",
   target: "chrome120",
   minify: false,
-  sourcemap: "linked",
+  sourcemap: release ? false : "linked",
   outdir: dist,
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    __TOMESHARE_DEVELOPMENT__: String(!release),
+  },
+  // Distribution readers are selected at build time. A release bundle never
+  // contains the development reader or its development membership status.
+  plugins: [distributionReader],
 };
 await build({
   ...options,
