@@ -25,6 +25,6 @@ it("offers a local PDF before touching any server directory, then previews witho
   expect(dialogs[0].content).toContain("Core Rulebook");
   expect(dialogs[0].content).toContain('type="file"');
   expect(dialogs[0].content).toContain('accept=".pdf,application/pdf"');
-  // GM dialog is PDF-only; the bundles flow stays a CLI/console path.
+  // The standalone PDF picker stays separate from the workspace Bundles tab.
   expect(dialogs[0].buttons.import).toBeUndefined();
 });

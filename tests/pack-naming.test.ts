@@ -338,7 +338,10 @@ it("labels packs with the book short name, never the importer name", async () =>
   );
   // Unregistered books keep their own title (series prefix stripped).
   expect(
-    packLabelFor("The Lord of the Rings Roleplaying Goblins of the Misty Mountains", "Actor"),
+    packLabelFor(
+      "The Lord of the Rings Roleplaying Goblins of the Misty Mountains",
+      "Actor",
+    ),
   ).toBe("Goblins of the Misty Mountains - Adversaries");
   expect(packLabelFor("Synthetic", "Item")).toBe("Synthetic");
 });

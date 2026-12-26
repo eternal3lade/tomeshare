@@ -6,7 +6,7 @@ The two ZIPs contain software only. Neither includes a book, edition profile dat
 
 1. Compare each ZIP against the trusted `SHA256SUMS` before extracting. On PowerShell use `Get-FileHash *.zip -Algorithm SHA256`; in Git Bash use `sha256sum -c SHA256SUMS`. Stop on a mismatch.
 2. For Foundry VTT 14 with dnd5e 6.x, stop the server. Extract the module ZIP into the user data `Data/modules/` directory. Check for `Data/modules/tomeshare-import/module.json` directly, not a second nested directory. Keep the browser PDF files beside the shipped code in their original paths.
-3. Restart Foundry, enable TomeShare Import under Manage Modules in a disposable dnd5e world, then as GM open Settings → TomeShare Import. Select your local PDF or use the bundle workflow below. Preview before writing, choose a fresh destination for the first test, then repeat the preview after restarting. Expect no new documents on identical replay. Do not use a production world for RC testing.
+3. Restart Foundry, enable TomeShare under Manage Modules in a disposable dnd5e world, then as GM open Settings → TomeShare. Import opens first. Use Bundles for server files, Library for imported books, and Settings for the default book, Help and Membership. Select your local PDF or use the bundle workflow below. Preview before writing, choose a fresh destination for the first test, then repeat the preview after restarting. Expect no new documents on identical replay. Do not use a production world for RC testing.
 
 ## Optional offline CLI (Windows x64)
 

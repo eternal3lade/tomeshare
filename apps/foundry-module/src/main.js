@@ -141,8 +141,8 @@ function openHelp() {
 function membership() {
   showMembership(membershipApi);
 }
-function worldSettings() {
-  new Dialog({
+function settingsPanel() {
+  return {
     title: "TomeShare — World settings",
     content: `<label>Default book for PDF imports<select name="defaultBook">${bookOptions()}</select></label><p>Sets the initial selection for all GMs in this world. Existing records and visibility are unchanged.</p>`,
     buttons: {
@@ -153,61 +153,32 @@ function worldSettings() {
           if (game.user.isGM && BOOKS.some((b) => b.id === id))
             try {
               await game.settings.set("tomeshare-import", "defaultBook", id);
+              notify("Default book saved for future imports.", "info");
             } catch {
               notify("Could not save the default book.", "error");
             }
         },
       },
-      cancel: { label: "Cancel" },
+      help: { label: "Help", callback: openHelp },
+      membership: { label: "Membership", callback: membership },
     },
-  }).render(true);
+  };
 }
-async function showLibrary() {
-  if (!game.user?.isGM) return;
-  let content;
-  try {
-    content = libraryPanel(await readLibrarySafe());
-  } catch {
-    notify("Could not read the TomeShare library.", "error");
-    return;
-  }
-  new Dialog(
-    {
-      title: "TomeShare — Library",
-      content,
-      buttons: {
-        import: { label: "Import", callback: openDialog },
-        settings: { label: "World settings", callback: worldSettings },
-        help: { label: "Help", callback: openHelp },
-        membership: { label: "Membership", callback: membership },
-        close: { label: "Close" },
-      },
-    },
-    { width: 760 },
-  ).render(true);
+
+async function libraryView() {
+  return { content: libraryPanel(await readLibrarySafe()), buttons: {} };
 }
 function mountImporter(root) {
   if (!game.user?.isGM) return;
   const mount = root?.querySelector("section.settings");
-  if (!mount) return;
-  if (!mount.querySelector(".tomeshare-import")) {
-    const btn = document.createElement("button");
-    btn.className = "tomeshare-import";
-    btn.type = "button";
-    btn.style.margin = "0.5em 0 0 0";
-    btn.innerHTML = '<i class="fas fa-file-import"></i> TomeShare Import';
-    btn.addEventListener("click", openDialog);
-    mount.appendChild(btn);
-  }
-  if (!mount.querySelector(".tomeshare-library")) {
-    const dash = document.createElement("button");
-    dash.type = "button";
-    dash.className = "tomeshare-library";
-    dash.style.marginLeft = ".5em";
-    dash.innerHTML = '<i class="fas fa-book"></i> TomeShare Library';
-    dash.addEventListener("click", showLibrary);
-    mount.appendChild(dash);
-  }
+  if (!mount || mount.querySelector(".tomeshare")) return;
+  const btn = document.createElement("button");
+  btn.className = "tomeshare";
+  btn.type = "button";
+  btn.style.margin = "0.5em 0 0 0";
+  btn.innerHTML = '<i class="fas fa-book"></i> TomeShare';
+  btn.addEventListener("click", openWorkspace);
+  mount.appendChild(btn);
 }
 
 import { bundleLabel, bundleListing, selectDefaultBundle } from "./bundles.js";
@@ -241,30 +212,29 @@ async function remember(file, destination) {
   }
 }
 
-export function openDialog() {
-  if (!game.user?.isGM) return;
-  new Dialog(
-    {
-      title: "TomeShare — Import a book",
-      content: `<form>
+function pdfPanel() {
+  return {
+    title: "TomeShare — Import a book",
+    content: `<form>
   <label><strong>1 · Choose a supported book</strong>
   <select name="book" style="width:100%;margin:6px 0 14px">${bookOptions()}</select></label>
   <label><strong>2 · Browse this computer</strong>
   <input type="file" name="pdf" accept=".pdf,application/pdf" style="display:block;width:100%;margin:8px 0"></label>
   <p>The PDF stays on this computer. Review the results before sending any extracted records to your world.</p>
   <details><summary>Destination (optional)</summary><input type="text" name="pack" placeholder="Automatic by book · use the same ID for upgrades"></details></form>`,
-      buttons: {
-        preview: {
-          label: "Import PDF",
-          icon: '<i class="fas fa-file-import"></i>',
-          callback: previewPdf,
-        },
-        close: { label: "Cancel" },
+    buttons: {
+      preview: {
+        label: "Import PDF",
+        icon: '<i class="fas fa-file-import"></i>',
+        callback: previewPdf,
       },
-      default: "preview",
+      close: { label: "Cancel" },
     },
-    { width: 480 },
-  ).render(true);
+    default: "preview",
+  };
+}
+export function openDialog() {
+  if (game.user?.isGM) new Dialog(pdfPanel(), { width: 480 }).render(true);
 }
 
 let reading = false;
@@ -273,7 +243,8 @@ async function previewPdf(html) {
   const pdf = html.find('[name="pdf"]')[0]?.files?.[0];
   if (!pdf) {
     notify("Choose a local PDF first.", "warn");
-    return openDialog();
+    if (!html[0]?.dataset?.tsPanel) return openDialog();
+    return;
   }
   const book = html.find('[name="book"]').val();
   const packId = html.find('[name="pack"]').val().trim();
@@ -331,7 +302,7 @@ function showPreview(r, confirm) {
     default: "close",
   }).render(true);
 }
-export function openBundles() {
+function bundlePanel() {
   return bundleListing()
     .then(async (bundles) => {
       const last = await lastUsed();
@@ -343,8 +314,8 @@ export function openBundles() {
                 `<option value="${escapeHtml(b.path).replaceAll('"', "&quot;")}"${b.path === selected ? " selected" : ""}>${escapeHtml(bundleLabel(b))}</option>`,
             )
             .join("")
-        : `<option value="">(no bundles found in ${BUNDLE_DIR})</option>`;
-      new Dialog({
+        : `<option value="">(no bundles found in ${escapeHtml(BUNDLE_DIR)})</option>`;
+      return {
         title: "TomeShare Import",
         content: `
         <form>
@@ -354,7 +325,7 @@ export function openBundles() {
           </div>
           <div class="form-group">
             <label>Target world compendium</label>
-            <input type="text" name="pack" placeholder="derived from bundle id" value="${escapeHtml(last.destination)}"/>
+            <input type="text" name="pack" placeholder="derived from bundle id" value="${escapeHtml(last.destination).replaceAll('"', "&quot;")}"/>
           </div>
         </form>`,
         buttons: {
@@ -407,7 +378,7 @@ export function openBundles() {
           },
         },
         default: "preview",
-      }).render(true);
+      };
     })
     .catch(async (e) => {
       console.error("TomeShare bundle listing failed", e);
@@ -418,13 +389,120 @@ export function openBundles() {
         } catch {
           /* best effort */
         }
-        return notify(
+        notify(
           "TomeShare: no server bundles available. Use Import PDF instead.",
           "warn",
         );
-      }
-      notify(`TomeShare: could not list bundles (${e.message})`, "error");
+      } else
+        notify(`TomeShare: could not list bundles (${e.message})`, "error");
+      return null;
     });
+}
+
+export async function openBundles() {
+  const data = await bundlePanel();
+  if (data) new Dialog(data).render(true);
+}
+
+export const workspacePanels = {
+  import: pdfPanel,
+  bundles: bundlePanel,
+  library: libraryView,
+  settings: settingsPanel,
+};
+function openWorkspace() {
+  if (!game.user?.isGM) return;
+  const names = {
+    import: "Import",
+    bundles: "Bundles",
+    library: "Library",
+    settings: "Settings",
+  };
+  const keys = Object.keys(names);
+  const content = `<nav aria-label="TomeShare" style="display:flex;gap:6px;margin-bottom:1em">${keys.map((key) => `<button type="button" data-ts-tab="${key}">${names[key]}</button>`).join("")}</nav>
+ ${keys.map((key) => `<section data-ts-panel="${key}" hidden></section>`).join("")}`;
+  const dialog = new Dialog(
+    {
+      title: "TomeShare",
+      content,
+      buttons: { close: { label: "Close" } },
+      render(html) {
+        const root = html[0];
+        const tabs = root.querySelectorAll("[data-ts-tab]");
+        function resize() {
+          dialog.setPosition({ height: "auto" });
+        }
+        async function activate(key) {
+          for (const tab of tabs) {
+            const selected = tab.dataset.tsTab === key;
+            tab.setAttribute("aria-pressed", String(selected));
+            tab.style.borderBottom = selected
+              ? "3px solid var(--color-border-highlight, #ad935d)"
+              : "";
+          }
+          for (const node of root.querySelectorAll("[data-ts-panel]"))
+            node.hidden = node.dataset.tsPanel !== key;
+          // Keep each form mounted so switching tabs preserves the local file and destinations.
+          const panel = html.find(`[data-ts-panel="${key}"]`);
+          const node = panel[0];
+          resize();
+          if (
+            node.dataset.loading ||
+            (node.childElementCount && key !== "library")
+          )
+            return;
+          node.dataset.loading = "true";
+          node.textContent = "Loading…";
+          try {
+            const data = await workspacePanels[key]();
+            if (!data) {
+              node.textContent =
+                "Bundles unavailable. Reopen this tab to retry, or use Import for a local PDF.";
+              return;
+            }
+            node.innerHTML = data.content;
+            const actions = document.createElement("div");
+            actions.style.cssText = "display:flex;gap:6px;margin:12px 0";
+            for (const [id, action] of Object.entries(data.buttons)) {
+              if (id === "close") continue;
+              const button = document.createElement("button");
+              button.type = "button";
+              button.textContent = action.label;
+              button.addEventListener("click", async () => {
+                if (!game.user?.isGM || button.disabled) return;
+                button.disabled = true;
+                try {
+                  await action.callback(panel);
+                } catch {
+                  notify("TomeShare action failed.", "error");
+                } finally {
+                  button.disabled = false;
+                }
+              });
+              actions.append(button);
+            }
+            node.append(actions);
+            node
+              .querySelector("form")
+              ?.addEventListener("submit", (e) => e.preventDefault());
+            node.querySelector("details")?.addEventListener("toggle", resize);
+          } catch {
+            node.textContent = `Could not load ${names[key]}. Select the tab to retry.`;
+          } finally {
+            delete node.dataset.loading;
+            if (node.isConnected && !node.hidden) resize();
+          }
+        }
+        // Re-rendering regenerates the dialog content HTML, so old tab listeners are
+        // discarded with the old nodes; re-registering here is correct, not a leak.
+        for (const tab of tabs)
+          tab.addEventListener("click", () => activate(tab.dataset.tsTab));
+        void activate("import");
+      },
+    },
+    { width: 760 },
+  );
+  dialog.render(true);
 }
 
 // Keep the meter outside the sidebar: Foundry can redraw settings during pack creation.

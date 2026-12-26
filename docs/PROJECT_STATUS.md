@@ -5,7 +5,15 @@
 > to Keepers extraction, sheet fidelity, and import-staleness work; they do **not** mean
 > roadmap P25/P26/P27. Consult `ROADMAP.md` for phase status and acceptance gates.
 
-## Roadmap P28 — Patreon Worker implementation (local, December 26, 2026)
+## Roadmap P30 — Single TomeShare button (local, 0.3.0-rc.12)
+
+Settings → TomeShare opens Import, Bundles, Library and Settings. The GM-only workspace retains form entries across tabs and reads the library on demand. Tested in Edge with Foundry 14.371 Dialog and simulated world data; the development GM seat was occupied, so in-world acceptance remains open.
+
+Independent review passed with no blocking issues or security concerns. All four non-blocking suggestions were addressed: the Bundles failure message no longer says to select the tab the user already has open, the empty-directory notice HTML-escapes the bundle path, the tab-handler re-registration is documented as correct behavior, and the old two-control duplicate-mount case is carried over as a legacy-control upgrade test. Re-verified: 806/806 tests, lint, formatting, build.
+
+## Roadmap P28 — Paused: integration incomplete
+
+The [three open integration TODOs](ROADMAP.md) block first-time sign-in. The component checks below do not establish an end-to-end login.
 
 Option B is implemented as a self-hosted Cloudflare Worker and Durable Object. Patreon returns OAuth authorization URL, token exchange and v2 identity-to-tier validation. The Worker binds one random public table ID to one verified Patreon identity and returns signed local receipts; browser admin and poll tokens are generated independently and are not stored in world settings. The module stores its world ID in a hidden world setting and its management token in browser-local storage, so only the original browser can unlink or refresh. `/check` revalidates at most hourly, confirmed expired clears the credential, and a transport failure preserves the prior verification time for seven days. The GM dialog uses a visible Patreon link for popup blockers, polls the bounded sign-in session for at most 120 seconds, requires explicit confirmation before binding, and exposes unlink as a separate confirmation.
 

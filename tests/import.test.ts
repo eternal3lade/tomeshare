@@ -130,6 +130,7 @@ async function settingsFixture() {
   vi.stubGlobal("ui", {});
   const createElement = () => ({
     className: "",
+    innerHTML: "",
     style: {},
     click: async () => {},
     addEventListener(event: string, handler: () => Promise<void>) {
@@ -161,57 +162,80 @@ async function settingsFixture() {
     );
   return { buttons, user, render, packs };
 }
-it.each(["tomeshare-import", "tomeshare-library"])(
-  "restores missing %s without duplicating GM controls after ready",
-  async (missing) => {
-    const { buttons, user, render } = await settingsFixture();
-    render();
-    render();
-    expect(buttons.map((b) => b.className)).toEqual([
-      "tomeshare-import",
-      "tomeshare-library",
-    ]);
-    buttons.splice(
-      buttons.findIndex((b) => b.className === missing),
-      1,
-    );
-    const survivor = buttons[0];
-    render();
-    render();
-    expect(buttons.map((b) => b.className).sort()).toEqual([
-      "tomeshare-import",
-      "tomeshare-library",
-    ]);
-    expect(buttons).toContain(survivor);
-    buttons.length = 0;
-    user.isGM = false;
-    render();
-    expect(buttons).toHaveLength(0);
-  },
-);
-it("only reports an empty library after a successful library scan", async () => {
+it("mounts one GM-only TomeShare control and restores it after redraw", async () => {
+  const { buttons, render, user } = await settingsFixture();
+  render();
+  render();
+  expect(buttons.map((b) => b.className)).toEqual(["tomeshare"]);
+  expect(buttons[0].innerHTML).toMatch(/> TomeShare$/);
+  buttons.length = 0;
+  render();
+  expect(buttons).toHaveLength(1);
+  // Upgrade path carried from the old two-control case: legacy controls left in
+  // redrawn settings markup must not suppress or duplicate the single control.
+  buttons.length = 0;
+  const legacy = (className: string) => ({
+    className,
+    innerHTML: "",
+    style: {},
+    click: async () => {},
+    addEventListener() {},
+  });
+  buttons.push(legacy("tomeshare-import"), legacy("tomeshare-library"));
+  render();
+  expect(buttons.map((b) => b.className)).toEqual([
+    "tomeshare-import",
+    "tomeshare-library",
+    "tomeshare",
+  ]);
+  // A further redraw with the control already mounted adds nothing.
+  const mounted = buttons.length;
+  render();
+  expect(buttons).toHaveLength(mounted);
+  buttons.length = 0;
+  user.isGM = false;
+  render();
+  expect(buttons).toHaveLength(0);
+});
+it("opens PDF first and only reads bundles and library on demand", async () => {
   const { buttons, render, packs } = await settingsFixture();
-  const dialogs: string[] = [];
+  const browse = vi.fn(async () => ({ files: [] }));
+  vi.stubGlobal("FilePicker", { browse });
+  const dialogs: { title: string; content: string }[] = [];
   vi.stubGlobal(
     "Dialog",
     class {
-      constructor({ content }: { content: string }) {
-        dialogs.push(content);
+      constructor(data: (typeof dialogs)[number]) {
+        dialogs.push(data);
       }
       render() {}
     },
   );
   render();
-  const library = buttons.find((b) => b.className === "tomeshare-library")!;
-  await library.click();
-  expect(dialogs[0]).toContain("No imported books found");
+  await buttons[0].click();
+  expect(dialogs).toHaveLength(1);
+  expect(dialogs[0].title).toBe("TomeShare");
+  for (const name of ["Import", "Bundles", "Library", "Settings"])
+    expect(dialogs[0].content).toContain(name);
+  expect(browse).not.toHaveBeenCalled();
+  const { workspacePanels } =
+    await import("../apps/foundry-module/src/main.js");
+  expect(workspacePanels.import().content).toContain('name="pdf"');
+  expect((await workspacePanels.library()).content).toContain(
+    "No imported books found",
+  );
   packs.push({
     collection: "world.bad",
     getIndex: vi.fn().mockRejectedValue(new Error("unreadable")),
   });
-  await library.click();
-  expect(dialogs[1]).toContain("Could not read: world.bad");
-  expect(dialogs[1]).not.toContain("No imported books found");
+  const partial = await workspacePanels.library();
+  expect(partial.content).toContain("Could not read: world.bad");
+  expect(partial.content).not.toContain("No imported books found");
+  expect((await workspacePanels.bundles())?.content).toContain(
+    "no bundles found",
+  );
+  expect(browse).toHaveBeenCalledTimes(1);
+  expect(workspacePanels.settings().content).toContain('name="defaultBook"');
 });
 it("writes a heroic culture to its journal and its race companion to the item pack", async () => {
   const data = { ...bundle, entries: [culture] };
