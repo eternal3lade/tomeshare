@@ -59,6 +59,23 @@ function libraryPanel({ books, failed }) {
 }
 import { registerStyles, stylesStep } from "./creator-styles.js";
 registerStyles();
+// v14 validates flag scopes against a backend-computed list (core, world,
+// system id, active package ids). Our data has used the `tomeshare` scope
+// since v12, which never matched the module id; wrap the client getter once
+// so getFlag/setFlag accept it. The wrapped result is appended per call, so
+// double-registration (hot reload) cannot duplicate the scope.
+function registerFlagScope() {
+  const proto = globalThis.ClientDatabase?.prototype;
+  const original = proto?.getFlagScopes;
+  if (typeof original !== "function") return;
+  if (String(original).includes("tomeshareFlagScope")) return;
+  function getFlagScopes() {
+    const scopes = original.call(this); // tomeshareFlagScope
+    return scopes.includes("tomeshare") ? scopes : [...scopes, "tomeshare"];
+  }
+  proto.getFlagScopes = getFlagScopes;
+}
+registerFlagScope();
 Hooks.on("updateActor", (actor) => stylesStep(actor));
 // Native level changes may update embedded items only, with no sheet open.
 Hooks.on("dnd5e.advancementManagerComplete", ({ actor }) => {
