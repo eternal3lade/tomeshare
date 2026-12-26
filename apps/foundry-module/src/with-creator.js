@@ -1,7 +1,12 @@
 // Development composition: the free entry point never imports the wizard.
 import "./main.js";
-import { applyChoice, catalog, registerCreator } from "./creator.js";
-import { openCreatorWorkspace } from "./creator-workspace.js";
+import { applyChoice, catalog, guide, registerCreator } from "./creator.js";
+import { isEntitled } from "./creator-access.js";
 
 registerCreator();
-globalThis.TomeShare = { openCreatorWorkspace, applyChoice, catalog };
+globalThis.TomeShare = {
+  openCreatorWorkspace: (actor) => guide(actor),
+  membershipMessage: () => isEntitled(game.user).message,
+  applyChoice,
+  catalog,
+};

@@ -5,6 +5,10 @@
 > to Keepers extraction, sheet fidelity, and import-staleness work; they do **not** mean
 > roadmap P25/P26/P27. Consult `ROADMAP.md` for phase status and acceptance gates.
 
+## Roadmap P27 — Access UI (December 26, 2026)
+
+Both sheet launch controls and the public workspace opener share a click-time guard. Membership reports the same decision. Test-only snapshots cover free, active, expired, offline grace, unavailable and development access; explicit expiry wins over recent verification. The normal build is private and unlocked, the free build omits the wizard. No live OAuth or billing yet. Option B is selected for P28, not blocked by Foundry.
+
 ## Roadmap P23, P21 and P26 — dev-world acceptance (December 25, 2026)
 
 Foundry 14.371 / dnd5e 6.1.2, `tomeshare-dev`. Evidence outside the repository: `TomeShare-workspace/P23/live26/`.

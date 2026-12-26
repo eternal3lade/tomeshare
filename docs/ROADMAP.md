@@ -23,7 +23,7 @@
 
 ## Phase 2 — Character Creator and public beta (P21–P29)
 
-Only the guided wizard is planned for $3 USD/month. Target one GM membership per table, no player accounts. Import, library, manual creation, native advancement, existing characters and gameplay stay free. No uploads or network dependency for extraction. Patreon setup steps 1–4 reported complete; awaiting Foundry's reply. Keep development unlocked.
+Only the guided wizard is planned for $3 USD/month. Target one GM membership per table, no player accounts. Import, library, manual creation, native advancement, existing characters and gameplay stay free. No uploads or network dependency for extraction. Patreon setup steps 1–4 reported complete; Option B selected: self-hosted Patreon OAuth, independent of Foundry billing. Keep development unlocked.
 
 - **P21 — Separate free core and wizard.** Build and boot without wizard sources; preserve saved flags, importer, shared enrichers, advancement details and standalone automation. Verify normal development still registers both sheet entry points. No reimport or membership service.
 - **P22 — Cohesive wizard.** Persistent steps and live summary; source labels, search, nested details, required picks, backtracking, save/resume and final review. Stage choices where native advancement allows; prove changing or resuming a choice never duplicates grants.
@@ -32,7 +32,7 @@ Only the guided wizard is planned for $3 USD/month. Target one GM membership per
 - **P25 — Multi-book.** Merge compatible sources, identify duplicates and revisions, filter by book, honor prerequisites and GM restrictions; handle missing dependencies and newly imported books without wizard rewrites.
 - **P26 — Free onboarding and settings.** Import, library, world settings, help and membership navigation. Show local book metadata, counts, packs, visibility, updates and reimport recommendations.
 - **P27 — Access UI.** One guard for both launch controls. Simulate free, active, expired, offline grace, unavailable and unlocked development states in tests only. No production overrides. No startup ads.
-- **P28 — Authentication (blocked).** Decision point recorded in [MONETIZATION_DECISION.md](MONETIZATION_DECISION.md): choose between Foundry Premium Content (native Patreon tier integration — awaiting Matt's fee answer), a self-hosted Patreon OAuth Worker (Plutonium-style, $0 infra at expected scale), or one-time keys (implies repricing). All backends sit behind one `isEntitled(user)` adapter; that seam is required regardless. Decide after Foundry confirms fees, installed-copy expiry, offline and table sharing. Prefer native integration if suitable; otherwise design separate opt-in verification. Test activation, renewal, unlink and expiry. Never interrupt play or invalidate actors.
+- **P28 — Authentication (Option B selected).** Implement [self-hosted Patreon OAuth](MONETIZATION_DECISION.md) via a Cloudflare Worker behind `isEntitled(user)`. Test GM binding, players, renewal, unlink, expiry and outages. Never interrupt play or invalidate actors. No dependency on Foundry's reply.
 - **P29 — Packaging and public beta.** Verify clean installs, upgrades, free-only and member distributions, cancellation and real member activation before opening sales. Publish install, support and privacy guidance.
 
 Additional systems and adventure imports remain future work. Cloud sync and AI extraction are out of scope. See [project status](PROJECT_STATUS.md) for execution evidence.

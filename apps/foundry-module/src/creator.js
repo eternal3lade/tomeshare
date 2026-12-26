@@ -1,4 +1,5 @@
 import { classify, version, elvenCulture, isElfLord } from "./creator-books.js";
+import { isEntitled } from "./creator-access.js";
 import { openCreatorWorkspace } from "./creator-workspace.js";
 import { reconcileSkills } from "./creator-skills.js";
 const stages = [
@@ -368,7 +369,14 @@ function escape(value) {
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 }
-async function guide(actor) {
+export async function guide(actor, sheet) {
+  requireOwner(actor);
+  if (sheet && (sheet.actor !== actor || sheet.isEditable === false)) return;
+  const access = isEntitled(game.user);
+  if (!access.allowed) {
+    ui.notifications.warn(access.message);
+    return;
+  }
   return openCreatorWorkspace(actor);
 }
 function mountCreator(sheet, element) {
@@ -390,7 +398,9 @@ function mountCreator(sheet, element) {
   button.textContent = "Character Creator";
   button.addEventListener("click", (event) => {
     event.stopPropagation();
-    guide(actor).catch((e) => ui.notifications.error(escape(e.message)));
+    return guide(actor, sheet).catch((e) =>
+      ui.notifications.error(escape(e.message)),
+    );
   });
   header.insertBefore(
     button,
@@ -411,7 +421,9 @@ export function registerCreator() {
       label: "Character Creator",
       icon: "fa-solid fa-book-open",
       onClick: () =>
-        guide(actor).catch((e) => ui.notifications.error(escape(e.message))),
+        guide(actor, sheet).catch((e) =>
+          ui.notifications.error(escape(e.message)),
+        ),
     });
   });
   Hooks.on("renderCharacterActorSheet", mountCreator);

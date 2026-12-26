@@ -133,7 +133,7 @@ function openHelp() {
 function membership() {
   info(
     "Membership",
-    `<section class="ts-membership"><p>Import, library and shared gameplay tools are free. No account is needed.</p><p>${globalThis.TomeShare?.openCreatorWorkspace ? "The guided Creator is enabled in this development build. Open it from a character sheet." : "The guided Creator is not included in this build."}</p><p>Membership sign-in is not available yet.</p></section>`,
+    `<section class="ts-membership"><p>Import, library and shared gameplay tools are free. No account is needed.</p><p>${escapeHtml(globalThis.TomeShare?.membershipMessage?.() ?? "The guided Creator is not included in this build.")}</p><p>Membership sign-in is not available yet.</p></section>`,
   );
 }
 function worldSettings() {
