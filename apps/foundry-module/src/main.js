@@ -61,11 +61,31 @@ import { registerStyles, stylesStep } from "./creator-styles.js";
 registerStyles();
 // v14 validates flag scopes against a backend-computed list (core, world,
 // system id, active package ids). Our data has used the `tomeshare` scope
-// since v12, which never matched the module id; wrap the client getter once
-// so getFlag/setFlag accept it. The wrapped result is appended per call, so
-// double-registration (hot reload) cannot duplicate the scope.
+// since v12, which never matched the module id; wrap the client backend's
+// scope getter once so getFlag/setFlag accept it. v14 exposes no global
+// `ClientDatabase` — the class is foundry.data.ClientDatabaseBackend and the
+// active backend is its instance. The scope list is cached in a private
+// field after the first call, so the wrap must attach to the class that
+// OWNS getFlagScopes (walk past subclasses that only inherit it). The
+// wrapper appends per call, so double-registration cannot duplicate it.
 function registerFlagScope() {
-  const proto = globalThis.ClientDatabase?.prototype;
+  const candidates = [
+    globalThis.ClientDatabase,
+    globalThis.ClientDatabaseBackend,
+    globalThis.game?.data?.constructor,
+    globalThis.foundry?.data?.ClientDatabaseBackend,
+  ];
+  let proto;
+  for (const c of candidates) {
+    if (typeof c !== "function") continue;
+    let owner = c;
+    while (owner && !owner.prototype?.hasOwnProperty?.("getFlagScopes"))
+      owner = Object.getPrototypeOf(owner);
+    if (owner?.prototype) {
+      proto = owner.prototype;
+      break;
+    }
+  }
   const original = proto?.getFlagScopes;
   if (typeof original !== "function") return;
   if (String(original).includes("tomeshareFlagScope")) return;
