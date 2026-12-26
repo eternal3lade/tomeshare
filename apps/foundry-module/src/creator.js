@@ -187,7 +187,7 @@ export async function applyChoice(actor, row) {
     const doc = await checkedSource(actor, row);
     const [current] = classify([{ ...row, requires: [] }], elvenCulture(actor));
     if (current.blocked || current.patron)
-      throw Error(current.blocked || "Select patrons in Identity.");
+      throw Error(current.blocked || "Patron entries are applied at Finish.");
     const data = doc.toObject();
     reconcileSkills(data);
     delete data._id;
@@ -216,6 +216,28 @@ export async function applyChoice(actor, row) {
   } finally {
     busy.delete(actor);
   }
+}
+
+// Finish grants the selected patron's printed entry (the Fellowship Bonus
+// Advantage) exactly once (user decision 2026-12-26). Patron rows never go
+// through applyChoice — they are blocked there by design — so this is the
+// dedicated path: the same compendium-source copy a feature choice makes,
+// minus reconciliation/advancement (patron entries carry prose only).
+export async function applyPatronGrant(actor, row) {
+  requireOwner(actor);
+  const doc = await checkedSource(actor, row);
+  validate(game.packs.get(row.collection), doc, row);
+  if (duplicate(actor, row)) return false; // already on the sheet
+  const data = doc.toObject();
+  delete data._id;
+  delete data.folder;
+  delete data.ownership;
+  delete data.sort;
+  data._stats = { compendiumSource: doc.uuid };
+  data.flags.dnd5e = { ...data.flags.dnd5e, sourceId: doc.uuid };
+  requireOwner(actor);
+  const created = await actor.createEmbeddedDocuments("Item", [data]);
+  return created.length > 0;
 }
 
 // Only the adapter's closed feature pools may introduce other documents.

@@ -1,5 +1,5 @@
 // P22.2 — persistent guided Character Creator workspace (premium feature).
-import { applyChoice, catalog } from "./creator.js";
+import { applyChoice, applyPatronGrant, catalog } from "./creator.js";
 import { backgroundRows } from "./creator-background.js";
 import { patrons, isElfLord } from "./creator-books.js";
 import { featureRows } from "./creator-features.js";
@@ -1012,6 +1012,9 @@ function workspaceClass() {
           await applyGear(actor, s.rows, context, s.gearSel);
         // A patron picked at the Patron step is written through the same
         // validator identity fields use; untouched drafts leave the flag as is.
+        // The patron's printed entry is granted once at this moment, never at
+        // selection time (user decision: grant at Finish).
+        if (s.selected.patron) await applyPatronGrant(actor, s.selected.patron);
         const identity = { ...s.identity };
         if (s.selected.patron) identity.patron = s.selected.patron.uuid;
         const patch = identityPatch(actor, identity, patrons(s.rows ?? []));

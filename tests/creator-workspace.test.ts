@@ -19,6 +19,7 @@ const ids = {
   cls: "class00000000000",
   bg: "backg00000000000",
   feat: "feat000000000000",
+  patron: "patron0000000000",
   sword: "sword00000000000",
   torch: "torch00000000000",
 };
@@ -187,6 +188,7 @@ export function setup(
       creatorBackground: { cultureId: "folk" },
     }),
     packDoc("feat", ids.feat, "Leadership", "lead"),
+    packDoc("feat", ids.patron, "Celeborn and Galadriel", "p:59"),
     packDoc("weapon", ids.sword, "Sword", "w1"),
     packDoc("equipment", ids.torch, "Torch", "t1"),
   ];
@@ -927,7 +929,12 @@ describe("creator workspace", () => {
     expect(
       (t.actor as unknown as { flags: { tomeshare: { patron: string } } }).flags
         .tomeshare.patron,
-    ).toBe(uuidOf("patron0000000000"));
+    ).toBe(uuidOf(ids.patron));
+    // Finish grants the patron's printed entry exactly once (user decision).
+    const granted = (
+      t.actor as unknown as { items: { name: string }[] }
+    ).items.filter((i) => i.name === "Celeborn and Galadriel");
+    expect(granted.length).toBe(1);
     expect(t.app().closed).toBe(true);
   });
 });
