@@ -1,5 +1,9 @@
 # Decision Log
 
+## Creator · 2026-12-27 · Advancement and choice handling
+
+Keep native advancement validation and completion hooks. Scope required trait choices to Creator managers, and only request automatic application for features with deterministic outcomes. Stage feature picks by source until forward navigation. Extract Core patrons in the browser using the existing profile, not by scanning journals or hardcoding names.
+
 ## DL-015 · 2026-12-22 · Accepted — P21 offline composition
 
 `main.js` is the free root. `with-creator.js` adds the unlocked wizard for development. Keep `creator-review`, `creator-details` and `creator-styles` shared for native advancement and gameplay; compile background, feature and gear metadata in `enrich-*`. No flag, mapper, manifest or identity migration. The two builds are alternatives, not two installable modules. Do not distribute the default development build as free-only. Defer authorization and distribution choice to P28.

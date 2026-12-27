@@ -1,5 +1,13 @@
+import {
+  reconcileLanguages,
+  collectLanguageKeys,
+  normalizeLanguage,
+} from "./lotr-compat.js";
+import { nativeLotrActive } from "./lotr-mode.js";
 import { classify, version, elvenCulture, isElfLord } from "./creator-books.js";
 import { isEntitled } from "./creator-access.js";
+import { guardCreatorAdvancement } from "./creator-advancement-guard.js";
+import { creatorItemManager } from "./creator-feature-advance.js";
 import { openCreatorWorkspace } from "./creator-workspace.js";
 import { reconcileSkills } from "./creator-skills.js";
 const stages = [
@@ -166,7 +174,15 @@ export function mergedCustomLanguages(current, names) {
   return [...list, ...add].join(", ");
 }
 async function applyLanguages(actor, data) {
-  const names = printedLanguages(data);
+  let names = printedLanguages(data);
+  if (names.length && nativeLotrActive()) {
+    const known = collectLanguageKeys();
+    const learned = actor.system?.traits?.languages?.value;
+    names = names.filter((name) => {
+      const path = known[normalizeLanguage(name)];
+      return !path || !learned?.has?.(path.split(":").at(-1));
+    });
+  }
   if (!names.length) return;
   const next = mergedCustomLanguages(
     actor.system?.traits?.languages?.custom,
@@ -200,7 +216,7 @@ export async function applyChoice(actor, row) {
     const [current] = classify([{ ...row, requires: [] }], elvenCulture(actor));
     if (current.blocked || current.patron)
       throw Error(current.blocked || "Patron entries are applied at Finish.");
-    const data = doc.toObject();
+    const data = reconcileLanguages(doc.toObject());
     reconcileSkills(data);
     delete data._id;
     delete data.folder;
@@ -335,7 +351,7 @@ async function advance(actor, pack, row, data, doc) {
   const allowed = await permitted(pack, doc, row, data);
   recheck(actor, pack, allowed);
   if (duplicate(actor, row)) throw Error("Already added.");
-  const manager = Manager.forNewItem(actor, data);
+  const manager = creatorItemManager(Manager, actor, data);
   if (!manager.steps.length) return null;
   const before = JSON.stringify(actor.toObject?.());
   // The system's pre-completion hook is synchronous. Check its actual write set,
@@ -355,6 +371,9 @@ async function advance(actor, pack, row, data, doc) {
         }),
       ]);
     }
+    watch("dnd5e.preAdvancementManagerRender", () =>
+      guardCreatorAdvancement(manager),
+    );
     watch(
       "dnd5e.preAdvancementManagerComplete",
       (_changes, creates, _updates, deletes) => {

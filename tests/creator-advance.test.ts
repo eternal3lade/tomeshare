@@ -61,7 +61,16 @@ it.each([
   });
   const forNewItem = vi.fn((_actor: object, data: object) => ({
     steps: [{}],
+    step: {
+      flow: { advancement: { type: "Trait" }, submit: vi.fn() },
+    },
     render() {
+      const submit = this.step.flow.submit;
+      const pre = hooks.get("dnd5e.preAdvancementManagerRender")!;
+      pre({ step: this.step });
+      expect(this.step.flow.submit).toBe(submit);
+      pre(this);
+      expect(this.step.flow.submit).not.toBe(submit);
       const grant = {
         ...feat.toObject(),
         flags: {

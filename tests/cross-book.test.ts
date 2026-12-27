@@ -34,10 +34,19 @@ it.runIf(["core-regression", "flow2"].every((dir) => existsSync(path(dir))))(
         undefined,
         profile,
       );
-      return bundle.entries as { id: string; kind: string; name: string }[];
+      return bundle.entries as {
+        id: string;
+        kind: string;
+        name: string;
+        tags?: string[];
+      }[];
     }
     const core = await replay("core-regression", "core");
     const keepers = await replay("flow2", "keepers-elven-rings");
+    const patrons = (entries: typeof core) =>
+      entries.filter((e) => e.kind === "feature" && e.tags?.includes("patron"));
+    expect(patrons(core)).toHaveLength(6);
+    expect(patrons(keepers)).toHaveLength(1);
     const key = (e: (typeof core)[number]) =>
       e.kind + ":" + e.name.trim().toLowerCase();
     const names = new Set(core.map(key));

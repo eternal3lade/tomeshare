@@ -17,6 +17,7 @@ import {
   extractCommonVirtues,
   extractCrafts,
   extractHeroicCultures,
+  extractPatronEntries,
   extractReferenceJournals,
   extractReferenceTables,
   LOTR_VIRTUE_SECTIONS,
@@ -68,6 +69,7 @@ export async function extractPdf(file, onProgress = () => {}, bookId = "core") {
         {},
       ),
       ...backgroundEntries(flow, fingerprint, o),
+      ...extractPatronEntries(flow, o),
     ];
     const { ids, collisions } = assignIds(
       fingerprint,

@@ -72,6 +72,7 @@ export function serializeDraft(state, scope) {
     selected,
     scores,
     ...(state.scoresApplied === true && { scoresApplied: true }),
+    featurePicks: [...(state.featurePicks ?? [])],
     gearSel: stringsOnly(state.gearSel),
     identity: stringsOnly(state.identity),
   };
@@ -112,6 +113,18 @@ export function restoreDraft(raw, { scope, rows }) {
     selected,
     scores,
     scoresApplied: raw.scoresApplied === true,
+    featurePicks: Array.isArray(raw.featurePicks)
+      ? [
+          ...new Set(
+            raw.featurePicks.filter((id) =>
+              rows?.some(
+                (r) =>
+                  r.uuid === id && r.type === "feat" && !r.patron && !r.blocked,
+              ),
+            ),
+          ),
+        ]
+      : [],
     gearSel: dropped.length ? {} : stringsOnly(raw.gearSel),
     identity: stringsOnly(raw.identity),
     dropped: [...new Set(dropped)],

@@ -19,7 +19,11 @@ function reserved(doc) {
   return refs.map((ref) => ref.uuid ?? ref);
 }
 
-export async function featureRows(rows, { calling, culture, background } = {}) {
+export async function featureRows(
+  rows,
+  { calling, culture, background } = {},
+  groups,
+) {
   const allowed = new Set();
   const native = new Set([calling, culture, background].flatMap(reserved));
   for (const [doc, type] of [
@@ -59,7 +63,11 @@ export async function featureRows(rows, { calling, culture, background } = {}) {
           (item.type === "feat" && key(item.name) === key(r.name)),
       );
     });
-    if (!taken) for (const row of options) allowed.add(row);
+    if (!taken)
+      for (const row of options) {
+        allowed.add(row);
+        groups?.set(row.uuid, type);
+      }
   }
   const seen = new Set();
   return rows.filter((row) => {

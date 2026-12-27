@@ -135,6 +135,8 @@ function workspaceClass() {
           scores: null,
           committed: false,
           feats: [],
+          featurePicks: [],
+          featureGroups: new Map(),
           gearSel: {},
           gearSummary: "",
           identity: {},
@@ -155,6 +157,7 @@ function workspaceClass() {
             restored = true;
             state.step = draft.step;
             state.selected = draft.selected;
+            state.featurePicks = draft.featurePicks;
             state.scores = draft.scores;
             state.scoresApplied = draft.scoresApplied;
             state.gearSel = draft.gearSel;
@@ -218,6 +221,8 @@ function workspaceClass() {
       const app = new CreatorWorkspaceApp(actor);
       apps.set(actor, app);
       if (state.committed) await app.#refreshFeatures();
+      if (!state.committed) state.featurePicks = [];
+      if (state.featurePicks.length) state.step = "features";
       await app.render(true);
       return app;
     }
@@ -377,7 +382,8 @@ function workspaceClass() {
         s.step === "review"
           ? ""
           : `<button type="button" data-action="saveExit">Save &amp; Exit</button>`;
-      const optionalSkip = s.step === "identity" || s.step === "patron";
+      const optionalSkip =
+        s.step === "identity" || (s.step === "patron" && !s.selected.patron);
       return `<footer style="position:sticky;bottom:0;background:#151c1e;border-top:1px solid #39423f;padding:10px 18px;display:flex;gap:10px;grid-column:1/-1">${s.error ? `<p class="error grow">${esc(s.error)}</p>` : '<span class="grow"></span>'}${saveExit}${back ? `<button type="button" data-action="step" data-value="${back[0]}">Back</button>` : ""}${optionalSkip ? `<button type="button" data-action="skipIdentity">Skip for now</button>` : ""}${primary}</footer>`;
     }
 
@@ -475,7 +481,7 @@ function workspaceClass() {
         .join(" · ");
     }
 
-    #browse(step, type, hint, provided, opts = {}) {
+    #browse(step, type, hint, provided) {
       const s = this.state;
       const label = steps.find((x) => x[0] === step)[1];
       // Applied choices are locked: the Creator never re-specces the sheet.
@@ -502,24 +508,27 @@ function workspaceClass() {
                 (!isElfLord(row) &&
                   ["class", "race", "background"].includes(row.type)))),
         );
-      const rows = provided
-        ? opts.taken
-          ? provided.filter((r) => !taken(r))
-          : provided
-        : s.rows.filter((r) => r.type === type && !r.blocked && !taken(r));
+      const rows =
+        provided ??
+        s.rows.filter((r) => r.type === type && !r.blocked && !taken(r));
       const filter = this.#bookFilter(rows);
       const cards = rows
         .map((r) => {
           const dkey = `${step}:${r.uuid}`;
-          const src = this.#cardLabel(r);
-          if (step !== "patron") {
-            const picked = s.selected[step]?.uuid === r.uuid;
-            const name = esc(r.name);
-            return `<article class="card compact${picked ? " picked" : ""}" data-card="${step}" data-name="${name}" data-book="${filter.value(r)}">
+          const feature = step === "features";
+          const group = feature
+            ? s.featureGroups.get(r.uuid) === "class"
+              ? "Calling"
+              : "Culture"
+            : "";
+          const src = [group, this.#cardLabel(r)].filter(Boolean).join(" · ");
+          const picked = feature
+            ? s.featurePicks.includes(r.uuid)
+            : s.selected[step]?.uuid === r.uuid;
+          const name = esc(r.name);
+          return `<article class="card compact${picked ? " picked" : ""}" data-card="${step}" data-name="${name}" data-book="${filter.value(r)}">
               <details data-doc="${esc(dkey)}"${s.openDocs.has(dkey) ? " open" : ""}><summary data-action="reviewDoc"><i class="fa-solid fa-book-open" aria-hidden="true" title="Read entry"></i><b>${name}</b>${src ? `<small>${esc(src)}</small>` : ""}</summary><div class="doc-body">${s.docs[dkey] ?? '<p class="hint">Loading…</p>'}</div></details>
-              <button type="button" class="pick" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}" aria-pressed="${picked}" aria-label="${picked ? "Unselect" : "Select"} ${name}">${picked ? "✓" : "×"}</button></article>`;
-          }
-          return `<article class="card${s.selected[step]?.uuid === r.uuid ? " picked" : ""}" data-card="${step}" data-name="${esc(r.name)}" data-book="${filter.value(r)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}">${s.selected[step]?.uuid === r.uuid ? "Selected" : "Choose"}</button></header><details data-doc="${esc(dkey)}"${opts.openDocs || s.openDocs.has(dkey) ? " open" : ""}><summary data-action="reviewDoc">${opts.openDocs ? "The entry, as printed" : "Full entry"}</summary><div class="doc-body">${s.docs[dkey] ?? '<p class="hint">Loading…</p>'}</div></details></article>`;
+              <button type="button" class="pick" data-action="${feature ? "addFeat" : "select"}" data-step="${step}" data-uuid="${esc(r.uuid)}" aria-pressed="${picked}" aria-label="${picked ? "Unselect" : "Select"} ${name}">${picked ? "✓" : "×"}</button></article>`;
         })
         .join("");
       return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p>${esc(hint)}</p>${filter.control}<input type="search" placeholder="Filter…" aria-label="Filter ${esc(step)}"><div data-focus="${step}"></div>${cards || `<p class="hint">No imported ${type} options are available. Ask your GM to share the Items compendium.</p>`}</div>`;
@@ -537,40 +546,18 @@ function workspaceClass() {
       s.bgRows = doc ? await backgroundRows(s.rows, doc) : [];
     }
 
-    // The Patron step lists every patron-flagged entry across every shared
-    // book, with the printed description open on the card so the bonuses
-    // (fellowship bonus, favoured callings) are visible without a click.
     #patron() {
       const s = this.state;
-      if (s.patronDocs === undefined) {
-        this.#preparePatrons().then(() => this.render());
-        return `<div>${this.#caps("patron", " (optional)")}<h1>Patron</h1><p class="hint">Loading patron entries…</p></div>`;
-      }
+
       const list = patrons(s.rows ?? []);
       if (!list.length)
         return `<div>${this.#caps("patron", " (optional)")}<h1>Patron</h1><p>A Patron is a great figure who may aid your Company when you undertake a Meet Patron fellowship activity. None are available from the shared books yet.</p><p class="hint">Nothing is needed here — continue when ready.</p></div>`;
       return this.#browse(
         "patron",
         "feat",
-        "Optional. A Patron aids the Company through the Meet Patron fellowship activity. The entry below shows what each one offers; choosing records the link on your sheet.",
+        "Optional. Open a book to read a patron’s benefits. Your choice is added at Finish.",
         list,
-        { openDocs: true, taken: true },
       );
-    }
-
-    async #preparePatrons() {
-      const s = this.state;
-      for (const r of patrons(s.rows ?? [])) {
-        const key = `patron:${r.uuid}`;
-        if (s.docs[key]) continue;
-        try {
-          const doc = await game.packs.get(r.collection)?.getDocument(r.id);
-          if (doc) s.docs[key] = await reviewHtml(doc);
-        } catch {
-          // A patron that fails to load still lists; its slot keeps the hint.
-        }
-      }
-      s.patronDocs = true;
     }
 
     // Rows carry the machine bundleId for matching; the UI shows the human
@@ -608,12 +595,14 @@ function workspaceClass() {
         return `<div>${this.#caps("features")}<h1>Features</h1><p>Your ability scores, culture, calling, and background are ready to be written to the sheet, in that order. Applying them opens any remaining advancement prompts once each.</p>${this.#planList()}<button type="button" class="primary" data-action="commit"><i class="fa-solid fa-feather"></i> Apply to sheet</button></div>`;
       if (!s.featuresLoaded)
         return `<div>${this.#caps("features")}<h1>Features</h1><p class="error">Could not load feature choices. Reopen the Creator to retry.</p></div>`;
-      const filter = this.#bookFilter(s.feats);
-      const rows = s.feats.map((r) => {
-        const src = this.#cardLabel(r);
-        return `<article class="card" data-card="features" data-name="${esc(r.name)}" data-book="${filter.value(r)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="addFeat" data-uuid="${esc(r.uuid)}">Add to sheet</button></header></article>`;
-      });
-      return `<div>${this.#caps("features")}<h1>Features</h1><p>Only outstanding starting choices are shown. Each is added directly to the sheet.</p>${filter.control}<input type="search" placeholder="Filter…" aria-label="Filter features">${rows.join("") || '<p class="hint">No additional level-one feature choices remain.</p>'}</div>`;
+      if (!s.feats.length)
+        return `<div>${this.#caps("features")}<h1>Features</h1><p class="hint">No additional level-one feature choices remain.</p></div>`;
+      return this.#browse(
+        "features",
+        "feat",
+        "Select one per available group. You can change your picks until you continue.",
+        s.feats,
+      );
     }
 
     #planList() {
@@ -697,6 +686,21 @@ function workspaceClass() {
       const s = this.state;
       s.error = "";
       s.focus = "";
+      if (s.busy) return;
+      const dest =
+        target.dataset.action === "next"
+          ? STEP_IDS[STEP_IDS.indexOf(s.step) + 1]
+          : target.dataset.value;
+      if (
+        s.featurePicks.length &&
+        STEP_IDS.indexOf(dest) > STEP_IDS.indexOf("features")
+      ) {
+        if (!(await this.#applyFeatures())) {
+          s.step = "features";
+          await this.render();
+          return;
+        }
+      }
       if (target.dataset.action === "next") {
         // Required picks are validated before any forward move.
         if (!stepComplete(s.step, s)) {
@@ -787,7 +791,8 @@ function workspaceClass() {
       const row = s.rows.find((r) => r.uuid === target.dataset.uuid);
       if (!row) return;
       const clear = s.selected[step]?.uuid === row.uuid;
-      if (clear && !["culture", "calling", "background"].includes(step)) return;
+      if (!["culture", "calling", "background", "patron"].includes(step))
+        return;
       // Replacing an upstream choice needs confirmation when later choices
       // would be discarded by it.
       const lost = lostChoices(step, s);
@@ -795,10 +800,7 @@ function workspaceClass() {
       if (clear) delete s.selected[step];
       else s.selected = { ...s.selected, [step]: row };
       s.error = "";
-      if (step === "features") {
-        await this.#addFeat(row);
-        return;
-      }
+
       for (const { step: key } of lost) {
         delete s.selected[key];
         if (key === "equipment") {
@@ -865,7 +867,10 @@ function workspaceClass() {
       try {
         const doc =
           row && (await game.packs.get(row.collection)?.getDocument(row.id));
-        if (doc) html = s.docs[key] = await reviewHtml(doc);
+        if (doc)
+          html = s.docs[key] = await reviewHtml(doc, {
+            inline: /^(features|patron):/.test(key),
+          });
       } catch (error) {
         console.warn("TomeShare | Unable to load full entry", error);
       }
@@ -966,7 +971,24 @@ function workspaceClass() {
       const s = this.state;
       try {
         s.featuresLoaded = false;
-        s.feats = await featureRows(s.rows, this.#sourceDocs());
+        s.featureGroups.clear();
+        s.feats = await featureRows(
+          s.rows,
+          this.#sourceDocs(),
+          s.featureGroups,
+        );
+        const groups = new Set();
+        s.featurePicks = s.featurePicks.filter((uuid) => {
+          const group = s.featureGroups.get(uuid);
+          if (
+            !group ||
+            groups.has(group) ||
+            !s.feats.some((r) => r.uuid === uuid)
+          )
+            return false;
+          groups.add(group);
+          return true;
+        });
         s.featuresLoaded = true;
       } catch {
         s.feats = [];
@@ -995,23 +1017,47 @@ function workspaceClass() {
     }
 
     static async #onAddFeat(event, target) {
-      const row = this.state.rows.find((r) => r.uuid === target.dataset.uuid);
-      if (!row) return;
-      await this.#addFeat(row);
+      const s = this.state,
+        uuid = target.dataset.uuid,
+        group = s.featureGroups.get(uuid);
+      if (s.busy || !s.committed || !group) return;
+      const clear = s.featurePicks.includes(uuid);
+      s.featurePicks = s.featurePicks.filter(
+        (id) => s.featureGroups.get(id) !== group,
+      );
+      if (!clear) s.featurePicks.push(uuid);
+      s.error = "";
+      this.#save();
+      await this.render();
     }
-
-    async #addFeat(row) {
+    async #applyFeatures() {
       const s = this.state;
+      s.busy = true;
+      clearTimeout(this.#saveTimer);
       try {
-        if (await applyChoice(this.actor, row)) {
-          await stylesStep(this.actor);
+        await this.#refreshFeatures();
+        if (!s.featuresLoaded) throw Error("Could not verify feature choices.");
+        for (const uuid of [...s.featurePicks]) {
+          const row = s.feats.find((r) => r.uuid === uuid);
+          if (!row || !(await applyChoice(this.actor, row)))
+            throw Error(
+              "Feature not applied. Review your choices and try again.",
+            );
           await this.#refreshFeatures();
-          s.error = "";
+          await stylesStep(this.actor);
+          if (!s.featuresLoaded || s.featurePicks.includes(uuid))
+            throw Error(
+              "Could not verify the applied feature. Reopen the Creator.",
+            );
         }
+        return true;
       } catch (e) {
         s.error = e.message;
+        return false;
+      } finally {
+        s.busy = false;
+        this.#save();
       }
-      await this.render();
     }
 
     async #image(key) {

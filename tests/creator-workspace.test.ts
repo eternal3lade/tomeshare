@@ -559,6 +559,10 @@ describe("creator workspace", () => {
     ]);
     await t.step("features");
     expect(t.html()).toContain("Leadership");
+    expect(t.html()).toMatch(/<small>Calling( · |<)/);
+    expect(t.html()).toContain('data-doc="features:');
+    expect(t.html()).toContain("fa-book-open");
+    expect(t.html()).not.toContain("Add to sheet");
     const complete = /data-value="features"[^>]*><i class="ok">✓/;
     expect(t.html()).not.toMatch(complete);
     const actions = t.app().constructor.DEFAULT_OPTIONS.actions;
@@ -567,9 +571,20 @@ describe("creator workspace", () => {
       {},
       { dataset: { uuid: uuidOf(ids.feat) } },
     );
+    expect(t.html()).toContain('aria-pressed="true"');
+    expect(t.actor.items.some((i) => i.name === "Leadership")).toBe(false);
+    const toggle = () =>
+      actions.addFeat.call(
+        t.app(),
+        {},
+        { dataset: { uuid: uuidOf(ids.feat) } },
+      );
+    await toggle();
+    expect(t.html()).toContain('aria-pressed="false"');
+    await toggle();
+    await t.next();
     expect(t.actor.items.some((i) => i.name === "Leadership")).toBe(true);
     expect(t.html()).toMatch(complete);
-    await t.next(); // features → equipment (committed, allowed)
     for (let i = 0; i < 50 && !s.gearHtml; i++)
       await new Promise((r) => setTimeout(r, 0));
     expect(s.gearHtml).toContain('data-gear="group0"');
@@ -970,8 +985,9 @@ describe("creator workspace", () => {
       requires: [],
     });
     await t.step("patron");
-    for (let i = 0; i < 50 && !s.patronDocs; i++)
-      await new Promise((r) => setTimeout(r, 0));
+    expect(t.html()).toContain('data-doc="patron:');
+    expect(t.html()).toContain("fa-book-open");
+    expect(t.html()).not.toContain("The entry, as printed");
     await new Promise((r) => setTimeout(r, 0));
     expect(t.html()).toContain("Celeborn and Galadriel");
     expect(t.html()).toContain('data-action="select" data-step="patron"');
@@ -980,6 +996,11 @@ describe("creator workspace", () => {
     expect(t.html()).not.toContain('data-identity="patron"');
     await t.step("patron");
     await t.pick("patron", "patron0000000000");
+    expect(t.html()).toContain('aria-pressed="true"');
+    await t.pick("patron", ids.patron);
+    expect(s.selected.patron).toBeUndefined();
+    await t.pick("patron", ids.patron);
+    expect(t.html()).not.toContain(">Skip for now</button>");
     // The step tab must read done once a patron is selected, even though the
     // optional step was default-skipped (live acceptance found the inverse).
     expect(t.html()).toMatch(

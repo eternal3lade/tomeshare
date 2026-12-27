@@ -175,10 +175,10 @@ function advancements(nodes, review, add) {
 }
 
 /** Read-only review of an already validated imported Item. */
-export async function reviewHtml(doc) {
-  return renderReview(doc);
+export async function reviewHtml(doc, options) {
+  return renderReview(doc, options);
 }
-function renderReview(doc) {
+function renderReview(doc, { inline = false } = {}) {
   const data = doc.toObject?.() ?? doc;
   const system = data.system ?? {},
     flags = data.flags?.tomeshare ?? {},
@@ -236,10 +236,12 @@ function renderReview(doc) {
     );
   const description = publicHtml(system.description?.value);
   const body = description
-    ? disclosure(
-        data.name || "Description",
-        description + skillDetails(description),
-      )
+    ? inline
+      ? description + skillDetails(description)
+      : disclosure(
+          data.name || "Description",
+          description + skillDetails(description),
+        )
     : "";
   return `<section class="tomeshare-review" tabindex="0" style="max-height:55vh;overflow:auto;overflow-wrap:anywhere"><h2>${esc(data.name)}</h2><small>${esc(flags.source || system.source?.custom)}</small>${sections.join("")}${body}</section>`;
 }
