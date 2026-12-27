@@ -10,11 +10,11 @@ import {
 
 // Synthetic fixtures only (docs/AGENTS.md rule 2).
 describe("approved step order", () => {
-  it("orders abilities first, then culture before calling, gear and identity optional, review last", () => {
+  it("orders culture and calling before abilities, gear and identity optional, review last", () => {
     expect(STEP_IDS).toEqual([
-      "abilities",
       "culture",
       "calling",
+      "abilities",
       "background",
       "features",
       "equipment",
@@ -22,7 +22,7 @@ describe("approved step order", () => {
       "patron",
       "review",
     ]);
-    expect(steps[0]![1]).toBe("Ability Scores");
+    expect(steps[2]![1]).toBe("Ability Scores");
     expect(isOptionalStep("equipment")).toBe(true);
     expect(isOptionalStep("identity")).toBe(true);
     expect(isOptionalStep("patron")).toBe(true);
@@ -54,7 +54,7 @@ describe("required picks validation", () => {
       stepComplete("abilities", {
         selected: {},
         applied: new Set(),
-        scores: {},
+        scores: { method: "standard", values: [15, 14, 13, 12, 10, 8] },
       }),
     ).toBe(true);
     expect(stepComplete("features", { selected: {}, applied: new Set() })).toBe(

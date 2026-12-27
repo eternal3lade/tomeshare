@@ -130,11 +130,19 @@ export function initialScores(actor) {
   requireOwner(actor);
   return {
     method: "standard",
-    values: [...standard],
+    values: keys.map(() => null),
     pool: null,
   };
 }
 
+export function scoresComplete(state) {
+  try {
+    validateScores(state);
+    return true;
+  } catch {
+    return false;
+  }
+}
 export function scoreModel(actor, state) {
   requireOwner(actor);
   const methods = [
@@ -151,12 +159,16 @@ export function scoreModel(actor, state) {
     )
     .join("");
 
+  const values = state?.values ?? initialScores(actor).values;
+  const pool = activeMethod === "standard" ? standard : (state?.pool ?? []);
+  const remaining = [...pool];
+  for (const score of values) {
+    const index = remaining.indexOf(score);
+    if (index >= 0) remaining.splice(index, 1);
+  }
   let noteText = "";
-  if (activeMethod === "standard" || activeMethod === "roll") {
-    noteText = "Changing a score swaps it with its current ability.";
-    if (activeMethod === "roll") {
-      noteText = `<button type="button" data-score="roll">Roll again</button> 4d6, drop the lowest`;
-    }
+  if (activeMethod === "roll") {
+    noteText = `<button type="button" data-score="roll">Roll again</button> 4d6, drop the lowest`;
   } else if (activeMethod === "point") {
     const vals = state?.values || [8, 8, 8, 8, 8, 8];
     const spent = vals.reduce((acc, v) => acc + (cost[v - 8] ?? 0), 0);
@@ -174,27 +186,33 @@ export function scoreModel(actor, state) {
     "Wisdom",
     "Charisma",
   ];
-  const values =
-    state?.values ||
-    (activeMethod === "standard" ? [...standard] : [8, 8, 8, 8, 8, 8]);
+  if (pool.length) {
+    const assigned = [...values];
+    const chips = pool.map((v) => {
+      const i = assigned.indexOf(v);
+      if (i < 0) return `<span>${v}</span>`;
+      assigned.splice(i, 1);
+      return `<s>${v}</s>`;
+    });
+    noteText += `<div class="score-pool" aria-label="Available scores" aria-live="polite">${chips.join("")}</div>`;
+  }
 
   const rowsHtml = keys
     .map((k, i) => {
       const val = values[i];
       const mod = Math.floor((val - 10) / 2);
-      const signedMod = mod >= 0 ? `+${mod}` : `${mod}`;
+      const signedMod = val == null ? "—" : mod >= 0 ? `+${mod}` : `${mod}`;
 
       let controlHtml = "";
       if (activeMethod === "standard" || activeMethod === "roll") {
-        const pool =
-          activeMethod === "standard" ? standard : state?.pool || standard;
         const uniquePool = [...new Set(pool)].sort((a, b) => b - a);
         controlHtml =
           `<select aria-label="${names[i]}" data-score="assign" data-index="${i}">` +
+          `<option value="" ${val == null ? "selected" : ""}>—</option>` +
           uniquePool
             .map(
               (v) =>
-                `<option value="${v}" ${val === v ? "selected" : ""}>${v}</option>`,
+                `<option value="${v}" ${val === v ? "selected" : remaining.includes(v) ? "" : "disabled"}>${v}</option>`,
             )
             .join("") +
           `</select>`;
@@ -235,12 +253,7 @@ export function scoreModel(actor, state) {
 
   const html = `<div class="tabs">${tabsHtml}</div><div class="note">${noteText}</div>${rowsHtml}`;
 
-  let valid = true;
-  try {
-    validateScores(state ?? initialScores(actor));
-  } catch {
-    valid = false;
-  }
+  const valid = scoresComplete(state);
   return {
     html,
     valid,
@@ -255,12 +268,12 @@ export async function changeScores(actor, state, action, value) {
   if (action === "method") {
     nextState.method = value;
     if (value === "standard") {
-      nextState.values = [...standard];
+      nextState.values = keys.map(() => null);
       nextState.pool = null;
     } else if (value === "roll") {
       const rolled = await rollScores();
       nextState.pool = rolled;
-      nextState.values = [...rolled];
+      nextState.values = keys.map(() => null);
     } else if (value === "point") {
       nextState.values = [8, 8, 8, 8, 8, 8];
       nextState.pool = null;
@@ -271,17 +284,19 @@ export async function changeScores(actor, state, action, value) {
   } else if (action === "roll") {
     const rolled = await rollScores();
     nextState.pool = rolled;
-    nextState.values = [...rolled];
+    nextState.values = keys.map(() => null);
   } else if (action === "assign") {
     const { index, value: val } = value;
     const numVal = Number(val);
     const vals = [...(nextState.values || [...standard])];
     if (nextState.method === "standard" || nextState.method === "roll") {
-      const idx = vals.indexOf(numVal);
-      if (idx !== -1) {
-        vals[idx] = vals[index];
-      }
-      vals[index] = numVal;
+      const pool = nextState.method === "standard" ? standard : nextState.pool;
+      if (val === "") vals[index] = null;
+      else if (
+        vals.filter((v) => v === numVal).length <
+        pool.filter((v) => v === numVal).length
+      )
+        vals[index] = numVal;
     } else {
       vals[index] = numVal;
     }
@@ -311,8 +326,8 @@ function validateScores(state) {
     if (!sameMultiset(values, standard)) bad("standard array was altered");
   } else if (method === "roll") {
     if (
-      Array.isArray(pool) &&
-      pool.length === keys.length &&
+      !Array.isArray(pool) ||
+      pool.length !== keys.length ||
       !sameMultiset(values, pool)
     )
       bad("rolled values do not match the rolled scores");

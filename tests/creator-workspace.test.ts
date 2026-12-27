@@ -348,6 +348,10 @@ async function pickCore(t: ReturnType<typeof setup>) {
   await t.open();
   await t.pick("culture", ids.race);
   await t.pick("calling", ids.cls);
+  workspaceState(t.actor)!.scores = {
+    method: "standard",
+    values: [15, 14, 13, 12, 10, 8],
+  };
   await t.step("background");
   const s = workspaceState(t.actor)!;
   for (let i = 0; i < 50 && s.bgRows === undefined; i++)
@@ -378,18 +382,21 @@ describe("creator workspace", () => {
     await t.open();
     const nav = t.html();
     for (const [a, b] of [
-      ["Ability Scores", "Heroic Culture"],
+      ["Calling", "Ability Scores"],
       ["Heroic Culture", "Calling"],
-      ["Calling", "Background"],
+      ["Ability Scores", "Background"],
       ["Background", "Features"],
       ["Features", "Starting Equipment"],
       ["Starting Equipment", "Identity"],
       ["Identity", "Review"],
     ])
       expect(nav.indexOf(a)).toBeLessThan(nav.indexOf(b));
-    // Step 1 is ability picking with all four approved methods.
-    expect(nav).toContain("Point buy");
-    expect(nav).toContain("Manual");
+    expect(workspaceState(t.actor)!.step).toBe("culture");
+    await t.step("abilities");
+    expect(t.html()).toContain("Point buy");
+    expect(t.html()).toContain("Manual");
+    await t.next();
+    expect(workspaceState(t.actor)!.step).toBe("abilities");
     // Live summary mirrors the sheet.
     expect(nav).toContain("12 / 12");
     await t.step("culture");
@@ -400,10 +407,65 @@ describe("creator workspace", () => {
     expect(t.html()).toContain("Bardings");
   });
 
+  it("uses indexed book provenance when a player cannot read the title registry", async () => {
+    const t = setup();
+    t.game.settings.get = () => {
+      throw Error("unavailable");
+    };
+    Object.assign(t.docs[1].flags.tomeshare, {
+      provenance: { book: { title: "Core Rules" } },
+    });
+    t.docs.push(
+      packDoc("race", "other00000000000", "Other", "other:culture", {
+        bundleId: "cdcdcdcdcdcdcdcd",
+        provenance: { book: { title: "Elven Rings" } },
+      }),
+    );
+    await t.open();
+    expect(t.pack.getIndex).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fields: expect.arrayContaining([
+          "flags.tomeshare.provenance.book.title",
+        ]),
+      }),
+    );
+    expect(t.html()).toContain(">Core Rules</option>");
+    expect(t.html()).toContain(">Elven Rings</option>");
+    expect(t.html()).not.toMatch(/>Book \d/);
+  });
+  it.each([
+    ["culture", ids.race],
+    ["calling", ids.cls],
+    ["background", ids.bg],
+  ])(
+    "toggles compact %s picks independently of book disclosures",
+    async (step, id) => {
+      const t = setup();
+      const s = await pickCore(t);
+      await t.step(step);
+      expect(t.html()).toContain("fa-book-open");
+      expect(t.html()).not.toContain(">Full entry<");
+      expect(t.html()).toContain('aria-pressed="true"');
+      await t.pick(step, id);
+      expect(s.selected[step]).toBeUndefined();
+      if (step === "culture") expect(s.selected.background).toBeUndefined();
+      expect(t.html()).toContain('aria-pressed="false"');
+    },
+  );
+  it("checks Features when there are no selectable options", async () => {
+    const t = setup();
+    t.docs.splice(
+      t.docs.findIndex((d) => d.id === ids.feat),
+      1,
+    );
+    await pickCore(t);
+    await t.step("features");
+    expect(t.html()).toMatch(/data-value="features"[^>]*><i class="ok">✓/);
+  });
   it("blocks Continue until required picks exist", async () => {
     const t = setup();
     await t.open();
-    await t.next(); // abilities → culture (default scores satisfy step 1)
+
     const s = workspaceState(t.actor)!;
     expect(s.step).toBe("culture");
     await t.next();
@@ -461,6 +523,7 @@ describe("creator workspace", () => {
     // Applied choices are locked: scores and picks cannot be re-specced here.
     await t.step("abilities");
     expect(t.html()).toContain("cannot change");
+    expect(t.html()).not.toContain('data-score="assign"');
     await t.step("culture");
     expect(t.html()).toMatch(/already/i);
   });
@@ -496,6 +559,8 @@ describe("creator workspace", () => {
     ]);
     await t.step("features");
     expect(t.html()).toContain("Leadership");
+    const complete = /data-value="features"[^>]*><i class="ok">✓/;
+    expect(t.html()).not.toMatch(complete);
     const actions = t.app().constructor.DEFAULT_OPTIONS.actions;
     await actions.addFeat.call(
       t.app(),
@@ -503,6 +568,7 @@ describe("creator workspace", () => {
       { dataset: { uuid: uuidOf(ids.feat) } },
     );
     expect(t.actor.items.some((i) => i.name === "Leadership")).toBe(true);
+    expect(t.html()).toMatch(complete);
     await t.next(); // features → equipment (committed, allowed)
     for (let i = 0; i < 50 && !s.gearHtml; i++)
       await new Promise((r) => setTimeout(r, 0));

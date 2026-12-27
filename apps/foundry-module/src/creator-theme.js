@@ -80,7 +80,7 @@ export const theme = `
   background: linear-gradient(90deg, #473c27aa, #352f2444);
   border-color: #635336;
 }
-.ts22 nav i {
+.ts22 nav i, .ts22 button.pick {
   font: 14px Georgia;
   border: 1px solid #57615e;
   width: 29px;
@@ -92,7 +92,7 @@ export const theme = `
   font-style: normal;
 }
 .ts22 nav [aria-current="true"] i { border-color: var(--gold); }
-.ts22 nav .ok { color: var(--mint); border-color: #548a72; }
+.ts22 nav .ok, .ts22 button.pick[aria-pressed="true"] { color: var(--mint); border-color: #548a72; }
 .ts22 nav small { margin: 22px 12px 0; color: #aebbb8; }
 .ts22 main {
   grid-area: main;
@@ -109,6 +109,9 @@ export const theme = `
   padding: 16px;
   margin-top: 12px;
 }
+.ts22 .score-pool { display:grid; grid-template-columns:repeat(6,1fr); gap:6px; margin:10px 0; }
+.ts22 .score-pool > * { text-align:center; border:1px solid var(--edge); border-radius:5px; padding:6px 0; color:var(--gold); font-weight:bold; }
+.ts22 .score-pool s { opacity:.55; text-decoration:line-through; }
 .ts22 .card.picked { border-color: #679b7b; background: #1a302b; }
 .ts22 .card p { margin: 5px 0; }
 .ts22 .ability {
@@ -157,6 +160,14 @@ export const theme = `
 .ts22 summary { color: var(--gold); cursor: pointer; }
 .ts22 details p { margin-top: 8px; font-size: 14px; }
 .ts22 details details { margin: 9px 0 0 15px; padding-bottom: 0; }
+.ts22 .card.compact { position:relative; margin-top:5px; padding:5px 10px; }
+.ts22 .compact > details { border:0; padding:0; margin:0; }
+.ts22 .compact > details > summary { display:flex; gap:10px; align-items:center; min-height:31px; margin-right:39px; list-style:none; }
+.ts22 .compact > details > summary b { color:#eee9dc; }
+.ts22 .compact > details > summary small { margin-left:auto; text-align:right; color:#b6c2bc; max-width:48%; }
+.ts22 .compact > details[open] > summary i { color:var(--mint); }
+.ts22 .compact .doc-body { padding:6px 0; }
+.ts22 button.pick { position:absolute; top:6px; right:9px; padding:0; min-height:0; font-size:19px; color:#b8c1be; }
 .ts22 .choice { margin-left: auto; align-self: center; }
 .ts22 .pair { grid-template-columns: 1fr 1fr; gap: 0 16px; margin: 0; }
 .ts22 .pair label { min-width: 0; display: grid; gap: 5px; margin: 12px 0; }

@@ -33,21 +33,38 @@ function sameScope(a, b) {
   );
 }
 
+function copyScores(scores) {
+  if (
+    !plainObject(scores) ||
+    !Array.isArray(scores.values) ||
+    scores.values.length !== 6 ||
+    !scores.values.every((v) => v === null || Number.isSafeInteger(v))
+  )
+    return null;
+  const result = {
+    method: String(scores.method ?? "standard"),
+    values: [...scores.values],
+  };
+  if (result.method === "roll") {
+    // Earlier drafts stored all six assigned rolls but not the original pool.
+    const pool = scores.pool ?? scores.values;
+    if (
+      !Array.isArray(pool) ||
+      pool.length !== 6 ||
+      !pool.every((v) => Number.isInteger(v) && v >= 3 && v <= 18)
+    )
+      return null;
+    result.pool = [...pool];
+  }
+  return result;
+}
 export function serializeDraft(state, scope) {
   const selected = Object.fromEntries(
     Object.entries(state.selected ?? {})
       .filter(([step, row]) => STEP_IDS.includes(step) && row?.uuid)
       .map(([step, row]) => [step, row.uuid]),
   );
-  const scores =
-    plainObject(state.scores) &&
-    Array.isArray(state.scores.values) &&
-    state.scores.values.every((v) => Number.isSafeInteger(v))
-      ? {
-          method: String(state.scores.method ?? "standard"),
-          values: [...state.scores.values],
-        }
-      : null;
+  const scores = copyScores(state.scores);
   return {
     v: DRAFT_VERSION,
     scope,
@@ -89,15 +106,7 @@ export function restoreDraft(raw, { scope, rows }) {
   );
   if (firstMissing && STEP_IDS.indexOf(firstMissing) < STEP_IDS.indexOf(step))
     step = firstMissing;
-  const scores =
-    plainObject(raw.scores) &&
-    Array.isArray(raw.scores.values) &&
-    raw.scores.values.every((v) => Number.isSafeInteger(v))
-      ? {
-          method: String(raw.scores.method ?? "standard"),
-          values: [...raw.scores.values],
-        }
-      : null;
+  const scores = copyScores(raw.scores);
   return {
     step,
     selected,
@@ -167,6 +176,17 @@ async function awaitAdvancementClose(limitMs = 120000) {
 export async function persistDraft(actor, payload) {
   try {
     await awaitAdvancementClose();
+    // Foundry merges nested flags. Omitted picks would otherwise reappear on reload.
+    const previous = actor.flags?.tomeshare?.creatorDraft;
+    if (payload && previous) {
+      payload = { ...payload };
+      for (const group of ["selected", "gearSel"]) {
+        const cleared = Object.fromEntries(
+          Object.keys(stringsOnly(previous[group])).map((key) => [key, null]),
+        );
+        payload[group] = { ...cleared, ...payload[group] };
+      }
+    }
     await actor.update({ [DRAFT_PATH]: payload });
     return true;
   } catch {

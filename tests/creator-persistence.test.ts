@@ -40,6 +40,34 @@ const state = () => ({
 });
 
 describe("autosave payload", () => {
+  it("clears deselected keys even when Foundry merges nested flags", async () => {
+    const previous = serializeDraft(state(), scope);
+    const actor = {
+      flags: { tomeshare: { creatorDraft: previous } },
+      update: async (patch: Record<string, typeof previous>) => {
+        Object.assign(
+          previous.selected,
+          patch["flags.tomeshare.creatorDraft"].selected,
+        );
+      },
+    };
+    await persistDraft(
+      actor,
+      serializeDraft({ ...state(), selected: { calling: callingRow } }, scope),
+    );
+    expect(restoreDraft(previous, { scope, rows }).selected).toEqual({
+      calling: callingRow,
+    });
+  });
+  it("retains unassigned slots and duplicate rolls across reload", () => {
+    const scores = {
+      method: "roll",
+      values: [12, null, null, null, null, null],
+      pool: [12, 12, 13, 10, 9, 8],
+    };
+    const payload = serializeDraft({ ...state(), scores }, scope);
+    expect(restoreDraft(payload, { scope, rows }).scores).toEqual(scores);
+  });
   it("round-trips choices and never embeds a sheet snapshot", () => {
     const payload = serializeDraft(state(), scope);
     expect(payload).toMatchObject({

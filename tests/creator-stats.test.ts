@@ -252,14 +252,50 @@ it("implements P22 inline score methods (initialScores, scoreModel, changeScores
   const init = initialScores(actor);
   expect(init).toEqual({
     method: "standard",
-    values: [15, 14, 13, 12, 10, 8],
+    values: Array(6).fill(null),
     pool: null,
   });
 
   const model = scoreModel(actor, init);
   expect(model.html).toContain("Standard array");
-  expect(model.valid).toBe(true);
-  expect(model.values).toEqual([15, 14, 13, 12, 10, 8]);
+  expect(model.valid).toBe(false);
+  expect(model.html.match(/value="" selected/g)).toHaveLength(6);
+  expect(model.html).toContain('class="score-pool"');
+  const first = await changeScores(actor, init, "assign", {
+    index: 0,
+    value: "15",
+  });
+  expect(scoreModel(actor, first).html).toContain("<s>15</s>");
+  expect(
+    (await changeScores(actor, first, "assign", { index: 1, value: "15" }))
+      .values[1],
+  ).toBeNull();
+  expect(
+    await changeScores(actor, first, "assign", { index: 0, value: "" }),
+  ).toEqual(init);
+  vi.stubGlobal(
+    "Roll",
+    class {
+      async evaluate() {
+        return { total: 12 };
+      }
+    },
+  );
+  let rolled = await changeScores(actor, init, "method", "roll");
+  expect(rolled.values).toEqual(init.values);
+  for (let index = 0; index < 6; index++) {
+    rolled = await changeScores(actor, rolled, "assign", {
+      index,
+      value: "12",
+    });
+    expect(scoreModel(actor, rolled).html.match(/<s>12<\/s>/g)).toHaveLength(
+      index + 1,
+    );
+  }
+  expect(scoreModel(actor, rolled).valid).toBe(true);
+  expect((await changeScores(actor, rolled, "roll", null)).values).toEqual(
+    init.values,
+  );
   expect(model.locked).toBe(false);
 
   const pointState = await changeScores(actor, init, "method", "point");

@@ -45,7 +45,7 @@ export async function featureRows(rows, { calling, culture, background } = {}) {
     // Hidden or missing entries must not turn a closed choice into a smaller one.
     if (
       new Set(options.map((r) => r.entry)).size !== ids.size ||
-      options.some((r) => native.has(r.uuid))
+      options.some((r) => r.blocked || r.patron || native.has(r.uuid))
     )
       continue;
     const taken = values(items).some((item) => {

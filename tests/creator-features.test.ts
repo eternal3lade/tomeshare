@@ -8,6 +8,15 @@ it("never narrows a closed starting pool to the visible subset", async () => {
     rows.slice(2, 4),
   );
 });
+it("does not offer a closed choice with a blocked or patron-only entry", async () => {
+  const { rows, calling } = setup();
+  for (const excluded of [{ blocked: "Missing book" }, { patron: true }])
+    expect(
+      await featureRows([{ ...rows[0], ...excluded }, ...rows.slice(1)], {
+        calling,
+      }),
+    ).toEqual([]);
+});
 function setup() {
   const entries = [
     {

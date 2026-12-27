@@ -344,14 +344,19 @@ function workspaceClass() {
       const s = this.state;
       const buttons = steps
         .map(([id, label], i) => {
+          const featuresDone =
+            id === "features" &&
+            s.committed &&
+            s.featuresLoaded &&
+            s.feats.length === 0;
           const done =
             s.applied?.has(id) ||
-            (id === "abilities" && s.scoresApplied) ||
+            (id === "abilities" && stepComplete(id, s)) ||
             s.selected[id] ||
             (id === "equipment" && Object.keys(s.gearSel).length) ||
             (id === "identity" && Object.keys(s.identity).length) ||
             s.steps?.[id];
-          return `<button type="button" data-action="step" data-value="${id}" ${id === s.step ? 'aria-current="true"' : ""}>${done && id !== s.step ? '<i class="ok">✓</i>' : `<i>${i + 1}</i>`}<span>${esc(label)}</span>${id === "equipment" && isOptionalStep(id) ? '<small class="grow"></small><small>optional</small>' : ""}${id === "identity" && s.skipped.has(id) ? '<small class="grow"></small><small>skipped</small>' : ""}${id === "patron" && (s.selected.patron || s.skipped.has(id)) ? `<small class="grow"></small><small>${s.selected.patron ? "done" : "skipped"}</small>` : ""}</button>`;
+          return `<button type="button" data-action="step" data-value="${id}" ${id === s.step ? 'aria-current="true"' : ""}>${featuresDone || (done && id !== s.step) ? '<i class="ok">✓</i>' : `<i>${i + 1}</i>`}<span>${esc(label)}</span>${id === "equipment" && isOptionalStep(id) ? '<small class="grow"></small><small>optional</small>' : ""}${id === "identity" && s.skipped.has(id) ? '<small class="grow"></small><small>skipped</small>' : ""}${id === "patron" && (s.selected.patron || s.skipped.has(id)) ? `<small class="grow"></small><small>${s.selected.patron ? "done" : "skipped"}</small>` : ""}</button>`;
         })
         .join("");
       return `<nav><p class="caps">Character Creator</p>${buttons}<small class="grow"></small><small>Choices apply to ${esc(this.actor.name)} in this world. Nothing is deleted.</small></nav>`;
@@ -442,7 +447,7 @@ function workspaceClass() {
         if (!books.has(row.book))
           books.set(row.book, {
             value: books.size + 1,
-            title: this.#sourceLabel(row) || `Book ${books.size + 1}`,
+            title: this.#sourceLabel(row) || `Unknown source · ${row.name}`,
           });
       }
       const options = [...books.values()]
@@ -507,6 +512,13 @@ function workspaceClass() {
         .map((r) => {
           const dkey = `${step}:${r.uuid}`;
           const src = this.#cardLabel(r);
+          if (step !== "patron") {
+            const picked = s.selected[step]?.uuid === r.uuid;
+            const name = esc(r.name);
+            return `<article class="card compact${picked ? " picked" : ""}" data-card="${step}" data-name="${name}" data-book="${filter.value(r)}">
+              <details data-doc="${esc(dkey)}"${s.openDocs.has(dkey) ? " open" : ""}><summary data-action="reviewDoc"><i class="fa-solid fa-book-open" aria-hidden="true" title="Read entry"></i><b>${name}</b>${src ? `<small>${esc(src)}</small>` : ""}</summary><div class="doc-body">${s.docs[dkey] ?? '<p class="hint">Loading…</p>'}</div></details>
+              <button type="button" class="pick" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}" aria-pressed="${picked}" aria-label="${picked ? "Unselect" : "Select"} ${name}">${picked ? "✓" : "×"}</button></article>`;
+          }
           return `<article class="card${s.selected[step]?.uuid === r.uuid ? " picked" : ""}" data-card="${step}" data-name="${esc(r.name)}" data-book="${filter.value(r)}"><header class="row"><b>${esc(r.name)}</b><span class="grow"></span>${src ? `<small>${esc(src)}</small>` : ""}<button type="button" class="choice" data-action="select" data-step="${step}" data-uuid="${esc(r.uuid)}">${s.selected[step]?.uuid === r.uuid ? "Selected" : "Choose"}</button></header><details data-doc="${esc(dkey)}"${opts.openDocs || s.openDocs.has(dkey) ? " open" : ""}><summary data-action="reviewDoc">${opts.openDocs ? "The entry, as printed" : "Full entry"}</summary><div class="doc-body">${s.docs[dkey] ?? '<p class="hint">Loading…</p>'}</div></details></article>`;
         })
         .join("");
@@ -568,30 +580,34 @@ function workspaceClass() {
       const id = String(row?.book ?? "");
       if (!id) return "";
       const opaque = /^[0-9a-f]{12,}$/i.test(id);
-      if (!opaque) return id;
+      if (!opaque) return row.bookTitle || id;
       try {
         const titles = game.settings.get("tomeshare-import", "bundles");
         const title = titles && titles[id];
-        return typeof title === "string" && title && title !== id ? title : "";
+        if (typeof title === "string" && title.trim() && title.trim() !== id)
+          return title.trim();
       } catch {
-        return "";
+        // Players may not have a readable title registry.
       }
+      return row.bookTitle ?? "";
     }
 
     #abilities() {
       const s = this.state;
-      if (!s.scores) s.scores = initialScores(this.actor);
+      const heading = `${this.#caps("abilities")}<h1>Ability Scores</h1>`;
+      if (s.scoresApplied)
+        return `<div>${heading}<p>Ability scores are on the sheet and cannot change here.</p></div>`;
+      s.scores ??= initialScores(this.actor);
       const model = scoreModel(this.actor, s.scores);
-      const lock = s.scoresApplied
-        ? '<p class="error">Ability scores were applied to the sheet and cannot change here. Respec is not offered by the Creator.</p>'
-        : "";
-      return `<div>${this.#caps("abilities")}<h1>Ability Scores</h1><p>Standard scores, then swap to move them. Scores are confirmed with your culture and calling.</p>${lock}${model.html}</div>`;
+      return `<div>${heading}<p>Assign a score to each ability. Clear a selection to free its score.</p>${model.html}</div>`;
     }
 
     #features() {
       const s = this.state;
       if (!s.committed)
         return `<div>${this.#caps("features")}<h1>Features</h1><p>Your ability scores, culture, calling, and background are ready to be written to the sheet, in that order. Applying them opens any remaining advancement prompts once each.</p>${this.#planList()}<button type="button" class="primary" data-action="commit"><i class="fa-solid fa-feather"></i> Apply to sheet</button></div>`;
+      if (!s.featuresLoaded)
+        return `<div>${this.#caps("features")}<h1>Features</h1><p class="error">Could not load feature choices. Reopen the Creator to retry.</p></div>`;
       const filter = this.#bookFilter(s.feats);
       const rows = s.feats.map((r) => {
         const src = this.#cardLabel(r);
@@ -705,7 +721,7 @@ function workspaceClass() {
       // passed through unless leftover features still need a decision.
       if (s.step === "features" && !s.committed) {
         await this.#commitCore();
-        if (s.committed && !s.error && !s.feats?.length) {
+        if (s.committed && s.featuresLoaded && !s.error && !s.feats?.length) {
           s.step = "equipment";
           await this.#prepareGear();
         }
@@ -769,12 +785,16 @@ function workspaceClass() {
       const step = target.dataset.step;
       if (s.applied?.has(step)) return; // applied choices are locked
       const row = s.rows.find((r) => r.uuid === target.dataset.uuid);
-      if (!row || s.selected[step]?.uuid === row.uuid) return;
+      if (!row) return;
+      const clear = s.selected[step]?.uuid === row.uuid;
+      if (clear && !["culture", "calling", "background"].includes(step)) return;
       // Replacing an upstream choice needs confirmation when later choices
       // would be discarded by it.
       const lost = lostChoices(step, s);
       if (lost.length && !(await this.#confirmChange(lost))) return;
-      s.selected = { ...s.selected, [step]: row };
+      if (clear) delete s.selected[step];
+      else s.selected = { ...s.selected, [step]: row };
+      s.error = "";
       if (step === "features") {
         await this.#addFeat(row);
         return;
@@ -860,6 +880,7 @@ function workspaceClass() {
       if (s.scoresApplied) return;
       try {
         s.scores = await changeScores(this.actor, s.scores, action, value);
+        this.#save();
         s.error = "";
       } catch (e) {
         s.error = e.message;
@@ -903,6 +924,7 @@ function workspaceClass() {
         const need = ["culture", "calling", "background"].filter(
           (k) => !s.applied?.has(k) && !s.selected[k],
         );
+        if (!stepComplete("abilities", s)) need.push("ability scores");
         if (need.length) throw Error(`Still needed: ${need.join(", ")}.`);
         // The apply order is fixed by the approved flow: scores come before
         // any class, so numeric HP is never derived from a half-built sheet.
@@ -943,7 +965,9 @@ function workspaceClass() {
     async #refreshFeatures() {
       const s = this.state;
       try {
+        s.featuresLoaded = false;
         s.feats = await featureRows(s.rows, this.#sourceDocs());
+        s.featuresLoaded = true;
       } catch {
         s.feats = [];
       }

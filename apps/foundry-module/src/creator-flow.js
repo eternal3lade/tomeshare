@@ -1,10 +1,11 @@
+import { scoresComplete } from "./creator-stats.js";
 // P22 — the approved wizard order, required picks, and choice dependencies.
 // The workspace, the persisted draft, and the confirmation prompts all read
 // this file so the order can never drift apart. Synthetic fixtures only.
 export const steps = [
-  ["abilities", "Ability Scores", null],
   ["culture", "Heroic Culture", "race"],
   ["calling", "Calling", "class"],
+  ["abilities", "Ability Scores", null],
   ["background", "Background", "background"],
   ["features", "Features", "feat"],
   ["equipment", "Starting Equipment", null],
@@ -21,7 +22,9 @@ export function isOptionalStep(step) {
 }
 export function stepComplete(step, state) {
   if (step === "abilities")
-    return Boolean(state.scoresApplied || state.scores || state.committed);
+    return Boolean(
+      state.scoresApplied || scoresComplete(state.scores) || state.committed,
+    );
   if (step === "features") return Boolean(state.committed);
   if (required.has(step))
     return Boolean(state.applied?.has(step) || state.selected?.[step]);
@@ -30,7 +33,7 @@ export function stepComplete(step, state) {
 export function missingNotice(step) {
   return (
     {
-      abilities: "Confirm your ability scores before continuing.",
+      abilities: "Assign all six ability scores before continuing.",
       culture: "Choose a heroic culture before continuing.",
       calling: "Choose your level 1 calling before continuing.",
       background:

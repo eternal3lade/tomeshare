@@ -83,12 +83,14 @@ function describe(pack, item) {
 export async function catalog(actor) {
   requireOwner(actor);
   const rows = [];
+  const titles = new Map();
   for (const pack of game.packs.values()) {
     if (!accessible(pack)) continue;
     const index = await pack.getIndex({
       fields: [
         "flags.tomeshare.entryId",
         "flags.tomeshare.bundleId",
+        "flags.tomeshare.provenance.book.title",
         "flags.tomeshare.schemaVersion",
         ...[
           "comparisonHash",
@@ -104,10 +106,20 @@ export async function catalog(actor) {
     if (!accessible(pack)) continue;
     for (const item of index.values()) {
       const row = describe(pack, item);
-      if (row) rows.push(row);
+      if (!row) continue;
+      rows.push(row);
+      const title = item.flags.tomeshare.provenance?.book?.title;
+      if (
+        typeof title === "string" &&
+        title.trim() &&
+        title.trim() !== row.book
+      )
+        titles.set(row.book, title.trim());
     }
   }
   requireOwner(actor);
+  for (const row of rows)
+    if (titles.has(row.book)) row.bookTitle = titles.get(row.book);
   return classify(rows, elvenCulture(actor));
 }
 
