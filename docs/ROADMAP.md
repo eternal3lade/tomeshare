@@ -44,4 +44,25 @@ Only the guided wizard is planned for $3 USD/month. Target one GM membership per
 - **P30 — Single TomeShare button (passed in-world, 2026-12-26; see PROJECT_STATUS.md).** Merge the TomeShare Import and TomeShare Library toolbar buttons into one TomeShare button; the dialog carries tabs for each former entry point (import, bundle list, library, settings as relevant). Keep existing handlers behind the tabs; no behavior change in the pipelines.
 - **P31 — Native LOTR5e integration (passed in-world, 2026-12-27; see PROJECT_STATUS.md).** [Determination complete](LOTR5E_DETERMINATION.md) for installed 0.8.0. Absorb the Lord of the Rings Roleplaying system module's functionality into our own system so no external module is required: determination pass enumerated the surface (no dice-pool automation; config deltas, sheet play controls, Pipe tool, terminology); native implementation shipped opt-in per world behind `nativeLotr`; GM acceptance repeated with the external module disabled (rc.25): settings, Creator grants, Pipe and legacy sheet edits verified.
 
-Additional systems and adventure imports remain future work. Cloud sync and AI extraction are out of scope. See [project status](PROJECT_STATUS.md) for execution evidence.
+## Phase 4 — Book coverage tracks (requested 2026-12-28)
+
+Full published/announced LOTR5e line as of 2026-12-28 (Free League 5E line; The One Ring 2E-only titles excluded). Two delivery tracks: **supplements before public beta**, **adventure/campaign books after release**. Hybrid books are split by content type: lore, character options and references go to the supplement track; adventure modules go to the campaign track.
+
+| Book | Type | Track | Status |
+| --- | --- | --- | --- |
+| Core Rulebook (incl. 2026 revised 5.5 edition) | core rules | pre-release | done (P04–P20) |
+| Keepers of the Elven-rings | supplement (elves lore, 12 landmarks, Elf-lord options) | pre-release | **done** (profile `keepers`, P25/P27) |
+| Loremaster's Screen & Rivendell Compendium; new Screen & Wilderland Compendium (Oct 2026) | GM screen + tables compendium (supplement) | pre-release | open — tables/references only, no new options expected |
+| Shire Adventures (2023) | hybrid: Shire lore supplement + 5 adventures + pregens | supplement part pre-release; adventures post | open |
+| Ruins of Eriador (2023) | hybrid: Arnor/Tharbad regional supplement + adventure material | supplement part pre-release; adventures post | open |
+| Of Orcs and Evil Things (BackerKit Sep 2026; 5E counterpart of *Creatures Strange and Foul*) | bestiary supplement | pre-release if PDF available; otherwise first post-release wave | announced, ships ~2027 |
+| Starter Set (2025) + adventure Over Hill and Under Hill | starter box / adventure | post-release | open |
+| Tales from Eriador (2023) | adventure anthology (6 adventures) | post-release | open |
+| Moria: Shadow of Khazad-dûm (2024) | regional campaign expansion | post-release | open |
+| Trials of Saruman (Jun 2026) | adventure anthology / campaign (6 adventures) | post-release | open (world `trials-of-saruman` already used for testing) |
+| Realms of the South (BackerKit Sep 2026; 5E counterpart of *The White Tower and the Hall of Gold*) | campaign book (Gondor + Rohan), large lore supplement too | post-release | announced, ships ~2027 |
+
+- **P32 — Pre-release supplement set.** Extract, profile and import the remaining pre-release supplement content (Screens/Wilderland compendium tables, Shire and Eriador lore and character options, Of Orcs and Evil Things if available). Gate: same fidelity bar as Keepers (P25/P27 evidence).
+- **P33 — Post-release campaign integration.** Adventure modules and campaign books (Starter Set, Tales from Eriador, Moria, Trials of Saruman, Realms of the South) as an explicit post-beta track; define the adventure-content model (encounter maps, handouts, quest structures) before extraction, since no current profile handles adventure layout.
+
+The One Ring-only titles (Realms of the Three Rings, Hands of the White Wizard, Hobbit Tales, The White Tower and the Hall of Gold, Creatures Strange and Foul) have no separate 5E content — they are covered by their 5E counterparts above. Cloud sync and AI extraction remain out of scope. See [project status](PROJECT_STATUS.md) for execution evidence.
