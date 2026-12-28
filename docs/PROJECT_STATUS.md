@@ -1,5 +1,9 @@
 # Project Status
 
+## Creator rc.39 · 2026-12-27
+
+Selection collapses lore and brings advancement fields above the picked card. Core application waits for autosave and supports in-window recovery. Equipment options now expand into required slots before Finish. In tomeshare-dev, checked 38 starting kit combinations across six callings against their imported option IDs and verified duplicate weapon quantity on a disposable Captain.
+
 ## Creator rc.27 · 2026-12-27
 
 Required proficiency validation, automatic fixed feature advancement, reversible feature and patron picks, Core patron parity in Import PDF. Browser checks covered both pickers; advancement logic tested with automated fixtures, not a player session. Production exception: six missing Core patrons added to trials-of-saruman via partial import before checking the world restriction. No existing entries updated or removed; repeat dry run six unchanged. Do not use production for further testing.
@@ -390,3 +394,19 @@ P01–P06 proof of concept verified. See [Phase 0 audit](PHASE0_AUDIT.md) for th
 - **rc.36 — silent submit saw a plan the apply path could not answer.** The first cross-step commit (Background's Next commits culture/calling/background headlessly, per `applyOrder`) failed with `Missing choices for tsCulture0000002: expected 1, received 0` from `submitTrait` in `creator-silent.js`. Cause: native planning (`#prepareChoices` → `planChoices`) runs on raw document data, and choice groups overridden by subculture answers had been dropped from the plan, leaving those required native nodes unanswered. Fix: overridden groups stay planned; the subculture answer is carried into them via `autoAnswer()` (`__auto`) instead of deleting the group. Live-verified in `tomeshare-dev`.
 - **rc.37 — legacy pack classes whose skill picks live only in `flags.tomeshare.creatorReview.choices`** (e.g. Captain — zero advancement Trait nodes) had their `tsCreatorSkills1` group synthesized only at apply time by `reconcileSkills`, so the silent submit planned zero choices for it. Fix: call `reconcileSkills(data)` BEFORE planning; `planChoices` never duplicates the synthesis. Live-verified in `tomeshare-dev`; disposable actors deleted, production worlds untouched. Live install verified at `0.7.0-rc.37` (deployed `main.js` sha-matches `dist/main.js`).
 - **rc.38** — reformat-only (`prettier --write` on `creator-background-choices.js`/`.test.ts`); no behavior change. Rebuilt both bundles and redeployed via `deploy.mjs` (9 files sha-verified); live install dir reports `0.7.0-rc.38` so browsers refetch. Post-format gates: 94 files / 965 tests green, eslint/tsc/prettier/diff-check clean, both builds green.
+
+## December 27, 2026 — Import system selector + import-enabled sheet rules (module 0.7.0-rc.40)
+
+- **User request:** the import screen leads with a game-system dropdown ("The Lord of the Rings 5e") and only then offers that system's books, so more systems can be added later; the character-sheet changes (Old Lore, Riddles, Shadow, …) switch on _by importing_ a system's book.
+- **Implementation (DL-016):** `SYSTEMS` registry in `books.js` (`sheetMode` names the rules package); `BOOKS[].system`; `bookOptions`/`systemOptions`/`onSystemSelectChange` in `main.js` (delegated `change` listener re-scopes the book select in both the workspace panel and the standalone dialog; the standalone path additionally refuses an empty book choice). `runImport` stamps hidden world setting `tomeshare-import.system` on the first successful import; `lotr-mode.nativeLotrActive` honors the stamp, legacy `nativeLotr` toggle still works. The completion box gains an explicit **reload-the-world** notice exactly when the stamp changed.
+- **Gates:** 96 files / 980 tests green (new `tests/system-select.test.ts`, stamped-system cases in `tests/lotr-mode.test.ts`, import-stamp test in `tests/import.test.ts`), eslint/tsc/prettier/diff-check clean, both builds green. One `tests/layout.test.ts` timeout flake under full parallel load (passes standalone and at `--maxWorkers=2`; untouched by this change).
+- **Deployment:** rc.40 via `deploy.mjs` (hash-verified). Open game clients need a world reload to load rc.40; worlds that previously used the manual toggle are unaffected.
+
+**rc.41 · Reload reminder (supersedes DL-016 notification condition):** Show the F5 prompt at the top of every successful import dialog. A matching world setting does not prove the client has reloaded.
+
+**rc.42 · Character Creator:** Use the native `header-control` class so a one-pixel movement during a click does not redirect the click to the sheet header. Verified with a synthetic character on a Foundry ApplicationV2 frame in Edge.
+
+## December 28, 2026 — Housekeeping: working-tree commit + duplicate Core pack audit
+
+- **Pre-commit gates re-run over the full rc.39–rc.42 working tree** (module.json, creator/sheets/mode sources, tests, docs): tsc, eslint, prettier clean; vitest 982 passed / 1 failed, the failure the known `tests/layout.test.ts` contention flake — passes standalone (592 ms). Committed on `p22-creator`.
+- **Duplicate Core pack set (P30 open item): resolved by audit — no duplicate exists.** Enumerated every installed world's `world.json` + `packs/` on disk: `tomeshare-dev` holds exactly one Core set (`tomeshare-lotr-core*`) + Keepers (8 world packs); `trials-of-saruman` holds one Core set (`…roleplaying-core-rulebook*`) + Keepers; `test2`/`test3` (created today) hold their own single imports; `felgrim`/`spensers-game` have none. The Dec-27 debug-log launch batches confirm `tomeshare-dev` last launched with only the 8-pack set. The P30 cleanup note is closed; nothing was deleted.

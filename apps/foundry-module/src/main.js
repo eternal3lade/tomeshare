@@ -1,4 +1,4 @@
-import { BOOKS, SERIES } from "./books.js";
+import { BOOKS, SERIES, SYSTEMS, systemById, booksForSystem } from "./books.js";
 import { membership as membershipApi } from "./membership.js";
 import { showMembership } from "./membership-ui.js";
 import { privateOwnership } from "./references.js";
@@ -17,13 +17,51 @@ const notify = (message, type = "info") => {
 
 import { readLibrary } from "./library.js";
 import { MAPPER_VERSION } from "@tomeshare/foundry-adapter";
-function bookOptions(selectedTitle) {
+// System-then-book (user request 2026-12-27): the book list is always
+// scoped to the selected system; an unscoped list shows only a placeholder.
+export function bookOptions(selectedTitle, systemId = "") {
   const selected = BOOKS.find((b) => b.title === selectedTitle)?.id ?? "";
-  return BOOKS.map(
-    ({ id, label, title }) =>
-      `<option value="${escapeHtml(id)}"${id === selected ? " selected" : ""}>${escapeHtml(label ?? title)}</option>`,
-  ).join("");
+  const placeholder = systemId
+    ? ""
+    : `<option value="">— choose a system first —</option>`;
+  return (
+    placeholder +
+    booksForSystem(systemId)
+      .map(
+        ({ id, label, title }) =>
+          `<option value="${escapeHtml(id)}"${id === selected ? " selected" : ""}>${escapeHtml(label ?? title)}</option>`,
+      )
+      .join("")
+  );
 }
+export function systemOptions(selectedId) {
+  const placeholder = `<option value=""${selectedId ? "" : " selected"}>— select a system —</option>`;
+  return (
+    placeholder +
+    SYSTEMS.map(
+      ({ id, name }) =>
+        `<option value="${escapeHtml(id)}"${id === selectedId ? " selected" : ""}>${escapeHtml(name)}</option>`,
+    ).join("")
+  );
+}
+// Switching the system re-filters the book select in place. Delegated so it
+// works for the workspace panel and the standalone dialog alike; exported for
+// tests (operates on any element with name/value/closest — no DOM needed).
+export function onSystemSelectChange(target) {
+  if (!target || target.name !== "ts-system") return false;
+  const form = target.closest?.("form");
+  const field = form?.querySelector?.("[data-ts-book-field]");
+  const bookSel = form?.querySelector?.('select[name="book"]');
+  if (!bookSel) return false;
+  const systemId = String(target.value || "");
+  if (field) field.hidden = !systemId;
+  bookSel.innerHTML = bookOptions("", systemId);
+  return true;
+}
+if (typeof globalThis.document?.addEventListener === "function")
+  globalThis.document.addEventListener("change", (event) =>
+    onSystemSelectChange(event.target),
+  );
 async function lastBookTitle() {
   try {
     return String(
@@ -76,7 +114,7 @@ function registerNativeLotrSetting() {
   if (game.settings.settings?.has("tomeshare-import.nativeLotr")) return;
   game.settings.register("tomeshare-import", "nativeLotr", {
     name: "Native LOTR5e rules",
-    hint: "Use Middle-earth skills, languages and sheet controls in this world. Disable the separate lotr5e module first; it takes priority while active.",
+    hint: "Use Middle-earth skills, languages and sheet controls in this world. Importing a Lord of the Rings 5e book turns these on automatically. Disable the separate lotr5e module first; it takes priority while active.",
     scope: "world",
     config: true,
     type: Boolean,
@@ -126,6 +164,15 @@ function ensureSettings() {
   if (!s) return;
   if (!s.settings?.has("tomeshare-import.lastBook"))
     s.register("tomeshare-import", "lastBook", {
+      scope: "WORLD",
+      config: false,
+      type: String,
+      default: "",
+    });
+  // The game system the world's books were imported for. Stamped by
+  // enableSystemRules on the first import; read by lotr-mode at init.
+  if (!s.settings?.has("tomeshare-import.system"))
+    s.register("tomeshare-import", "system", {
       scope: "WORLD",
       config: false,
       type: String,
@@ -258,16 +305,25 @@ async function remember(file, destination) {
 }
 
 // The default selection is whatever this world imported last; there is no
-// separate default-book world setting (GM request 2026-12-26).
+// separate default-book world setting (GM request 2026-12-26). The dialog
+// leads with the game system and only lists that system's books (2026-12-27);
+// with a single supported system it comes preselected, and once books exist
+// for more than one system the world's last imported system wins.
 async function pdfPanel() {
+  const lastTitle = await lastBookTitle();
+  const lastSystem =
+    BOOKS.find((b) => b.title === lastTitle)?.system ??
+    (SYSTEMS.length === 1 ? SYSTEMS[0].id : "");
   return {
     title: "TomeShare — Import a book",
     content: `<form>
-  <label><strong>1 · Choose a supported book</strong>
-  <select name="book" style="width:100%;margin:6px 0 14px">${bookOptions(await lastBookTitle())}</select></label>
-  <label><strong>2 · Browse this computer</strong>
+  <label><strong>1 · Choose a game system</strong>
+  <select name="ts-system" style="width:100%;margin:6px 0 14px">${systemOptions(lastSystem)}</select></label>
+  <label data-ts-book-field${lastSystem ? "" : " hidden"}><strong>2 · Choose a book</strong>
+  <select name="book" style="width:100%;margin:6px 0 14px">${bookOptions(lastTitle, lastSystem)}</select></label>
+  <label><strong>3 · Browse this computer</strong>
   <input type="file" name="pdf" accept=".pdf,application/pdf" style="display:block;width:100%;margin:8px 0"></label>
-  <p>The PDF stays on this computer. Review the results before sending any extracted records to your world. Re-importing the same book updates the existing entries instead of duplicating them.</p></form>`,
+  <p>The PDF stays on this computer. Review the results before sending any extracted records to your world. Re-importing the same book updates the existing entries instead of duplicating them. The first successful import of a book also turns on that system's character-sheet rules (Shadow, Scars, Middle-earth skills, and the rest) for this world.</p></form>`,
     buttons: {
       preview: {
         label: "Import PDF",
@@ -294,6 +350,11 @@ async function previewPdf(html) {
     return;
   }
   const book = html.find('[name="book"]').val();
+  if (!book) {
+    notify("Choose the game system and book first.", "warn");
+    if (!html[0]?.dataset?.tsPanel) return openDialog();
+    return;
+  }
   // Destination is automatic: runImport discovers and updates the book's
   // existing compendium on its own.
   const packId = "";
@@ -635,7 +696,8 @@ export function openCompletionBox(result) {
   recordBundleTitle(result);
   new Dialog({
     title: "TomeShare — Import complete",
-    content: `<p><strong>${escapeHtml(result.title || result.libraryKey || "")}</strong> imported.</p>
+    content: `<p role="alert" style="border-left:4px solid #ad935d;padding:0.6rem;background:#ad935d20"><strong>Press F5 to reload the world</strong> and apply system-specific settings to your character sheets.</p>
+      <p><strong>${escapeHtml(result.title || result.libraryKey || "")}</strong> imported.</p>
       <p>The ${escapeHtml(result.title || result.libraryKey || "imported")} items are available in the Compendium sidebar${packs.length ? ` — <strong>${packs.map(escapeHtml).join(", ")}</strong>` : ""}.</p>
       <p>Created ${result.actions?.create ?? 0} · Updated ${result.actions?.update ?? 0} · Skipped ${result.actions?.unchanged ?? 0} (protected ${result.actions?.protected ?? 0})${result.actions?.removed ? ` · Removed ${result.actions.removed} stale` : ""}${result.actions?.stale ? ` · <strong>${result.actions.stale}</strong> protected on an older mapper version` : ""}</p>`,
     buttons: {
@@ -839,6 +901,22 @@ export async function findExistingBookPack(input, slug) {
   }
 }
 
+// A changed system takes effect at init. Even an unchanged setting may
+// still be pending a client reload, so always show the completion reminder.
+async function enableSystemRules(systemId) {
+  const s = globalThis.game?.settings;
+  if (!s) return false;
+  try {
+    if (String(s.get("tomeshare-import", "system") || "") === systemId)
+      return false;
+    await s.set("tomeshare-import", "system", systemId);
+    return true;
+  } catch {
+    /* sheet rules stay off; the manual world toggle still works */
+    return false;
+  }
+}
+
 async function runImport(file, packId, opts = {}) {
   const dryRun = Boolean(opts.dryRun);
   if (importing) return notify("TomeShare: import already running", "warn");
@@ -891,6 +969,17 @@ async function runImport(file, packId, opts = {}) {
       } catch {
         /* next-import default is best-effort */
       }
+    // A successful import of a registered book selects that system's
+    // character-sheet rules for this world (user request 2026-12-27).
+    if (!dryRun && result?.ok && input.title) {
+      const bookSystem = systemById(
+        BOOKS.find((b) => b.title === String(input.title))?.system,
+      );
+      if (bookSystem?.sheetMode) {
+        result.systemName = bookSystem.name;
+        result.systemRulesChanged = await enableSystemRules(bookSystem.id);
+      }
+    }
     if (!dryRun && result?.ok) {
       result.filedPacks = await organizePacks(
         result.targets ?? [],

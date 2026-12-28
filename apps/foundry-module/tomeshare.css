@@ -42,8 +42,77 @@
   justify-items: center;
   justify-content: center;
 }
-.dnd5e2.sheet.actor.character .ability-scores [data-ts-lotr-ability] .score {
-  grid-row: 3;
+.dnd5e2.sheet.actor.character
+  .ability-scores
+  [data-ts-lotr-ability]
+  .ts-flat-value {
+  grid-row: 2;
+  color: white;
+  font: bold 19px/22px var(--dnd5e-font-roboto, sans-serif);
+  text-align: center;
+  text-shadow: 0 1px 3px #120908;
+}
+.dnd5e2.sheet.actor.character .ability-scores .ts-flat-value input {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-shadow: inherit;
+  text-align: center;
+  border: none;
+  padding: 0;
+  width: 44px;
+  height: 24px;
+  cursor: text;
+}
+.dnd5e2.sheet.actor.character .ts-flat-value input:is(:hover, :focus-visible) {
+  outline: 1px solid #dcc38c;
+}
+.dnd5e2.sheet.actor.character .sheet-header button[data-ts-condition] {
+  --size: 36px;
+  position: absolute;
+  z-index: 2;
+  pointer-events: auto;
+  top: calc((var(--level-size) - var(--size)) / 2);
+  right: calc(var(--padding-right) - var(--size) / 2);
+  width: var(--size);
+  height: var(--size);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #bfa87c;
+  filter: drop-shadow(0 2px 2px #130e0c);
+}
+.dnd5e2.sheet.actor.character
+  .sheet-header
+  button[data-ts-condition="anguished"] {
+  top: calc(var(--level-size) - var(--size) / 2 - 8px);
+  right: calc(var(--padding-right) + (var(--level-size) - var(--size)) / 2);
+}
+.dnd5e2.sheet.actor.character .sheet-header [data-ts-condition] svg {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.dnd5e2.sheet.actor.character .sheet-header [data-ts-condition] .rim {
+  fill: #211914;
+}
+.dnd5e2.sheet.actor.character
+  .sheet-header
+  button[data-ts-condition][aria-pressed="true"] {
+  color: #fff1bd;
+  filter: drop-shadow(0 0 4px #efb64f);
+}
+.dnd5e2.sheet.actor.character
+  .sheet-header
+  [data-ts-condition][aria-pressed="true"]
+  .rim {
+  fill: #9a571d;
+  stroke: #ffdc82;
+}
+.dnd5e2.sheet.actor.character
+  .sheet-header
+  button[data-ts-condition]:enabled:is(:hover, :focus-visible) {
+  filter: brightness(1.3) drop-shadow(0 0 4px #fdd383);
 }
 .dnd5e2.sheet.actor.character
   .ability-scores
@@ -57,4 +126,11 @@
   .bottom:has([data-ts-lotr-ability])
   .ability-score::before {
   background-size: 100% 100%;
+}
+.dnd5e2.sheet.actor.character
+  .sheet-header
+  .right:has([data-ts-condition])
+  .xp-bar {
+  position: relative;
+  top: 4px;
 }

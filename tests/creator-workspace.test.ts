@@ -446,7 +446,16 @@ describe("creator workspace", () => {
       expect(t.html()).toContain("fa-book-open");
       expect(t.html()).not.toContain(">Full entry<");
       expect(t.html()).toContain('aria-pressed="true"');
+      const key = `${step}:${uuidOf(id)}`;
+      await t
+        .app()
+        .constructor.DEFAULT_OPTIONS.actions.reviewDoc.call(
+          t.app(),
+          {},
+          { parentElement: { dataset: { doc: key }, open: false } },
+        );
       await t.pick(step, id);
+      expect(t.html()).not.toContain(`data-doc="${key}" open`);
       expect(s.selected[step]).toBeUndefined();
       if (step === "culture") expect(s.selected.background).toBeUndefined();
       expect(t.html()).toContain('aria-pressed="false"');
@@ -531,6 +540,20 @@ describe("creator workspace", () => {
     expect(t.html()).toMatch(/already/i);
   });
 
+  it("continues after draft autosave updates Foundry metadata", async () => {
+    const t = setup();
+    const s = await pickCore(t);
+    cancelNextBackground(t);
+    await t.next();
+    const original = t.actor.toObject;
+    t.actor.toObject = () => ({
+      ...original(),
+      _stats: { modifiedTime: 123, lastModifiedBy: "player" },
+    });
+    await t.commit();
+    expect(s.error).toBe("");
+    expect(s.committed).toBe(true);
+  });
   it("blocks a commit when the sheet changed outside the Creator, then resumes safely", async () => {
     const t = setup();
     const s = await pickCore(t);
@@ -540,8 +563,14 @@ describe("creator workspace", () => {
     await t.commit();
     expect(s.error).toMatch(/outside the Creator/i);
     expect(t.actor.events).not.toContain("create:background");
-    // Reopening re-snapshots; the retry only applies what is still missing.
-    await openCreatorWorkspace(t.actor);
+    expect(s.error).not.toMatch(/reopen/i);
+    expect(t.html()).toContain("Review changes and retry");
+    await t.step("features");
+    expect(t.actor.events).not.toContain("create:background");
+    t.confirm.mockResolvedValueOnce(false);
+    await t.commit();
+    expect(t.actor.events).not.toContain("create:background");
+    // Only the explicit retry can accept an unchanged conflict snapshot.
     await t.commit();
     expect(s.committed).toBe(true);
     const created = t.actor.events.filter((e: string) =>
@@ -553,8 +582,52 @@ describe("creator workspace", () => {
     ).toHaveLength(1);
   });
 
+  it("asks for flexible feature bonuses inline before leaving Features", async () => {
+    const t = setup();
+    Object.assign(t.docs.find((d) => d.id === ids.feat)!.system.advancement, {
+      boost: {
+        _id: "boost",
+        type: "AbilityScoreImprovement",
+        level: 0,
+        configuration: { points: 1, locked: ["con", "int", "wis", "cha"] },
+      },
+    });
+    const s = await pickCore(t);
+    await t.commit();
+    await t.step("features");
+    await t
+      .app()
+      .constructor.DEFAULT_OPTIONS.actions.addFeat.call(
+        t.app(),
+        {},
+        { dataset: { uuid: uuidOf(ids.feat) } },
+      );
+    expect(t.html()).toContain('data-choice-id="boost"');
+    const options = t
+      .html()
+      .split('data-choice-id="boost"')[1]
+      .split("</select>")[0];
+    expect(options).toContain('value="str"');
+    expect(options).toContain('value="dex"');
+    expect(options).not.toContain('value="wis"');
+    await t.next();
+    expect(s.step).toBe("features");
+    expect(s.error).toMatch(/Ability Score Increase/i);
+    expect(t.actor.items.some((i) => i.name === "Leadership")).toBe(false);
+  });
+
   it("finishes features, gear, and identity, then clears the saved draft", async () => {
     const t = setup();
+    for (const [type, value] of Object.entries({
+      race: "<p><strong>Standard of Living.</strong> Common. More details.</p>",
+      class:
+        "<h3>Shadow Path</h3><p><strong>Lost Hope.</strong> One sentence. And another.</p><h3>Other</h3>",
+      background:
+        "<p><strong>Distinctive Features.</strong> Kind, Soft-spoken Other text.</p>",
+    }))
+      Object.assign(t.docs.find((doc) => doc.type === type)!.system, {
+        description: { value },
+      });
     const s = await pickCore(t);
     await t.commit();
     expect((s.feats as { entry: string }[]).map((f) => f.entry)).toEqual([
@@ -592,17 +665,45 @@ describe("creator workspace", () => {
       await new Promise((r) => setTimeout(r, 0));
     expect(s.gearHtml).toContain('data-gear="group0"');
     s.gearSel = { group0: "0" };
-    s.identity = { name: "Fresh Name" };
+    s.identity = {
+      name: "Fresh Name",
+      physical: "Grey eyes",
+      biography: "Scout",
+    };
     await t.step("review");
     await actions.finish.call(t.app(), {}, { disabled: false });
     expect(t.actor.items.some((i) => i.name === "Sword")).toBe(true);
     expect(t.actor.system.currency.sp).toBe(17);
     expect(t.actor.name).toBe("Fresh Name");
+    expect(t.actor.flags).toMatchObject({
+      "tomeshare-import": {
+        shadowpath: "LOST HOPE: One sentence. And another.",
+        livingStandard: "Common",
+        disfeat: "Kind, Soft-spoken",
+      },
+    });
+    expect(t.actor.system).toMatchObject({
+      details: { appearance: "Grey eyes", biography: { value: "Scout" } },
+    });
     expect(t.draft().creatorDraft).toBeNull();
     expect(t.app().closed).toBe(true);
     expect(workspaceState(t.actor)).toBeUndefined();
   });
 
+  it("requires equipment choices before advancing and keeps the selected option", async () => {
+    const t = setup();
+    const s = await pickCore(t);
+    await t.commit();
+    await t.step("equipment");
+    await t.next();
+    expect(s.step).toBe("equipment");
+    expect(s.error).toMatch(/equipment/i);
+    s.gearSel = { group0: "1" };
+    await t.step("equipment");
+    expect(t.html()).toMatch(/<option value="1"\s+selected[^>]*>[^<]*torch/i);
+    await t.next();
+    expect(s.step).toBe("identity");
+  });
   it("prepares equipment when reached by nav or Back, not only by Continue", async () => {
     const t = setup();
     const s = await pickCore(t);
@@ -645,6 +746,19 @@ describe("creator workspace", () => {
     ).toHaveLength(0);
   });
 
+  it("resumes unfinished equipment instead of skipping to Review", async () => {
+    const t = setup();
+    await pickCore(t);
+    await t.commit();
+    await t.step("equipment");
+    await t.app().close();
+    vi.resetModules();
+    const fresh =
+      await import("../apps/foundry-module/src/creator-workspace.js");
+    const app = await fresh.openCreatorWorkspace(t.actor);
+    expect(app.state.step).toBe("equipment");
+    expect(app.element.innerHTML).toContain('data-gear="group0"');
+  });
   it("flushes the draft on Save & Exit", async () => {
     const t = setup();
     await t.open();
@@ -974,6 +1088,7 @@ describe("creator workspace", () => {
     for (let i = 0; i < 50 && !s.committed; i++)
       await new Promise((r) => setTimeout(r, 0));
     expect(s.committed).toBe(true);
+    s.gearSel = { group0: "0" };
     // A book patron (Keepers p. 59 imports tag the Patron section).
     s.rows.push({
       type: "feat",
@@ -1113,7 +1228,7 @@ it("applies the selected branch before class and does not regrant it on retry", 
     t.actor.items.filter((i) => i.name === "Skilful with Tools"),
   ).toHaveLength(1);
 });
-it("recovers an interrupted branch grant on reopen without creating another race", async () => {
+it("recovers an interrupted branch grant in place without creating another race", async () => {
   const t = setup();
   const race = packDoc(
     "race",
@@ -1148,7 +1263,7 @@ it("recovers an interrupted branch grant on reopen without creating another race
   });
   await t.commit();
   expect(s.error).toBe("interrupted");
-  s.snapshot = undefined;
+  // Retry in the same session, without manually resetting the guard.
   await t.commit();
   expect(t.actor.flags["tomeshare-import"]).toMatchObject({
     subculture: { name: "Stoor" },
@@ -1185,7 +1300,7 @@ it("previews lore from an unselected book without making a choice", async () => 
   expect(app.state.docs[key]).toContain("Story harfoot.");
   expect(app.state.subculture).toEqual({});
   await t.pick("subculture", "stoor", "stoor");
-  expect(t.html()).toContain(`<details data-doc="${key}" open>`);
+  expect(t.html()).not.toContain(`<details data-doc="${key}" open>`);
   expect(t.html()).toContain("Unselect Stoor");
 });
 it("shows only the formatted subculture book rule when lore exists", async () => {
@@ -1233,6 +1348,10 @@ it("requests fighting-style choices while selecting Calling", async () => {
   expect(t.html()).toContain("Fighting Style");
   expect(t.html()).toContain("Archery");
   expect(t.html()).toContain("Guard");
+  const key = `calling:${uuidOf(ids.cls)}`;
+  const panel = t.html().indexOf("Advancement choices");
+  expect(panel).toBeGreaterThan(0);
+  expect(panel).toBeLessThan(t.html().indexOf(`data-doc="${key}"`));
 });
 it("asks for class starting skills when the pack class carries no advancement nodes", async () => {
   // Older imported packs encode the class skill choice only in the profile
@@ -1283,6 +1402,29 @@ it("asks for class starting skills when the pack class carries no advancement no
   await t.next();
   expect(s.step).toBe("calling");
   expect(s.error).toMatch(/tsCreatorSkills1/);
+  const app = t.app();
+  const change = vi.fn();
+  const skill = {
+    dataset: {
+      choiceStep: "calling",
+      choiceId: "tsCreatorSkills1",
+      choiceIndex: "0",
+    },
+    value: "skills:ath",
+    addEventListener: change,
+  };
+  app.element.querySelectorAll = (q: string) =>
+    q === "select[data-choice-step]" ? [skill] : [];
+  await app._onRender();
+  const second = () =>
+    t.html().split('data-choice-index="1">')[1]?.split("</select>")[0];
+  await change.mock.calls[0][1]();
+  expect(second()).not.toContain("skills:ath");
+  expect(second()).toContain("skills:per");
+  skill.value = "skills:per";
+  await change.mock.calls[0][1]();
+  expect(second()).toContain("skills:ath");
+  expect(second()).not.toContain("skills:per");
   // Answering both lets the flow continue.
   s.answers = {
     ...s.answers,

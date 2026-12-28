@@ -20,7 +20,12 @@ const required = new Set(["abilities", "culture", "calling", "background"]);
 
 // A step counts as satisfied once it is required, picked, or already applied.
 export function isOptionalStep(step) {
-  return !required.has(step) && step !== "features" && step !== "subculture";
+  return (
+    !required.has(step) &&
+    step !== "equipment" &&
+    step !== "features" &&
+    step !== "subculture"
+  );
 }
 export function stepComplete(step, state) {
   if (step === "subculture")
@@ -33,6 +38,7 @@ export function stepComplete(step, state) {
     return Boolean(
       state.scoresApplied || scoresComplete(state.scores) || state.committed,
     );
+  if (step === "equipment") return Boolean(state.gearComplete);
   if (step === "features") return Boolean(state.committed);
   if (required.has(step))
     return Boolean(state.applied?.has(step) || state.selected?.[step]);
@@ -48,6 +54,7 @@ export function missingNotice(step) {
       calling: "Choose your level 1 calling before continuing.",
       background:
         "Choose a background from your heroic culture before continuing.",
+      equipment: "Choose all starting equipment before continuing.",
       features: "Apply your core choices to the sheet before continuing.",
     }[step] ?? "Choose an option before continuing."
   );

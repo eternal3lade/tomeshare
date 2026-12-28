@@ -180,7 +180,6 @@ function renderAbilityCards(container, actor, onChange) {
     )
   )
     return;
-  const editing = onChange && cha.querySelector(".score input");
   const cards = [];
   for (const [ability, field, abbreviation] of [
     ["sha", "shadow", "SHA"],
@@ -194,9 +193,9 @@ function renderAbilityCards(container, actor, onChange) {
     });
     const label = el("span", { class: "label", "aria-label": t(field) });
     label.textContent = abbreviation;
-    const score = el("div", { class: "score" });
+    const score = el("div", { class: "ts-flat-value" });
     const value = String(currentValue(actor, field));
-    if (editing) {
+    if (onChange) {
       const input = el("input", {
         type: "text",
         class: "uninput",
@@ -207,12 +206,56 @@ function renderAbilityCards(container, actor, onChange) {
         "data-dtype": "Number",
       });
       input.addEventListener("change", onChange);
+      input.addEventListener("focus", () => input.select());
       score.append(input);
     } else score.textContent = value;
     card.append(label, score);
     cards.push(card);
   }
   cha.after(...cards);
+}
+
+// Fixed artwork only; no actor or translated text enters the SVG.
+const SIGILS = {
+  miserable: `<path fill="currentColor" d="M12 11Q20 15 28 11V19Q28 26 20 29Q12 26 12 19Z"/><path fill="#21150e" d="M13 16L19 18Q14 21 13 16M27 16L21 18Q26 21 27 16M15 25Q20 17 25 25Q20 22 15 25M15 19L16 21L14 23Z"/>`,
+  anguished: `<path fill="currentColor" d="M7 20Q20 5 33 20Q20 35 7 20M11 16L9 10L17 15M29 16L31 10L23 15M17 14L20 6L23 14"/><path fill="#180e0b" d="M10 20Q20 9 30 20Q20 31 10 20"/><path fill="currentColor" d="M20 13Q25 20 20 27Q15 20 20 13"/>`,
+};
+function renderConditions(container, actor, save) {
+  container
+    .querySelectorAll("[data-ts-condition]")
+    .forEach((node) => node.remove());
+  const badge = container.querySelector(".level-badge");
+  if (!badge) return;
+  const buttons = [];
+  for (const [key, art] of Object.entries(SIGILS)) {
+    const active = !!currentValue(actor, key);
+    const button = el("button", {
+      type: "button",
+      class: "unbutton",
+      "data-ts-condition": key,
+      "data-tooltip": t(key),
+      "aria-label": t(key),
+      "aria-pressed": String(active),
+    });
+    button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 40 40"><path fill="#211813" stroke="#120e0c" stroke-width="3" d="M20 2L27 11L38 20L28 28L20 38L12 28L2 20L13 11Z"/><path class="rim" stroke="currentColor" stroke-width="2" d="M20 3L27 12L37 20L28 27L20 37L12 27L3 20L13 12Z"/>${art}</svg>`;
+    if (!save) button.setAttribute("disabled", "disabled");
+    else
+      button.addEventListener("click", async (event) => {
+        event.stopPropagation?.();
+        button.disabled = true;
+        try {
+          await save(key, !currentValue(actor, key));
+        } finally {
+          button.disabled = false;
+          button.setAttribute(
+            "aria-pressed",
+            String(!!currentValue(actor, key)),
+          );
+        }
+      });
+    buttons.push(button);
+  }
+  badge.after(...buttons);
 }
 
 function renderSubculture(container, actor) {
@@ -274,11 +317,15 @@ function renderSheet(sheet, keys, anchorSelectors) {
       value = Math.max(0, Math.trunc(number));
       target.value = String(value);
     }
+    await save(key, value, target);
+  }
+  async function save(key, value, target) {
     try {
       await actor.update({ [`flags.${MODULE}.${key}`]: value });
     } catch {
-      if (spec.type === "checkbox") target.checked = !!currentValue(actor, key);
-      else target.value = String(currentValue(actor, key));
+      if (target && FIELDS[key].type === "checkbox")
+        target.checked = !!currentValue(actor, key);
+      else if (target) target.value = String(currentValue(actor, key));
       globalThis.ui?.notifications?.error?.(
         `TomeShare: ${t(key)} could not be saved.`,
       );
@@ -287,6 +334,7 @@ function renderSheet(sheet, keys, anchorSelectors) {
 
   if (keys === CHARACTER_KEYS) {
     renderAbilityCards(container, actor, owner && onChange);
+    renderConditions(container, actor, owner && save);
     renderSubculture(container, actor);
   }
 
@@ -305,7 +353,14 @@ function renderSheet(sheet, keys, anchorSelectors) {
   heading.textContent = t("title");
   section.append(heading);
 
+  // Keep Bio as a fallback on sheets without the corresponding native anchor.
   for (const key of keys) {
+    if (
+      container.querySelector(
+        `[data-ts-lotr-ability="${key}"], [data-ts-condition="${key}"]`,
+      )
+    )
+      continue;
     const spec = FIELDS[key];
     const row = el("div", { class: "tomeshare-lotr-field form-group" });
     const label = el("label", {
@@ -326,12 +381,18 @@ function renderSheet(sheet, keys, anchorSelectors) {
     } else {
       attrs["data-dtype"] = spec.type === "number" ? "Number" : "String";
     }
-    const input = el("input", attrs);
+    const multiline = key === "shadowpath";
+    if (multiline) {
+      delete attrs.type;
+      attrs.rows = "5";
+    }
+    const input = el(multiline ? "textarea" : "input", attrs);
     const value = currentValue(actor, key);
     if (spec.type === "checkbox") {
       if (value) input.setAttribute("checked", "checked");
     } else {
-      input.setAttribute("value", String(value));
+      if (multiline) input.value = String(value);
+      else input.setAttribute("value", String(value));
     }
     if (!owner) input.setAttribute("disabled", "disabled"); // read-only view for observers
     row.append(label, input);

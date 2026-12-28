@@ -160,6 +160,10 @@ export const theme = `
 .ts22 summary { color: var(--gold); cursor: pointer; }
 .ts22 details p { margin-top: 8px; font-size: 14px; }
 .ts22 details details { margin: 9px 0 0 15px; padding-bottom: 0; }
+.ts22 main section:has(select[data-gear]) { margin:12px 0; padding:12px; border:1px solid var(--edge); border-radius:6px; }
+.ts22 main label:has(select[data-gear]) { display:block; color:var(--gold); }
+.ts22 main label:has(select[data-gear^="slot"]) { margin:9px 0 0 14px; color:var(--mint); }
+.ts22 main select[data-gear] { margin-top:4px; }
 .ts22 .card.compact { position:relative; margin-top:5px; padding:5px 10px; }
 .ts22 .compact > details { border:0; padding:0; margin:0; }
 .ts22 .compact > details > summary { display:flex; gap:10px; align-items:center; min-height:31px; margin-right:39px; list-style:none; }

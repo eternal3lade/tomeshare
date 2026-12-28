@@ -20,7 +20,7 @@ async function setup() {
   const on = vi.fn(),
     warn = vi.fn(),
     error = vi.fn(),
-    button = { style: {}, addEventListener: vi.fn() },
+    button = { style: {}, dataset: {}, addEventListener: vi.fn() },
     user = { id: "player" };
   vi.stubGlobal("Hooks", { on, once: vi.fn() });
   vi.stubGlobal("ui", { notifications: { warn, error } });

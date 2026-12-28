@@ -38,7 +38,7 @@ it("unlocked development composition opens the wizard from both controls", async
   const on = vi.fn();
   const wait = vi.fn().mockResolvedValue(null);
   const error = vi.fn();
-  const button = { addEventListener: vi.fn(), style: {} };
+  const button = { addEventListener: vi.fn(), style: {}, dataset: {} };
   vi.stubGlobal("Hooks", { on, once: vi.fn() });
   vi.stubGlobal("game", { system: { id: "dnd5e" }, packs: new Map() });
   vi.stubGlobal("foundry", { applications: { api: { DialogV2: { wait } } } });

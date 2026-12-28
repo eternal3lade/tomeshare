@@ -16,8 +16,7 @@ type SampleActor = {
   system: {
     details: {
       biography: { value: string };
-      physical: string;
-      narrative: string;
+      appearance: string;
     };
   };
 };
@@ -31,8 +30,7 @@ const sampleActor: SampleActor = {
   system: {
     details: {
       biography: { value: "<p>Heir of Isildur</p>" },
-      physical: "Tall and weather-beaten",
-      narrative: "Strider in the wilds",
+      appearance: "Tall and weather-beaten",
     },
   },
 };
@@ -44,7 +42,8 @@ it("identityHtml renders escaped HTML with data-identity and data-image keys", (
   expect(html).toContain('data-identity="token"');
   expect(html).toContain('data-identity="biography"');
   expect(html).toContain('data-identity="physical"');
-  expect(html).toContain('data-identity="narrative"');
+  expect(html).toContain("Tall and weather-beaten");
+  expect(html).not.toMatch(/narrative/i);
   expect(html).toContain('data-image="portrait"');
   expect(html).toContain('data-image="token"');
   expect(html).toContain("Aragorn");
@@ -73,8 +72,7 @@ it("identityPatch returns safe allowlisted Foundry update object without mutatio
     img: "worlds/test/portrait.png",
     "prototypeToken.texture.src": "worlds/test/token.png",
     "system.details.biography.value": "Captain of Gondor",
-    "system.details.physical": "Dark hair, grey eyes",
-    "system.details.narrative": "In disguise",
+    "system.details.appearance": "Dark hair, grey eyes",
   });
   // Ensure sampleActor was not mutated
   expect(sampleActor.name).toBe("Aragorn");

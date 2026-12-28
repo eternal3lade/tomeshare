@@ -257,9 +257,11 @@ it("adds SHA/SCA cards to an ApplicationV2 ability row without duplicating them"
     "perm",
     null,
   ]);
-  expect(inputsBy(element).shadow.value).toBe("4");
+  expect(
+    element.querySelector('[data-ts-lotr-section] [data-ts-lotr="shadow"]'),
+  ).toBeNull();
   expect(actor.update).not.toHaveBeenCalled();
-  expect(cards.map((card) => card.descendants().at(-1)?.text)).toEqual([
+  expect(cards.map((card) => card.querySelector("input")?.value)).toEqual([
     "4",
     "2",
   ]);
@@ -280,7 +282,9 @@ it("edits SHA/SCA alongside native scores, including an explicit zero over legac
   element.querySelector(".ability-scores")!.append(cha);
   const draw = () => {
     hooks.renderActorSheetV2(sheet);
-    return element.querySelectorAll("[data-ts-lotr-ability] .score input");
+    return element.querySelectorAll(
+      "[data-ts-lotr-ability] .ts-flat-value input",
+    );
   };
   expect(draw().map((i) => i.value)).toEqual(["0", "0"]);
   expect(actor.update).not.toHaveBeenCalled();
@@ -407,7 +411,8 @@ describe("character sheet", () => {
     expect(byKey.scars.getAttribute("value")).toBe("0");
     expect(byKey.miserable.checked).toBe(true);
     expect(byKey.livingStandard.getAttribute("value")).toBe("Poor");
-    expect(byKey.shadowpath.getAttribute("value")).toBe("Pride");
+    expect(byKey.shadowpath.value).toBe("Pride");
+    expect(byKey.shadowpath.getAttribute("rows")).toBe("5");
     expect(byKey.disfeat.getAttribute("value")).toBe("Silver hair");
   });
 
@@ -551,4 +556,39 @@ it("keeps bridge controls out of unrelated actor form submissions", () => {
   const { sheet, element } = makeSheet(makeActor());
   hooks.renderCharacterActorSheet(sheet);
   expect(inputsBy(element).shadow.getAttribute("name")).toBeFalsy();
+});
+it("keeps independent star states across draws and respects observer access", () => {
+  setup();
+  const actor = makeActor({
+    lotr5e: { attributes: { anguished: true, miserable: true } },
+    "tomeshare-import": { miserable: false },
+  });
+  const { sheet, element } = makeSheet(actor, { anchors: ["div.level-badge"] });
+  const draw = () => {
+    hooks.renderActorSheetV2(sheet);
+    return element.querySelectorAll("[data-ts-condition]");
+  };
+  draw();
+  const stars = draw();
+  expect(
+    element.querySelector('[data-ts-lotr-section] [data-ts-lotr="anguished"]'),
+  ).toBeNull();
+  expect(stars.map((b) => b.getAttribute("aria-pressed"))).toEqual([
+    "false",
+    "true",
+  ]);
+  expect(actor.update).not.toHaveBeenCalled();
+  for (const b of stars) {
+    b.fire("click", { target: b });
+    expect(actor.update).toHaveBeenLastCalledWith({
+      [`flags.tomeshare-import.${b.getAttribute("data-ts-condition")}`]:
+        b.getAttribute("data-ts-condition") === "miserable",
+    });
+  }
+  actor.isOwner = false;
+  for (const b of draw()) {
+    expect(b.getAttribute("disabled")).not.toBeNull();
+    b.fire("click", { target: b });
+  }
+  expect(actor.update).toHaveBeenCalledTimes(2);
 });

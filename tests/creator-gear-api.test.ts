@@ -127,6 +127,8 @@ function setup() {
   return { actor, calling, culture, rows, pack };
 }
 
+// Both weapon selectors use the stable entry ID of Pole, not a sorted index.
+const kit = { group1: "0", slot0_0_0: "4", slot0_0_1: "4" };
 it.each([
   ["Sword, Short", "sword-short", "", "shortsword"],
   ["Sword", "sword", "", ""],
@@ -159,7 +161,7 @@ it.each([
         }),
       };
     });
-    await applyGear(actor, rows, { calling, culture }, {});
+    await applyGear(actor, rows, { calling, culture }, kit);
     expect(actor.createEmbeddedDocuments.mock.calls[0]![1]).toContainEqual(
       expect.objectContaining({
         name,
@@ -177,7 +179,9 @@ it.each(["group", "slot"])(
     const { actor, rows, calling, culture } = setup();
     const context = { calling, culture };
     const selection =
-      which === "group" ? { group0: "99" } : { group0: "0", slot0_0_0: "99" };
+      which === "group"
+        ? { ...kit, group1: "99" }
+        : { ...kit, slot0_0_0: "99" };
     await expect(applyGear(actor, rows, context, selection)).rejects.toThrow();
     expect(actor.update).not.toHaveBeenCalled();
     expect(actor.createEmbeddedDocuments).not.toHaveBeenCalled();
@@ -194,10 +198,10 @@ it("refuses to guess after the pending reservation was written but not acknowled
       throw Error("lost acknowledgment");
     },
   );
-  await expect(applyGear(actor, rows, context, {})).rejects.toThrow(
+  await expect(applyGear(actor, rows, context, kit)).rejects.toThrow(
     "lost acknowledgment",
   );
-  await expect(applyGear(actor, rows, context, {})).rejects.toThrow(
+  await expect(applyGear(actor, rows, context, kit)).rejects.toThrow(
     /interrupted/,
   );
   expect(actor.createEmbeddedDocuments).not.toHaveBeenCalled();
@@ -213,10 +217,10 @@ it("keeps a lost completion acknowledgment from repeating the grant", async () =
     await write(patch);
     if (calls === 2) throw Error("lost acknowledgment");
   });
-  await expect(applyGear(actor, rows, context, {})).rejects.toThrow(
+  await expect(applyGear(actor, rows, context, kit)).rejects.toThrow(
     "lost acknowledgment",
   );
-  expect(await applyGear(actor, rows, context, {})).toBe(true);
+  expect(await applyGear(actor, rows, context, kit)).toBe(true);
   expect(actor.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
   expect(actor.system.currency).toEqual({ sp: 17, gp: 4 });
   expect((await gearModel(actor, rows, context)).summary).toContain(
@@ -226,8 +230,8 @@ it("keeps a lost completion acknowledgment from repeating the grant", async () =
 it("lets a duplicate click wait out the first in-flight apply without a second write", async () => {
   const { actor, rows, calling, culture } = setup();
   const context = { calling, culture };
-  const first = applyGear(actor, rows, context, {});
-  await expect(applyGear(actor, rows, context, {})).rejects.toThrow(
+  const first = applyGear(actor, rows, context, kit);
+  await expect(applyGear(actor, rows, context, kit)).rejects.toThrow(
     /current gear choice/,
   );
   await expect(first).resolves.toBe(true);
@@ -238,7 +242,7 @@ it("skips items the actor already owns and leaves existing sheet items untouched
   const context = { calling, culture };
   const owned = { type: "weapon", name: "Pole", flags: {} };
   actor.items.push(owned as unknown as (typeof actor.items)[number]);
-  expect(await applyGear(actor, rows, context, {})).toBe(true);
+  expect(await applyGear(actor, rows, context, kit)).toBe(true);
   const created = actor.createEmbeddedDocuments.mock.calls[0]![1] as {
     name: string;
     system: { quantity: number };
@@ -260,7 +264,7 @@ it("keeps the promised starting money when every gear item is already owned", as
     ["equipment", "Snacks (1 day)"],
   ] as const)
     actor.items.push({ type, name, flags: {} } as never);
-  expect(await applyGear(actor, rows, context, {})).toBe(true);
+  expect(await applyGear(actor, rows, context, kit)).toBe(true);
   expect(actor.createEmbeddedDocuments).not.toHaveBeenCalled();
   expect(actor.system.currency.sp).toBe(17);
   expect((await gearModel(actor, rows, context)).summary).toContain(
@@ -276,8 +280,10 @@ it("gearModel and applyGear API export validation", async () => {
   expect(model.valid).toBe(true);
   expect(typeof model.summary).toBe("string");
 
-  const selection = { group0: "0", slot0_0_0: "0" };
-  const success = await applyGear(actor, rows, context, selection);
+  expect(model.complete).toBe(false);
+  await expect(applyGear(actor, rows, context, {})).rejects.toThrow();
+  expect(actor.update).not.toHaveBeenCalled();
+  const success = await applyGear(actor, rows, context, kit);
   expect(success).toBe(true);
   expect(actor.system.currency.sp).toBe(17);
 });

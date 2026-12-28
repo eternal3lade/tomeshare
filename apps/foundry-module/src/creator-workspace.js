@@ -33,12 +33,12 @@ import {
   identityPatch,
 } from "./creator-identity.js";
 import { reviewHtml } from "./creator-review.js";
+import { sheetDetailsPatch } from "./creator-sheet-details.js";
 import { stylesStep } from "./creator-styles.js";
 import {
   STEP_IDS,
   applyOrder,
   dependents,
-  isOptionalStep,
   lostChoices,
   missingNotice,
   stepComplete,
@@ -104,6 +104,7 @@ function workspaceClass() {
     };
 
     #saveTimer;
+    #saving = Promise.resolve();
 
     constructor(actor) {
       super({
@@ -244,6 +245,8 @@ function workspaceClass() {
       if (state.committed) await app.#refreshFeatures();
       if (!state.committed) state.featurePicks = [];
       if (state.featurePicks.length) state.step = "features";
+      if (state.committed && state.step === "equipment")
+        await app.#prepareGear();
       await app.render(true);
       return app;
     }
@@ -308,6 +311,7 @@ function workspaceClass() {
           };
           s.error = "";
           this.#save();
+          if (step === "calling") return this.render();
         }),
       );
       el.querySelectorAll("input[type=search]").forEach((input) => {
@@ -338,12 +342,18 @@ function workspaceClass() {
         });
       });
       el.querySelectorAll("select[data-gear]").forEach((select) => {
-        select.addEventListener("change", () => {
+        select.addEventListener("change", async () => {
+          if (this.state.busy) return;
+          const key = select.dataset.gear;
+          this.state.error = "";
           this.state.gearSel = {
             ...this.state.gearSel,
-            [select.dataset.gear]: select.value,
+            [key]: select.value,
           };
+          await this.#prepareGear();
           this.#save();
+          await this.render();
+          this.element.querySelector(`select[data-gear="${key}"]`)?.focus();
         });
       });
       el.querySelectorAll("[data-score]").forEach((node) => {
@@ -418,10 +428,10 @@ function workspaceClass() {
             (["culture", "subculture"].includes(id)
               ? stepComplete(id, s)
               : s.selected[id]) ||
-            (id === "equipment" && Object.keys(s.gearSel).length) ||
+            (id === "equipment" && s.gearComplete) ||
             (id === "identity" && Object.keys(s.identity).length) ||
             s.steps?.[id];
-          return `<button type="button" data-action="step" data-value="${id}" ${id === s.step ? 'aria-current="true"' : ""}>${featuresDone || (done && id !== s.step) ? '<i class="ok">✓</i>' : `<i>${i + 1}</i>`}<span>${esc(label)}</span>${id === "equipment" && isOptionalStep(id) ? '<small class="grow"></small><small>optional</small>' : ""}${id === "identity" && s.skipped.has(id) ? '<small class="grow"></small><small>skipped</small>' : ""}${id === "patron" && (s.selected.patron || s.skipped.has(id)) ? `<small class="grow"></small><small>${s.selected.patron ? "done" : "skipped"}</small>` : ""}</button>`;
+          return `<button type="button" data-action="step" data-value="${id}" ${id === s.step ? 'aria-current="true"' : ""}>${featuresDone || (done && id !== s.step) ? '<i class="ok">✓</i>' : `<i>${i + 1}</i>`}<span>${esc(label)}</span>${id === "identity" && s.skipped.has(id) ? '<small class="grow"></small><small>skipped</small>' : ""}${id === "patron" && (s.selected.patron || s.skipped.has(id)) ? `<small class="grow"></small><small>${s.selected.patron ? "done" : "skipped"}</small>` : ""}</button>`;
         })
         .join("");
       return `<nav><p class="caps">Character Creator</p>${buttons}<small class="grow"></small><small>Choices apply to ${esc(this.actor.name)} in this world. Nothing is deleted.</small></nav>`;
@@ -648,12 +658,12 @@ function workspaceClass() {
     #choiceHtml(step) {
       const s = this.state;
       if (
-        !["culture", "calling", "background"].includes(step) ||
-        !s.selected?.[step] ||
+        (!step.startsWith("feature:") && !s.selected?.[step]) ||
         s.applied?.has(step)
       )
         return "";
       const groups = s.choiceGroups?.[step];
+      if (groups === null) return "";
       if (!groups)
         return `<section class="card"><p class="hint">Checking advancement choices…</p></section>`;
       const asked = groups.filter((group) => !autoAnswer(group));
@@ -664,6 +674,12 @@ function workspaceClass() {
           const controls = Array.from({ length: group.count }, (_, index) => {
             const value = chosen[index] ?? "";
             const options = (group.options ?? [])
+              .filter(
+                ({ value: candidate }) =>
+                  group.__kind === "asi" ||
+                  candidate === value ||
+                  !chosen.includes(candidate),
+              )
               .map(
                 (option) =>
                   `<option value="${esc(option.value)}" ${value === option.value ? "selected" : ""}>${esc(option.label)}${option.text ? ` — ${esc(option.text)}` : ""}</option>`,
@@ -726,12 +742,17 @@ function workspaceClass() {
               ? s.featurePicks.includes(r.uuid)
               : s.selected[step]?.uuid === r.uuid;
           const name = esc(r.name);
-          return `<article class="card compact${picked ? " picked" : ""}" data-card="${step}" data-name="${name}" data-book="${filter.value(r)}">
+          const controls = !picked
+            ? ""
+            : r.rule
+              ? branchHtml(r.rule, s.subculture)
+              : this.#choiceHtml(feature ? `feature:${r.id}` : step);
+          return `<div data-card="${step}" data-name="${name}" data-book="${filter.value(r)}">${controls}<article class="card compact${picked ? " picked" : ""}">
               <details data-doc="${esc(dkey)}"${s.openDocs.has(dkey) ? " open" : ""}><summary data-action="reviewDoc"><i class="fa-solid fa-book-open" aria-hidden="true" title="Read entry"></i><b>${name}</b>${src ? `<small>${esc(src)}</small>` : ""}</summary><div class="doc-body">${s.docs[dkey] ?? '<p class="hint">Loading…</p>'}</div></details>
-              <button type="button" class="pick" data-action="${feature ? "addFeat" : "select"}" data-step="${step}" data-uuid="${esc(r.uuid)}" aria-pressed="${picked}" aria-label="${picked ? "Unselect" : "Select"} ${name}">${picked ? "✓" : '<span class="pick-outline" aria-hidden="true"></span>'}</button>${r.rule && picked ? branchHtml(r.rule, s.subculture) : ""}</article>`;
+              <button type="button" class="pick" data-action="${feature ? "addFeat" : "select"}" data-step="${step}" data-uuid="${esc(r.uuid)}" aria-pressed="${picked}" aria-label="${picked ? "Unselect" : "Select"} ${name}">${picked ? "✓" : '<span class="pick-outline" aria-hidden="true"></span>'}</button></article></div>`;
         })
         .join("");
-      return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p>${esc(hint)}</p>${filter.control}<input type="search" placeholder="Filter…" aria-label="Filter ${esc(step)}"><div data-focus="${step}"></div>${cards || `<p class="hint">No imported ${type} options are available. Ask your GM to share the Items compendium.</p>`}${this.#choiceHtml(step)}</div>`;
+      return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p>${esc(hint)}</p>${filter.control}<input type="search" placeholder="Filter…" aria-label="Filter ${esc(step)}"><div data-focus="${step}"></div>${cards || `<p class="hint">No imported ${type} options are available. Ask your GM to share the Items compendium.</p>`}</div>`;
     }
 
     async #prepareBackground() {
@@ -792,7 +813,7 @@ function workspaceClass() {
     #features() {
       const s = this.state;
       if (!s.committed)
-        return `<div>${this.#caps("features")}<h1>Features</h1><p>Your ability scores, culture, calling, and background are ready to be written to the sheet, in that order. Applying them opens any remaining advancement prompts once each.</p>${this.#planList()}<button type="button" class="primary" data-action="commit"><i class="fa-solid fa-feather"></i> Apply to sheet</button></div>`;
+        return `<div>${this.#caps("features")}<h1>Features</h1><p>Your ability scores, culture, calling, and background are ready to be written to the sheet, in that order. Applying them opens any remaining advancement prompts once each.</p>${this.#planList()}<button type="button" class="primary" data-action="commit"><i class="fa-solid fa-feather"></i> ${s.conflict ? "Review changes and retry" : "Apply to sheet"}</button></div>`;
       if (!s.featuresLoaded)
         return `<div>${this.#caps("features")}<h1>Features</h1><p class="error">Could not load feature choices. Reopen the Creator to retry.</p></div>`;
       if (!s.feats.length)
@@ -816,7 +837,7 @@ function workspaceClass() {
       const s = this.state;
       if (!s.gearHtml)
         return `<div>${this.#caps("equipment")}<h1>Starting Equipment</h1><p class="hint">Loading…</p></div>`;
-      return `<div>${this.#caps("equipment")}<h1>Starting Equipment</h1><p>Adjust any choices marked with a selector. Equipment is added when you finish.</p>${s.gearHtml}</div>`;
+      return `<div>${this.#caps("equipment")}<h1>Starting Equipment</h1><p>Choose a kit, then pick each weapon or tool it calls for. Equipment is added at Finish.</p>${s.gearHtml}</div>`;
     }
 
     #identity() {
@@ -891,6 +912,16 @@ function workspaceClass() {
         target.dataset.action === "next"
           ? STEP_IDS[STEP_IDS.indexOf(s.step) + 1]
           : target.dataset.value;
+      if (
+        s.step === "equipment" &&
+        !s.gearComplete &&
+        STEP_IDS.indexOf(dest) > STEP_IDS.indexOf("equipment")
+      ) {
+        s.error = missingNotice("equipment");
+        await this.render();
+        this.element.querySelector("select[data-gear]:invalid")?.focus();
+        return;
+      }
       if (
         s.featurePicks.length &&
         STEP_IDS.indexOf(dest) > STEP_IDS.indexOf("features")
@@ -969,9 +1000,17 @@ function workspaceClass() {
         s.gearSummary = "";
         return;
       }
-      const model = await gearModel(this.actor, s.rows, context);
-      s.gearHtml = model.html;
-      s.gearSummary = model.summary;
+      try {
+        const model = await gearModel(this.actor, s.rows, context, s.gearSel);
+        s.gearHtml = model.html;
+        s.gearSummary = model.summary;
+        s.gearComplete = model.complete;
+        s.gearSel = model.selection;
+      } catch (error) {
+        s.gearComplete = false;
+        s.gearHtml = `<p class="error">${esc(error.message)}</p>`;
+        s.gearSummary = "Equipment unavailable";
+      }
     }
 
     // Cheap identity of the sheet plus our own apply progress: anything that
@@ -979,7 +1018,14 @@ function workspaceClass() {
     // pending commit.
     #core() {
       const o = { ...this.actor.toObject() };
-      // Omit only the autosave field. Never mutate shared item metadata.
+      // Foundry stamps actor metadata even on draft-only writes. Keep
+      // all actual sheet data and embedded item metadata in the guard.
+      if (o._stats) {
+        o._stats = { ...o._stats };
+        delete o._stats.modifiedTime;
+        delete o._stats.lastModifiedBy;
+        if (!Object.keys(o._stats).length) delete o._stats;
+      }
       if (o.flags?.tomeshare) {
         o.flags = { ...o.flags, tomeshare: { ...o.flags.tomeshare } };
         delete o.flags.tomeshare.creatorDraft;
@@ -1004,6 +1050,17 @@ function workspaceClass() {
       };
     }
 
+    async #renderPick(uuid) {
+      this.state.openDocs.clear();
+      await this.render();
+      const card = [...this.element.querySelectorAll(".pick")]
+        .find((button) => button.dataset.uuid === uuid)
+        ?.closest("[data-card]");
+      card?.scrollIntoView({
+        block: card.querySelector("select") ? "start" : "nearest",
+      });
+    }
+
     static async #onSelect(event, target) {
       const s = this.state;
       const step = target.dataset.step;
@@ -1021,7 +1078,7 @@ function workspaceClass() {
         this.#invalidateChoices("culture");
         await this.#prepareChoices("culture");
         this.#save();
-        await this.render();
+        await this.#renderPick(target.dataset.uuid);
         return;
       }
       if (s.applied?.has(step)) return; // applied choices are locked
@@ -1042,6 +1099,7 @@ function workspaceClass() {
         delete s.selected[key];
         if (key === "equipment") {
           s.gearSel = {};
+          s.gearComplete = false;
           s.gearHtml = undefined;
           s.gearSummary = "";
         }
@@ -1054,7 +1112,7 @@ function workspaceClass() {
       if (["culture", "calling", "background"].includes(step))
         await this.#prepareChoices(step);
       this.#save();
-      await this.render();
+      await this.#renderPick(row.uuid);
     }
 
     async #confirmChange(lost) {
@@ -1146,7 +1204,7 @@ function workspaceClass() {
     static async #onCommit(event, target) {
       target.disabled = true;
       try {
-        await this.#commitCore();
+        await this.#commitCore(true);
       } finally {
         if (this.state.error) target.disabled = false;
       }
@@ -1155,7 +1213,7 @@ function workspaceClass() {
     // The apply itself, callable from the button or automatically when the
     // user reaches the Features step (the confirmation box was removed).
     // An instance method, not static: actions run with the app as receiver.
-    async #commitCore() {
+    async #commitCore(explicit = false) {
       const s = this.state;
       const actor = this.actor;
       if (s.busy) return; // duplicate clicks never double-apply
@@ -1166,11 +1224,31 @@ function workspaceClass() {
       clearTimeout(this.#saveTimer);
       this.#saveTimer = undefined;
       try {
-        if (s.snapshot && s.snapshot !== this.#core())
-          throw Error(
-            "The sheet changed outside the Creator. Close and reopen it.",
+        await this.#saving;
+        const current = this.#core();
+        if (s.snapshot && s.snapshot !== current) {
+          s.step = "features";
+          const retry = explicit && s.conflict === current;
+          s.conflict = current;
+          const before = JSON.parse(s.snapshot),
+            after = JSON.parse(current);
+          const fields = [
+            ...new Set([...Object.keys(before), ...Object.keys(after)]),
+          ].filter(
+            (key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]),
           );
-        s.snapshot = this.#core();
+          const notice =
+            "The sheet changed outside the Creator. Review the changes before applying the remaining choices.";
+          if (!retry) throw Error(notice);
+          const accepted =
+            await globalThis.foundry?.applications?.api?.DialogV2?.confirm?.({
+              title: "Continue with the updated sheet?",
+              content: `<p>Changed sections: ${esc(fields.join(", "))}.</p><p>Keep the current sheet and apply remaining choices? ${s.scoresApplied ? "Applied scores will not be rewritten." : "The selected ability scores will replace current scores."}</p>`,
+            });
+          if (!accepted || current !== this.#core()) throw Error(notice);
+        }
+        s.conflict = undefined;
+        s.snapshot = current;
         // The sheet is the authority on what already completed: an item the
         // user added by other means while we were open (drag-drop, another
         // module) is applied, never re-granted. The score step is not
@@ -1217,12 +1295,27 @@ function workspaceClass() {
             throw Error(choiceError);
           }
           const row = s.selected[step];
-          const ok = await applyChoice(
-            actor,
-            row,
-            step === "culture" ? s.subculture : undefined,
-            s.answers?.[step] ?? {},
-          );
+          let ok;
+          try {
+            ok = await applyChoice(
+              actor,
+              row,
+              step === "culture" ? s.subculture : undefined,
+              s.answers?.[step] ?? {},
+            );
+          } finally {
+            // A native batch can land before its follow-up grants fail.
+            // Resume only a matching source; never create it twice.
+            if (
+              !ok &&
+              this.#sourceDocs()[step]?.flags?.tomeshare?.entryId ===
+                row.entry &&
+              row.entry
+            ) {
+              s.applied.add(step);
+              s.snapshot = this.#core();
+            }
+          }
           if (!ok)
             throw Error(
               `The ${step} advancement was left open. Complete it, then apply again.`,
@@ -1242,6 +1335,23 @@ function workspaceClass() {
         s.busy = false;
       }
       await this.render();
+    }
+
+    async #planFeature(row) {
+      const step = `feature:${row.id}`;
+      const doc = await game.packs.get(row.collection)?.getDocument(row.id);
+      if (!doc) throw Error(`Unable to load ${row.name}.`);
+      const data = doc.toObject();
+      const hasBonus = Object.values(data.system.advancement ?? {}).some(
+        (node) => node.type === "AbilityScoreImprovement",
+      );
+      // An empty plan means fixed bonuses only. Leave unrelated feature flows native.
+      this.state.choiceGroups[step] = hasBonus
+        ? (await planBackground(this.actor, row, data)).map((group) => ({
+            ...group,
+            step,
+          }))
+        : null;
     }
 
     async #refreshFeatures() {
@@ -1266,6 +1376,8 @@ function workspaceClass() {
           groups.add(group);
           return true;
         });
+        for (const uuid of s.featurePicks)
+          await this.#planFeature(s.feats.find((row) => row.uuid === uuid));
         s.featuresLoaded = true;
       } catch {
         s.feats = [];
@@ -1299,24 +1411,50 @@ function workspaceClass() {
         group = s.featureGroups.get(uuid);
       if (s.busy || !s.committed || !group) return;
       const clear = s.featurePicks.includes(uuid);
+      if (!clear) {
+        s.busy = true;
+        try {
+          await this.#planFeature(s.feats.find((row) => row.uuid === uuid));
+        } catch (error) {
+          s.error = error.message;
+          return this.render();
+        } finally {
+          s.busy = false;
+        }
+      }
       s.featurePicks = s.featurePicks.filter(
         (id) => s.featureGroups.get(id) !== group,
       );
       if (!clear) s.featurePicks.push(uuid);
       s.error = "";
       this.#save();
-      await this.render();
+      await this.#renderPick(uuid);
     }
     async #applyFeatures() {
       const s = this.state;
       s.busy = true;
       clearTimeout(this.#saveTimer);
       try {
+        await this.#saving;
         await this.#refreshFeatures();
         if (!s.featuresLoaded) throw Error("Could not verify feature choices.");
-        for (const uuid of [...s.featurePicks]) {
+        const picks = s.featurePicks.map((uuid) =>
+          s.feats.find((row) => row.uuid === uuid),
+        );
+        for (const row of picks) {
+          const groups = s.choiceGroups[`feature:${row.id}`];
+          if (groups && validateChoices(groups, s.answers))
+            throw Error(
+              `Complete ${groups.map((g) => g.label).join(", ")} for ${row.name}.`,
+            );
+        }
+        for (const { uuid } of picks) {
           const row = s.feats.find((r) => r.uuid === uuid);
-          if (!row || !(await applyChoice(this.actor, row)))
+          const key = `feature:${row?.id}`;
+          const answers = s.choiceGroups[key]
+            ? (s.answers[key] ?? {})
+            : undefined;
+          if (!row || !(await applyChoice(this.actor, row, undefined, answers)))
             throw Error(
               "Feature not applied. Review your choices and try again.",
             );
@@ -1355,8 +1493,16 @@ function workspaceClass() {
       try {
         if (!s.committed) throw Error("Apply your core choices first.");
         const context = this.#sourceDocs();
-        if (context.culture || context.background)
+        clearTimeout(this.#saveTimer);
+        await this.#saving;
+        if (context.culture || context.background || context.calling) {
+          await this.#prepareGear();
+          if (!s.gearComplete) {
+            s.step = "equipment";
+            throw Error("Choose all starting equipment before finishing.");
+          }
           await applyGear(actor, s.rows, context, s.gearSel);
+        }
         // A patron picked at the Patron step is written through the same
         // validator identity fields use; untouched drafts leave the flag as is.
         // The patron's printed entry is granted once at this moment, never at
@@ -1364,7 +1510,15 @@ function workspaceClass() {
         if (s.selected.patron) await applyPatronGrant(actor, s.selected.patron);
         const identity = { ...s.identity };
         if (s.selected.patron) identity.patron = s.selected.patron.uuid;
-        const patch = identityPatch(actor, identity, patrons(s.rows ?? []));
+        const patch = {
+          ...identityPatch(actor, identity, patrons(s.rows ?? [])),
+          ...sheetDetailsPatch(actor, {
+            ...context,
+            culture:
+              (s.rows ?? []).find((r) => r.uuid === s.selected.culture?.uuid)
+                ?.data ?? context.culture,
+          }),
+        };
         if (Object.keys(patch).length) await actor.update(patch);
         await stylesStep(actor);
         // Success clears the saved draft; it must never resume again.
@@ -1408,13 +1562,17 @@ function workspaceClass() {
       if (!s || s.finished) return;
       clearTimeout(this.#saveTimer);
       this.#saveTimer = setTimeout(() => {
-        persistDraft(
-          this.actor,
-          serializeDraft(
-            s,
-            draftScope(this.actor, CreatorWorkspaceApp.#scope()),
-          ),
-        ).catch(() => {});
+        this.#saving = this.#saving
+          .then(() =>
+            persistDraft(
+              this.actor,
+              serializeDraft(
+                s,
+                draftScope(this.actor, CreatorWorkspaceApp.#scope()),
+              ),
+            ),
+          )
+          .catch(() => false);
       }, 800);
     }
 
@@ -1424,6 +1582,7 @@ function workspaceClass() {
       this.#saveTimer = undefined;
       const s = this.state;
       if (!s || s.finished) return true;
+      await this.#saving;
       return persistDraft(
         this.actor,
         serializeDraft(s, draftScope(this.actor, CreatorWorkspaceApp.#scope())),

@@ -510,7 +510,9 @@ function mountCreator(sheet, element) {
   if (existing) return;
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "tomeshare-creator";
+  // ApplicationV2 otherwise captures the pointer for dragging on slight movement.
+  button.className = "tomeshare-creator header-control";
+  button.dataset.action = "tomeshareCreator";
   button.style.cssText =
     "width:auto;flex:0 0 auto;height:24px;padding:0 8px;pointer-events:auto;color:inherit";
   button.title = "Character Creator";

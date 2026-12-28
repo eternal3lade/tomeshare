@@ -198,6 +198,33 @@ it.each([
   expect(forNewItem).not.toHaveBeenCalled();
   expect(actor.items).toEqual([]);
 });
+it("keeps a single Creator click out of Foundry header drag capture", async () => {
+  const { actor } = setup();
+  const on = vi.fn();
+  vi.stubGlobal("Hooks", { on });
+  registerCreator();
+  const mount = on.mock.calls.find(
+    ([key]) => key === "renderCharacterActorSheet",
+  )![1];
+  const button = {
+    className: "",
+    style: {},
+    dataset: {},
+    addEventListener: vi.fn(),
+  };
+  vi.stubGlobal("document", { createElement: () => button });
+  const header = { querySelector: () => null, insertBefore: vi.fn() };
+  mount({ actor }, { querySelector: () => header });
+  // ApplicationV2 captures pointer movement unless the target is a header-control.
+  expect(button.className.split(" ")).toContain("header-control");
+  const click = button.addEventListener.mock.calls.find(
+    ([type]) => type === "click",
+  )![1];
+  openWorkspace.mockClear();
+  await click({ stopPropagation: vi.fn() });
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(actor);
+  openWorkspace.mockClear();
+});
 it("offers a sheet action to owners only; review and cancel do not mutate", async () => {
   const { actor, docs, item } = setup();
   const calling = item("class", "c".repeat(16));

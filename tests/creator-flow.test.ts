@@ -10,7 +10,7 @@ import {
 
 // Synthetic fixtures only (docs/AGENTS.md rule 2).
 describe("approved step order", () => {
-  it("orders culture and calling before abilities, gear and identity optional, review last", () => {
+  it("orders culture and calling before abilities, gear checked and identity optional, review last", () => {
     expect(STEP_IDS).toEqual([
       "culture",
       "subculture",
@@ -24,7 +24,9 @@ describe("approved step order", () => {
       "review",
     ]);
     expect(steps[3]![1]).toBe("Ability Scores");
-    expect(isOptionalStep("equipment")).toBe(true);
+    expect(isOptionalStep("equipment")).toBe(false);
+    expect(stepComplete("equipment", {})).toBe(false);
+    expect(stepComplete("equipment", { gearComplete: true })).toBe(true);
     expect(isOptionalStep("identity")).toBe(true);
     expect(isOptionalStep("patron")).toBe(true);
     expect(isOptionalStep("review")).toBe(true);
@@ -72,7 +74,7 @@ describe("required picks validation", () => {
 
   it("never blocks optional steps", () => {
     const s = { selected: {}, applied: new Set() };
-    for (const step of ["equipment", "identity", "patron", "review"])
+    for (const step of ["identity", "patron", "review"])
       expect(stepComplete(step, s)).toBe(true);
   });
 });

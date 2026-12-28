@@ -97,7 +97,11 @@ it("previews the selected PDF without upload and imports that same snapshot only
   expect(dialogs[1].content).toContain("Remove: 0");
   expect(item.importDocument).not.toHaveBeenCalled();
   expect(page.importDocument).not.toHaveBeenCalled();
+  expect(dialogs[1].content).not.toContain("Press F5");
   await dialogs[1].buttons.import.callback();
+  expect(dialogs[2].content).toContain("Press F5 to reload the world");
+  expect(dialogs[2].content).toContain("system-specific settings");
+  expect(dialogs[2].content).toContain("character sheets");
   expect(made.reduce((n, p) => n + p.importDocument.mock.calls.length, 0)).toBe(
     2,
   );
@@ -1144,4 +1148,24 @@ it("reports monotonic percentages including link and replay, with 100 only after
     expect(seen).toEqual([...seen].sort((a, b) => a - b));
     if (!replay) expect(seen.some((v) => v > 25 && v < 99)).toBe(true);
   }
+});
+it("stamps the world's game system on a successful import of a registered book", async () => {
+  const data = {
+    ...bundle,
+    book: { ...book, title: "Keepers of the Elven Rings" },
+  };
+  const { run } = await setup(data);
+  const game = (globalThis as unknown as { game: Record<string, unknown> })
+    .game;
+  const set = vi.fn();
+  game.settings = { get: () => ({}), set };
+  // A dry run previews but never enables a system's sheet rules.
+  await run(true);
+  expect(set).not.toHaveBeenCalledWith("tomeshare-import", "system", "lotr5e");
+  expect(await run()).toMatchObject({
+    actions: { create: 2 },
+    systemName: "The Lord of the Rings 5e",
+    systemRulesChanged: true,
+  });
+  expect(set).toHaveBeenCalledWith("tomeshare-import", "system", "lotr5e");
 });

@@ -1,5 +1,9 @@
 # Decision Log
 
+## Creator · 2026-12-27 · Sheet checkpoints and equipment
+
+Keep the automatic core checkpoint at Features: native advancement needs the actual actor to determine eligible features. Finish grants only the active equipment branch. Ignore draft-only actor timestamps, not sheet content; an outside edit must stop automatic application and require explicit confirmation to retry.
+
 ## Creator · 2026-12-27 · Advancement and choice handling
 
 Keep native advancement validation and completion hooks. Scope required trait choices to Creator managers, and only request automatic application for features with deterministic outcomes. Stage feature picks by source until forward navigation. Extract Core patrons in the browser using the existing profile, not by scanning journals or hardcoding names.
@@ -98,3 +102,15 @@ Keep v1 and stable IDs unchanged. Compare SHA-256 of the canonical validated ent
 **Decision:** `validateChoices` validates only the steps represented by the supplied choice groups; answers for other Creator steps remain persisted but are outside that validation pass.
 
 **Consequences:** Required, unknown, duplicate, and cross-group checks still apply within the active step, while saved answers from earlier selections no longer block later steps or silent advancement.
+
+## DL-016 · 2026-12-27 · Accepted — import selects the game system; the first import enables its sheet rules
+
+**Context:** The import dialog listed books flat. More game systems are planned, each potentially needing different character-sheet changes, and today the native LOTR sheet rules were only a manual world toggle unrelated to what was actually imported.
+
+**Decision:** `books.js` declares a `SYSTEMS` registry (id, name, `sheetMode`); every book names its `system`. The import dialog leads with the system dropdown and only lists that system's books (preselected while exactly one system is supported or matches the world's last import). A successful non-dry-run import of a registered book stamps the world setting `tomeshare-import.system`; `nativeLotrActive` reads that stamp (the manual `nativeLotr` toggle remains a supported legacy path). Sheet rules therefore take effect on the next world load, and the completion box says so explicitly.
+
+**Consequences:** A fresh world becomes a LOTR5e world by importing a LOTR5e book — no hidden settings step. Future systems add a `SYSTEMS` entry plus their own install branch keyed on `sheetMode`; the dialog, filtering, and stamping need no further change. Worlds keep one active system stamp; a different system's book replaces it on import.
+
+**rc.41 · Reload reminder (supersedes DL-016 notification condition):** Show the F5 prompt at the top of every successful import dialog. A matching world setting does not prove the client has reloaded.
+
+**rc.42 · Character Creator:** Use the native `header-control` class so a one-pixel movement during a click does not redirect the click to the sheet header. Verified with a synthetic character on a Foundry ApplicationV2 frame in Edge.

@@ -12,10 +12,7 @@ export function identityHtml(actor, identity = {}, _patrons = []) {
     identity.biography ?? actor?.system?.details?.biography?.value ?? "",
   );
   const physical = String(
-    identity.physical ?? actor?.system?.details?.physical ?? "",
-  );
-  const narrative = String(
-    identity.narrative ?? actor?.system?.details?.narrative ?? "",
+    identity.physical ?? actor?.system?.details?.appearance ?? "",
   );
 
   return `<div class="ts22-identity">
@@ -24,7 +21,6 @@ export function identityHtml(actor, identity = {}, _patrons = []) {
   <label>Token <input type="text" data-identity="token" value="${escapeHtml(token)}"/> <button type="button" data-image="token">Browse…</button></label>
   <label>Biography <textarea data-identity="biography">${escapeHtml(biography)}</textarea></label>
   <label>Physical Appearance <textarea data-identity="physical">${escapeHtml(physical)}</textarea></label>
-  <label>Narrative &amp; Notes <textarea data-identity="narrative">${escapeHtml(narrative)}</textarea></label>
 </div>`;
 }
 
@@ -55,8 +51,7 @@ export function identityPatch(actor, identity = {}, patrons = []) {
   const origPortrait = actor.img ?? "";
   const origToken = actor.prototypeToken?.texture?.src ?? "";
   const origBio = actor.system?.details?.biography?.value ?? "";
-  const origPhys = actor.system?.details?.physical ?? "";
-  const origNarr = actor.system?.details?.narrative ?? "";
+  const origPhys = actor.system?.details?.appearance ?? "";
 
   if (Object.hasOwn(identity, "name")) {
     const v = String(identity.name ?? "").trim();
@@ -89,14 +84,7 @@ export function identityPatch(actor, identity = {}, patrons = []) {
   if (Object.hasOwn(identity, "physical")) {
     const v = String(identity.physical ?? "");
     if (v !== origPhys) {
-      patch["system.details.physical"] = v;
-    }
-  }
-
-  if (Object.hasOwn(identity, "narrative")) {
-    const v = String(identity.narrative ?? "");
-    if (v !== origNarr) {
-      patch["system.details.narrative"] = v;
+      patch["system.details.appearance"] = v;
     }
   }
 
