@@ -191,3 +191,12 @@ it("applies only the eligible style to native weapon rolls", () => {
   calling.system.levels = 1;
   expect(roll("archery", "twoHanded", "Attack")).toEqual(["1d8"]);
 });
+it("uses a validated inline fighting style instead of opening the dialog", async () => {
+  const { actor, calling, wait, grant } = fixture();
+  Object.assign(calling.flags.tomeshare, { creatorStylePick: "defence" });
+  await stylesStep(actor);
+  expect(wait).not.toHaveBeenCalled();
+  expect(grant.update).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "Fighting Style: Defence" }),
+  );
+});

@@ -29,6 +29,14 @@ function rules(source: string): { selector: string; body: string }[] {
   return out;
 }
 const parsed = rules(css);
+
+it("centers the Creator square and check in their circular buttons", () => {
+  const pick = decls(".ts22 button.pick").join(" ");
+  expect(pick).toMatch(/border-radius:\s*50%/);
+  expect(pick).toMatch(/place-items:\s*center/);
+  expect(pick).toMatch(/line-height:\s*1;/);
+  expect(pick).toContain("Segoe UI Symbol");
+});
 function decls(selector: string): string[] {
   return parsed
     .filter((r) =>
@@ -123,4 +131,10 @@ it("keeps prose, labels and controls consistently aligned", () => {
       );
   expect(decls(".ts22 .line").join(";")).toMatch(/text-align:\s*left/);
   expect(decls(".ts22 .line span").join(";")).toMatch(/text-align:\s*right/);
+});
+it("draws a large hollow square inside the circular unselected button", () => {
+  const square = decls(".ts22 button.pick .pick-outline").join(";");
+  expect(square).toMatch(/width:\s*15px/);
+  expect(square).toMatch(/border:\s*2px solid currentColor/);
+  expect(square).toMatch(/background:\s*transparent/);
 });

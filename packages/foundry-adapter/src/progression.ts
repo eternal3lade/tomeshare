@@ -78,6 +78,17 @@ export function advancementNodeId(seed: string, key: string): string {
     .slice(0, 16);
 }
 
+export function normalizeProficiencyName(name: string) {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/’/g, "'")
+    .replace(/[.,;:]/g, "")
+    .replace(/^(?:the|a|an)\s+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function resolve(category: string, name: unknown) {
   if (typeof name !== "string" || !Object.hasOwn(traits, category)) return;
   let key = name.trim().toLowerCase().replace(/’/g, "'").replace(/\.$/, "");
@@ -139,6 +150,7 @@ export function mapProgression(
   entry: ContentEntry,
   bundleId: string,
   skillKeys?: Record<string, string>,
+  toolKeys?: Record<string, string>,
 ): DocumentPayload | null {
   if (entry.kind !== "class" && entry.kind !== "subclass") return null;
   const fields = new Map<string, unknown>();
@@ -149,11 +161,16 @@ export function mapProgression(
     }
   function proficiency(category: string, name: unknown) {
     if (category === "skills" && skillKeys && typeof name === "string") {
-      const label = name.trim().toLowerCase();
+      const label = normalizeProficiencyName(name);
       const key = Object.hasOwn(skillKeys, label)
         ? skillKeys[label]
         : undefined;
       return key && /^[a-zA-Z0-9_-]+$/.test(key) ? `skills:${key}` : undefined;
+    }
+    if (category === "tools" && toolKeys && typeof name === "string") {
+      const label = normalizeProficiencyName(name);
+      const key = Object.hasOwn(toolKeys, label) ? toolKeys[label] : undefined;
+      return key && /^[a-zA-Z0-9_-]+$/.test(key) ? `tool:${key}` : undefined;
     }
     return resolve(category, name);
   }

@@ -269,3 +269,14 @@ describe("draftScope", () => {
     );
   });
 });
+it("persists inline choices without restoring answers for a missing source", () => {
+  const answers = { calling: { skill1: ["skills:ath", "skills:ste"] } };
+  const draft = serializeDraft(
+    { selected: { calling: callingRow }, answers, step: "background" },
+    scope,
+  );
+  expect(restoreDraft(draft, { scope, rows }).answers).toEqual(answers);
+  expect(restoreDraft(draft, { scope, rows: [] }).answers).toEqual({
+    calling: { skill1: ["skills:ath", "skills:ste"] },
+  });
+});

@@ -1,4 +1,25 @@
 import { reconcileWeaponGrants } from "./creator-weapons.js";
+import { nativeLotrActive } from "./lotr-mode.js";
+
+const NATIVE_SKILL_ALIASES = {
+  mdc: ["medicine", "med"],
+  lor: ["lore", "old lore", "his", "history", "arc", "arcana"],
+  rid: ["riddle", "rel", "religion"],
+  hun: ["hunting"],
+  exp: ["exploration", "explore"],
+  tra: ["tradition", "travel", "sur", "survival"],
+};
+
+const nativeSkillAliases = () => {
+  const skills = globalThis.CONFIG?.DND5E?.skills ?? {};
+  return Object.fromEntries(
+    Object.entries(NATIVE_SKILL_ALIASES)
+      .filter(([key]) => skills[key])
+      .flatMap(([key, names]) =>
+        names.map((name) => [name.toLowerCase(), key]),
+      ),
+  );
+};
 
 export function collectSkillKeys() {
   const out = {};
@@ -30,14 +51,92 @@ export function collectSkillKeys() {
       if (n) out[n] ??= key;
     }
   }
+  // Native labels are registered only when the running system actually has
+  // that skill key. Stock systems therefore receive precisely their old keys.
+  if (nativeLotrActive()) {
+    const skills = globalThis.CONFIG?.DND5E?.skills ?? {};
+    for (const [key, aliases] of Object.entries(NATIVE_SKILL_ALIASES)) {
+      if (!skills[key]) continue;
+      for (const alias of aliases) {
+        const n = norm(alias);
+        if (n) out[n] ??= key;
+      }
+    }
+  }
   return out;
 }
+
+/** Printed tool names → the tool keys accepted by native Trait advancements. */
+export function collectToolKeys() {
+  const out = {};
+  if (!nativeLotrActive()) return out;
+  const config = globalThis.CONFIG?.DND5E ?? {};
+  const norm = (value) =>
+    String(value ?? "")
+      .toLowerCase()
+      .replace(/[.,;:]/g, "")
+      .replace(/^(?:the|a|an)\s+/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const add = (name, key) => {
+    const normalized = norm(name);
+    if (normalized && !Object.hasOwn(out, normalized)) out[normalized] = key;
+  };
+  for (const [key, tool] of Object.entries(config.tools ?? {})) {
+    if (!tool || typeof tool !== "object" || !tool.id) continue;
+    add(key, key);
+    for (const label of [tool.label, tool.name])
+      if (typeof label === "string") add(label, key);
+  }
+  // Both the printed item and proficiency refer to the same actor key.
+  if (
+    config.toolProficiencies?.pipes ||
+    config.toolProficiencies?.pipe ||
+    config.tools?.pipes
+  ) {
+    out.pipe = out.pipes = "pipes";
+  }
+  return out;
+}
+
+export function reconcileSkills(data, keys = collectSkillKeys()) {
+  if (!data || typeof data !== "object") return data;
+  const out = reconcileSkillsCore(data, keys);
+  return out === undefined ? data : out;
+}
+function reconcileLegacySkillIds(data) {
+  if (nativeLotrActive()) {
+    const aliases = nativeSkillAliases();
+    const translate = (id) => {
+      if (typeof id !== "string" || !id.startsWith("skills:")) return id;
+      const existing = id.slice(7);
+      // Preserve any skill path valid in this world, including stock paths in
+      // stock configuration and native paths in native configuration.
+      if (globalThis.CONFIG?.DND5E?.skills?.[existing]) return id;
+      const replacement = aliases[existing.toLowerCase().replace(/[-_]/g, " ")];
+      return replacement ? `skills:${replacement}` : id;
+    };
+    const translateAll = (values) => [...new Set(values.map(translate))];
+    for (const node of Object.values(data?.system?.advancement ?? {})) {
+      if (node?.type && node.type !== "Trait") continue;
+      const config = node?.configuration;
+      if (Array.isArray(config?.grants))
+        config.grants = translateAll(config.grants);
+      if (Array.isArray(config?.choices))
+        for (const choice of config.choices)
+          if (Array.isArray(choice?.pool))
+            choice.pool = translateAll(choice.pool);
+    }
+  }
+}
+
 // Packs imported before a world registered its skills can contain missing
 // choices or fallback proficiencies. Only edit the new embedded copy.
-export function reconcileSkills(data, keys = collectSkillKeys()) {
-  const review = data.flags?.tomeshare?.creatorReview;
-  const nodes = data.system?.advancement;
-  if (!review || !nodes || Array.isArray(nodes)) return;
+function reconcileSkillsCore(data, keys = collectSkillKeys()) {
+  reconcileLegacySkillIds(data);
+  const review = data?.flags?.tomeshare?.creatorReview;
+  const nodes = data?.system?.advancement;
+  if (!review || !nodes || Array.isArray(nodes)) return data;
   // A transferred bonus scales with native advancement and goes away with the culture.
   if (
     data.type === "race" &&

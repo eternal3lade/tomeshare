@@ -9,7 +9,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  statSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,8 +25,15 @@ if (!existsSync(dist)) {
   console.error("no dist/ — run `node build.mjs` first");
   process.exit(1);
 }
-const files = readdirSync(dist).filter((f) => statSync(join(dist, f)).isFile());
-if (!files.includes("main.js") || !files.includes("pdf.js")) {
+const walk = (dir, rel = "") =>
+  readdirSync(join(dist, dir), { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory()
+      ? walk(join(dir, e.name), join(rel, e.name))
+      : [join(dir, e.name)],
+  );
+const files = walk("");
+const top = files.map((f) => f.split(/[\\/]/)[0]);
+if (!top.includes("main.js") || !top.includes("pdf.js")) {
   console.error(
     "dist/ is missing main.js or pdf.js — refusing to deploy a partial build",
   );
@@ -38,9 +44,11 @@ const sha = (p) =>
   createHash("sha256").update(readFileSync(p)).digest("hex").slice(0, 16);
 let bad = 0;
 for (const f of files) {
-  copyFileSync(join(dist, f), join(target, f));
+  const dst = join(target, f);
+  mkdirSync(dirname(dst), { recursive: true });
+  copyFileSync(join(dist, f), dst);
   const a = sha(join(dist, f));
-  const b = sha(join(target, f));
+  const b = sha(dst);
   const ok = a === b;
   if (!ok) bad++;
   console.log(

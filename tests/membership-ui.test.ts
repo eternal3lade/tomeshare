@@ -118,7 +118,7 @@ describe("read-only view", () => {
 
   it("lets a GM lacking the admin credential only unlink, with an explicit warning", async () => {
     vi.stubGlobal("game", { user: { isGM: true } });
-    const api = createApi({ canManage: () => false });
+    const api = createApi({ linked: () => true, canManage: () => false });
     showMembership(api);
     const dlg = main();
     expect(dlg.actions.has("signin")).toBe(false);
@@ -141,6 +141,32 @@ describe("GM sign-in flow (explicit opt-in)", () => {
     showMembership(api, { pollIntervalMs: 250, pollTimeoutMs: 5000 });
     return main();
   }
+
+  it("allows first sign-in without management rights and updates controls on approval", async () => {
+    let linked = false;
+    const api = createApi({
+      linked: () => linked,
+      canManage: () => linked,
+      server: () => "https://worker.example.com",
+      configure: vi.fn(),
+      poll: async () => CANDIDATE,
+      bind: async () => {
+        linked = true;
+      },
+    });
+    const dlg = openGM(api);
+    expect(dlg.actions.has("signin")).toBe(true);
+    expect(dlg.actions.has("refresh")).toBe(false);
+    expect(dlg.actions.has("unlink")).toBe(false);
+    expect(dlg.content).not.toMatch(/original browser/i);
+    expect(api.start).not.toHaveBeenCalled();
+    await dlg.click("signin");
+    expect(dlg.content).toContain('data-ts-action="cancel"');
+    await vi.advanceTimersByTimeAsync(250);
+    await FakeDialog.created[1].press("approve");
+    expect(dlg.content).toContain('data-ts-action="refresh"');
+    expect(dlg.content).not.toContain('data-ts-action="configure"');
+  });
 
   it("starts with no sign-in attempt until the GM clicks", async () => {
     const api = createApi();

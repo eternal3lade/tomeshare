@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Subculture</title>
+  <!-- Three branches from a common root. -->
+  <g fill="var(--icon-fill, #fff)">
+    <path d="M32 4Q16 19 30 28L32 14 34 28Q48 19 32 4Z"/>
+    <path id="leaf" d="M4 18Q6 39 22 36L12 26 25 33Q26 20 4 18Z"/>
+    <use href="#leaf" transform="translate(64) scale(-1 1)"/>
+    <path d="M32 24C31 38 27 42 17 32Q20 40 28 43C28 50 22 53 13 56Q23 57 29 53L32 60 35 53Q41 57 51 56C42 53 36 50 36 43Q44 40 47 32C37 42 33 38 32 24Z"/>
+  </g>
+</svg>

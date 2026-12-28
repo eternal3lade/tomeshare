@@ -13,6 +13,7 @@ describe("approved step order", () => {
   it("orders culture and calling before abilities, gear and identity optional, review last", () => {
     expect(STEP_IDS).toEqual([
       "culture",
+      "subculture",
       "calling",
       "abilities",
       "background",
@@ -22,7 +23,7 @@ describe("approved step order", () => {
       "patron",
       "review",
     ]);
-    expect(steps[2]![1]).toBe("Ability Scores");
+    expect(steps[3]![1]).toBe("Ability Scores");
     expect(isOptionalStep("equipment")).toBe(true);
     expect(isOptionalStep("identity")).toBe(true);
     expect(isOptionalStep("patron")).toBe(true);

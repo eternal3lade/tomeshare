@@ -247,6 +247,41 @@ it("refuses to write tampered or out-of-method score arrays to the sheet", async
   );
 });
 
+it("waits for the roll button before showing rolled scores", async () => {
+  const { actor } = setup();
+  const evaluate = vi.fn(async () => ({ total: 12 }));
+  vi.stubGlobal(
+    "Roll",
+    class {
+      evaluate = evaluate;
+    },
+  );
+
+  const selected = await changeScores(
+    actor,
+    initialScores(actor),
+    "method",
+    "roll",
+  );
+  const initial = scoreModel(actor, selected);
+
+  expect(evaluate).not.toHaveBeenCalled();
+  expect(selected.pool).toEqual([]);
+  expect(selected.values).toEqual(Array(6).fill(null));
+  expect(
+    initial.html.match(/<option value="" selected>—<\/option>/g),
+  ).toHaveLength(6);
+  expect(initial.html).toContain('data-score="roll">Roll again</button>');
+  expect(initial.html).not.toContain('class="score-pool"');
+
+  const rolled = await changeScores(actor, selected, "roll", null);
+  expect(evaluate).toHaveBeenCalledTimes(6);
+  expect(rolled.pool).toEqual(Array(6).fill(12));
+  expect(scoreModel(actor, rolled).html).toContain(
+    'data-score="roll">Roll again</button>',
+  );
+});
+
 it("implements P22 inline score methods (initialScores, scoreModel, changeScores, applyScores)", async () => {
   const { actor } = setup();
   const init = initialScores(actor);
@@ -282,6 +317,7 @@ it("implements P22 inline score methods (initialScores, scoreModel, changeScores
     },
   );
   let rolled = await changeScores(actor, init, "method", "roll");
+  rolled = await changeScores(actor, rolled, "roll", null);
   expect(rolled.values).toEqual(init.values);
   for (let index = 0; index < 6; index++) {
     rolled = await changeScores(actor, rolled, "assign", {

@@ -271,8 +271,7 @@ export async function changeScores(actor, state, action, value) {
       nextState.values = keys.map(() => null);
       nextState.pool = null;
     } else if (value === "roll") {
-      const rolled = await rollScores();
-      nextState.pool = rolled;
+      nextState.pool = [];
       nextState.values = keys.map(() => null);
     } else if (value === "point") {
       nextState.values = [8, 8, 8, 8, 8, 8];

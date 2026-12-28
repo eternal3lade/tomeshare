@@ -3,11 +3,14 @@ import {
   collectLanguageKeys,
   normalizeLanguage,
 } from "./lotr-compat.js";
+import { prepareBranch, applyBranch } from "./creator-subculture.js";
+import { ensureCultureGrants } from "./creator-culture-grants.js";
 import { nativeLotrActive } from "./lotr-mode.js";
 import { classify, version, elvenCulture, isElfLord } from "./creator-books.js";
 import { isEntitled } from "./creator-access.js";
 import { guardCreatorAdvancement } from "./creator-advancement-guard.js";
 import { creatorItemManager } from "./creator-feature-advance.js";
+import { silentAdvance } from "./creator-silent.js";
 import { openCreatorWorkspace } from "./creator-workspace.js";
 import { reconcileSkills } from "./creator-skills.js";
 const stages = [
@@ -206,7 +209,14 @@ export async function checkedSource(actor, row) {
   return doc;
 }
 const busy = new WeakSet();
-export async function applyChoice(actor, row) {
+export async function finishCulture(actor, race) {
+  if (!race) throw Error("Culture did not appear on the sheet.");
+  requireOwner(actor);
+  await applyLanguages(actor, race);
+  await applyBranch(actor, race);
+  await ensureCultureGrants(actor, race);
+}
+export async function applyChoice(actor, row, subculture, answers) {
   requireOwner(actor);
   if (busy.has(actor)) throw Error("Finish the current choice first.");
   busy.add(actor);
@@ -216,7 +226,57 @@ export async function applyChoice(actor, row) {
     const [current] = classify([{ ...row, requires: [] }], elvenCulture(actor));
     if (current.blocked || current.patron)
       throw Error(current.blocked || "Patron entries are applied at Finish.");
-    const data = reconcileLanguages(doc.toObject());
+    const copy = doc.toObject();
+    if (row.type === "race") {
+      copy.flags["tomeshare-import"] = {
+        ...copy.flags["tomeshare-import"],
+        creatorCulture: true,
+      };
+      prepareBranch(copy, { ...row, name: copy.name }, subculture);
+    }
+    const data = reconcileLanguages(copy);
+    const step =
+      row.type === "class"
+        ? "calling"
+        : row.type === "race"
+          ? "culture"
+          : row.type;
+    const suppliedStyle =
+      answers?.[step]?.creatorStylePick ?? answers?.creatorStylePick;
+    const styleKey = Array.isArray(suppliedStyle)
+      ? suppliedStyle[0]
+      : suppliedStyle;
+    if (
+      typeof styleKey === "string" &&
+      styleKey &&
+      data.flags?.tomeshare?.creatorStyles
+    ) {
+      data.flags.tomeshare = {
+        ...data.flags.tomeshare,
+        creatorStylePick: styleKey,
+      };
+    }
+    const finishGrants = async () => {
+      if (typeof styleKey === "string" && styleKey) {
+        const item = actor.items.find(
+          (candidate) =>
+            candidate.type === row.type &&
+            (candidate.flags?.dnd5e?.sourceId === doc.uuid ||
+              candidate.flags?.tomeshare?.entryId === row.entry),
+        );
+        if (item && item.flags?.tomeshare?.creatorStylePick !== styleKey)
+          await item.update({ "flags.tomeshare.creatorStylePick": styleKey });
+      }
+      if (row.type !== "race") return applyLanguages(actor, data);
+      if (row.type === "race")
+        await finishCulture(
+          actor,
+          actor.items.find(
+            (i) =>
+              i.type === "race" && i.flags?.tomeshare?.entryId === row.entry,
+          ),
+        );
+    };
     reconcileSkills(data);
     delete data._id;
     delete data.folder;
@@ -227,9 +287,9 @@ export async function applyChoice(actor, row) {
     requireOwner(actor);
     if (duplicate(actor, row)) throw Error("Already on this sheet.");
     if (Object.keys(data.system.advancement ?? {}).length) {
-      const result = await advance(actor, pack, row, data, doc);
+      const result = await advance(actor, pack, row, data, doc, answers);
       if (result === true) {
-        await applyLanguages(actor, data);
+        await finishGrants();
         return true;
       }
       if (result !== null) return result;
@@ -239,7 +299,7 @@ export async function applyChoice(actor, row) {
     }
     const created = await actor.createEmbeddedDocuments("Item", [data]);
     if (!created.length) throw Error("No item was created.");
-    await applyLanguages(actor, data);
+    await finishGrants();
     return true;
   } finally {
     busy.delete(actor);
@@ -342,7 +402,7 @@ function recheck(actor, pack, allowed) {
       throw Error("The imported content changed.");
   }
 }
-async function advance(actor, pack, row, data, doc) {
+async function advance(actor, pack, row, data, doc, answers) {
   const Manager =
     globalThis.dnd5e?.applications?.advancement?.AdvancementManager;
   if (!Manager || game.settings.get("dnd5e", "disableAdvancements"))
@@ -354,6 +414,9 @@ async function advance(actor, pack, row, data, doc) {
   const manager = creatorItemManager(Manager, actor, data);
   if (!manager.steps.length) return null;
   const before = JSON.stringify(actor.toObject?.());
+  // Core Creator choices are planned inline. Features retain the native
+  // manager path until their own inline choice flow is ready.
+  const silent = answers !== undefined && row.type !== "feat";
   // The system's pre-completion hook is synchronous. Check its actual write set,
   // not just the original pool: native flows can also accept external drops.
   return new Promise((resolve, reject) => {
@@ -371,9 +434,10 @@ async function advance(actor, pack, row, data, doc) {
         }),
       ]);
     }
-    watch("dnd5e.preAdvancementManagerRender", () =>
-      guardCreatorAdvancement(manager),
-    );
+    if (!silent)
+      watch("dnd5e.preAdvancementManagerRender", () =>
+        guardCreatorAdvancement(manager),
+      );
     watch(
       "dnd5e.preAdvancementManagerComplete",
       (_changes, creates, _updates, deletes) => {
@@ -409,7 +473,9 @@ async function advance(actor, pack, row, data, doc) {
     watch("dnd5e.advancementManagerComplete", () => finish(true));
     watch("closeAdvancementManager", () => finish(false));
     Promise.resolve()
-      .then(() => manager.render(true))
+      .then(() =>
+        silent ? silentAdvance(manager, answers) : manager.render(true),
+      )
       .catch((error) => finish(false, error));
   });
 }

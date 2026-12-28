@@ -13,6 +13,7 @@ import {
   MAPPER_VERSION,
 } from "@tomeshare/foundry-adapter";
 import { openCheckpoint } from "./checkpoint.js";
+import { reconcileLanguages } from "./lotr-compat.js";
 
 const flags = (d) => d?.flags?.tomeshare;
 // Link projection only. Preserve existing baseline semantics on replay.
@@ -584,7 +585,7 @@ export async function streamImport(
           progress(phase, i);
           if (documentType === "Item" && creators.has(entry.id))
             Object.assign(flags(data), structuredClone(creators.get(entry.id)));
-          await persist(r, data, phase);
+          await persist(r, reconcileLanguages(data), phase);
           done++;
         }
       }

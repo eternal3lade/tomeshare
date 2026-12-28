@@ -145,6 +145,42 @@ describe("mapBackgroundEntry (P12)", () => {
     );
   });
 
+  it("uses live native skill and Pipe mappings when supplied", () => {
+    const entry: ContentEntry = {
+      id: "abcdef1234567890",
+      kind: "background",
+      name: "Native Proficiencies",
+      body: [{ type: "paragraph", text: "Native rules." }],
+      skillProficiencies: ["Hunting", "Old Lore", "Riddle", "Travel"],
+      toolProficiencies: ["Pipe"],
+      provenance: prov,
+      tags: ["lotr-core", "backgrounds"],
+    };
+    const payload = mapBackgroundEntry(
+      entry,
+      "b".repeat(16),
+      { tomeshare: {} },
+      {
+        skillKeys: {
+          hunting: "hun",
+          "old lore": "lor",
+          riddle: "rid",
+          travel: "tra",
+        },
+        toolKeys: { pipe: "pipes" },
+      },
+    );
+    const cfg = Object.values(itemData(payload!).system.advancement)[0]
+      .configuration;
+    expect(cfg.grants).toEqual([
+      "skills:hun",
+      "skills:lor",
+      "skills:rid",
+      "skills:tra",
+      "tool:pipes",
+    ]);
+  });
+
   it("returns null for non-background entries", () => {
     const entry: ContentEntry = {
       id: "1234567890abcdef",

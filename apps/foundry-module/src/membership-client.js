@@ -168,10 +168,7 @@ function request(endpoint, body) {
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   return fetch(root + endpoint, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-ts-origin": globalThis.location?.origin ?? "null",
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     cache: "no-store",
     mode: "cors",
@@ -220,11 +217,13 @@ export async function start() {
   if (!isAdmin()) throw generic(PERMISSION_ERROR);
   if (!server()) throw generic(CONFIG_ERROR);
   const table = await ensureTableId();
-  const poll = token();
   const result = await post("/start", { table });
   if (result.status === 409)
     throw generic("This table is already linked from another browser.");
   if (result.status !== 200) throw generic(GENERIC_ERROR);
+  const poll = result.body?.poll;
+  if (typeof poll !== "string" || !HEX64.test(poll))
+    throw generic(GENERIC_ERROR);
   let url;
   try {
     url = new URL(String(result.body?.url));

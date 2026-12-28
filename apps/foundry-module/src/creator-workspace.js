@@ -1,5 +1,21 @@
 // P22.2 — persistent guided Character Creator workspace (premium feature).
-import { applyChoice, applyPatronGrant, catalog } from "./creator.js";
+import {
+  applyChoice,
+  applyPatronGrant,
+  catalog,
+  finishCulture,
+} from "./creator.js";
+import {
+  branch,
+  branches,
+  branchHtml,
+  prepareBranch,
+  validBranch,
+} from "./creator-subculture.js";
+import { branchLore } from "./creator-subculture-lore.js";
+import { planBackground } from "./creator-background-choices.js";
+import { autoAnswer, planChoices, validateChoices } from "./creator-choices.js";
+import { reconcileSkills } from "./creator-skills.js";
 import { backgroundRows } from "./creator-background.js";
 import { patrons, isElfLord } from "./creator-books.js";
 import { featureRows } from "./creator-features.js";
@@ -21,6 +37,7 @@ import { stylesStep } from "./creator-styles.js";
 import {
   STEP_IDS,
   applyOrder,
+  dependents,
   isOptionalStep,
   lostChoices,
   missingNotice,
@@ -143,6 +160,8 @@ function workspaceClass() {
           skipped: new Set(["identity", "patron"]),
           error: "",
           applied: new Set(),
+          answers: {},
+          choiceGroups: {},
           scoresApplied: false,
         };
         const raw = actor.flags?.tomeshare?.creatorDraft;
@@ -157,6 +176,8 @@ function workspaceClass() {
             restored = true;
             state.step = draft.step;
             state.selected = draft.selected;
+            state.subculture = draft.subculture;
+            state.answers = draft.answers;
             state.featurePicks = draft.featurePicks;
             state.scores = draft.scores;
             state.scoresApplied = draft.scoresApplied;
@@ -252,6 +273,43 @@ function workspaceClass() {
 
     async _onRender() {
       const el = this.element;
+      el.querySelectorAll("[data-subculture]").forEach((input) =>
+        input.addEventListener("change", async () => {
+          const s = this.state,
+            key = input.dataset.subculture;
+          if (
+            s.busy ||
+            s.applied.has("culture") ||
+            !["tool", "skill"].includes(key) ||
+            !branch(s.selected.culture, s.subculture)?.[key]
+          )
+            return;
+          s.subculture = { ...s.subculture, [key]: input.value };
+          s.error = "";
+          this.#invalidateChoices("culture");
+          await this.#prepareChoices("culture");
+          this.#save();
+          await this.render();
+        }),
+      );
+      el.querySelectorAll("select[data-choice-step]").forEach((select) =>
+        select.addEventListener("change", () => {
+          const s = this.state,
+            step = select.dataset.choiceStep,
+            id = select.dataset.choiceId,
+            index = Number(select.dataset.choiceIndex);
+          if (s.busy || s.applied?.has(step)) return;
+          const values = [...(s.answers?.[step]?.[id] ?? [])];
+          while (values.length <= index) values.push("");
+          values[index] = select.value;
+          s.answers = {
+            ...s.answers,
+            [step]: { ...(s.answers?.[step] ?? {}), [id]: values },
+          };
+          s.error = "";
+          this.#save();
+        }),
+      );
       el.querySelectorAll("input[type=search]").forEach((input) => {
         const book = el.querySelector("[data-book-filter]");
         const filter = () => {
@@ -357,7 +415,9 @@ function workspaceClass() {
           const done =
             s.applied?.has(id) ||
             (id === "abilities" && stepComplete(id, s)) ||
-            s.selected[id] ||
+            (["culture", "subculture"].includes(id)
+              ? stepComplete(id, s)
+              : s.selected[id]) ||
             (id === "equipment" && Object.keys(s.gearSel).length) ||
             (id === "identity" && Object.keys(s.identity).length) ||
             s.steps?.[id];
@@ -371,7 +431,13 @@ function workspaceClass() {
       const s = this.state;
       const index = steps.findIndex(([id]) => id === s.step);
       const next = steps[index + 1];
-      const back = steps[index - 1];
+      const back =
+        steps[
+          index -
+            (s.step === "calling" && !branches(s.selected.culture).length
+              ? 2
+              : 1)
+        ];
       const primary =
         s.step === "review"
           ? `<button type="button" class="primary" data-action="finish"><i class="fa-solid fa-check"></i> Finish</button>`
@@ -400,6 +466,26 @@ function workspaceClass() {
             );
           case "abilities":
             return this.#abilities();
+          case "subculture": {
+            const s = this.state;
+            const parent = s.selected.culture;
+            const options = branches(parent);
+            if (s.applied.has("culture") || !options.length) {
+              const saved = this.actor.flags?.["tomeshare-import"]?.subculture;
+              return `<div>${this.#caps("subculture")}<h1>Subculture</h1><p>${saved ? esc(saved.name ?? saved) + " is already on the sheet." : parent || s.applied.has("culture") ? "No subculture choice is needed." : "Choose a heroic culture first."}</p></div>`;
+            }
+            return this.#browse(
+              "subculture",
+              "subculture",
+              `Open a book to read each heritage’s benefits. Select one for ${parent.name}.`,
+              options.map((rule) => ({
+                ...parent,
+                uuid: rule.id,
+                name: rule.name,
+                rule,
+              })),
+            );
+          }
           case "culture":
             return this.#browse(
               "culture",
@@ -481,6 +567,116 @@ function workspaceClass() {
         .join(" · ");
     }
 
+    #invalidateChoices(step) {
+      const s = this.state;
+      for (const key of [step, ...(dependents[step] ?? [])]) {
+        if (s.answers) delete s.answers[key];
+        if (s.choiceGroups) delete s.choiceGroups[key];
+      }
+    }
+
+    async #prepareChoices(step) {
+      const s = this.state;
+      if (!["culture", "calling", "background"].includes(step)) return [];
+      let row = s.selected?.[step];
+      if (!row || s.applied?.has(step)) {
+        s.choiceGroups[step] = [];
+        return [];
+      }
+      if (
+        step === "culture" &&
+        branches(row).length &&
+        !validBranch(row, s.subculture)
+      ) {
+        s.choiceGroups[step] = [];
+        return [];
+      }
+      try {
+        const pack = game.packs.get(row.collection);
+        const doc = await pack?.getDocument(row.id);
+        if (!doc) throw Error(`Unable to load the ${step} source.`);
+        const data = doc.toObject();
+        if (step === "culture" && data.name) {
+          row = { ...row, name: data.name };
+          s.selected = { ...s.selected, culture: row };
+        }
+        if (step === "culture") {
+          data.flags ??= {};
+          data.flags["tomeshare-import"] = {
+            ...data.flags["tomeshare-import"],
+            creatorCulture: true,
+          };
+          prepareBranch(data, { ...row, name: data.name }, s.subculture);
+        }
+        // Older imported packs carry no class skill-selection node: the apply
+        // path (applyChoice → reconcileSkills) synthesizes it at embed time.
+        // Plan against the same reconciled data so the synthesized choice is
+        // asked here and answered by the time the silent apply needs it;
+        // demanding it silently failed the commit
+        // ("Missing choices for tsCreatorSkills1: expected 2, received 0").
+        reconcileSkills(data);
+        const groups =
+          step === "culture"
+            ? await planChoices(this.actor, [{ step, row, data }])
+            : (await planBackground(this.actor, row, data)).map((group) => ({
+                ...group,
+                step,
+              }));
+        s.choiceGroups[step] = groups;
+        const ids = new Set(groups.map((group) => group.id));
+        const current = { ...s.answers?.[step] };
+        // Subculture-covered choices are answered from the subculture pick;
+        // the native node still requires the answer at apply time.
+        for (const group of groups) {
+          const answer = autoAnswer(group);
+          if (answer) current[group.id] = answer;
+        }
+        s.answers = {
+          ...s.answers,
+          [step]: Object.fromEntries(
+            Object.entries(current).filter(([id]) => ids.has(id)),
+          ),
+        };
+        return groups;
+      } catch (error) {
+        s.choiceGroups[step] = [];
+        s.error = error.message;
+        return [];
+      }
+    }
+
+    #choiceHtml(step) {
+      const s = this.state;
+      if (
+        !["culture", "calling", "background"].includes(step) ||
+        !s.selected?.[step] ||
+        s.applied?.has(step)
+      )
+        return "";
+      const groups = s.choiceGroups?.[step];
+      if (!groups)
+        return `<section class="card"><p class="hint">Checking advancement choices…</p></section>`;
+      const asked = groups.filter((group) => !autoAnswer(group));
+      if (!asked.length) return "";
+      const fields = asked
+        .map((group) => {
+          const chosen = s.answers?.[step]?.[group.id] ?? [];
+          const controls = Array.from({ length: group.count }, (_, index) => {
+            const value = chosen[index] ?? "";
+            const options = (group.options ?? [])
+              .map(
+                (option) =>
+                  `<option value="${esc(option.value)}" ${value === option.value ? "selected" : ""}>${esc(option.label)}${option.text ? ` — ${esc(option.text)}` : ""}</option>`,
+              )
+              .join("");
+            return `<label>${esc(group.label)}${group.count > 1 ? ` ${index + 1}` : ""}<select data-choice-step="${esc(step)}" data-choice-id="${esc(group.id)}" data-choice-index="${index}"><option value="">Choose…</option>${options}</select></label>`;
+          }).join("");
+          return `<div class="pair">${controls}</div>`;
+        })
+        .join("");
+      return `<section class="card choice-choices"><h3>Advancement choices</h3><p class="hint">These choices are applied automatically to the character sheet.</p>${fields}</section>`;
+    }
+
     #browse(step, type, hint, provided) {
       const s = this.state;
       const label = steps.find((x) => x[0] === step)[1];
@@ -514,7 +710,9 @@ function workspaceClass() {
       const filter = this.#bookFilter(rows);
       const cards = rows
         .map((r) => {
-          const dkey = `${step}:${r.uuid}`;
+          const dkey = r.rule
+            ? `subculture:${r.rule.id}:${s.selected.culture.uuid}`
+            : `${step}:${r.uuid}`;
           const feature = step === "features";
           const group = feature
             ? s.featureGroups.get(r.uuid) === "class"
@@ -522,16 +720,18 @@ function workspaceClass() {
               : "Culture"
             : "";
           const src = [group, this.#cardLabel(r)].filter(Boolean).join(" · ");
-          const picked = feature
-            ? s.featurePicks.includes(r.uuid)
-            : s.selected[step]?.uuid === r.uuid;
+          const picked = r.rule
+            ? s.subculture?.id === r.rule.id
+            : feature
+              ? s.featurePicks.includes(r.uuid)
+              : s.selected[step]?.uuid === r.uuid;
           const name = esc(r.name);
           return `<article class="card compact${picked ? " picked" : ""}" data-card="${step}" data-name="${name}" data-book="${filter.value(r)}">
               <details data-doc="${esc(dkey)}"${s.openDocs.has(dkey) ? " open" : ""}><summary data-action="reviewDoc"><i class="fa-solid fa-book-open" aria-hidden="true" title="Read entry"></i><b>${name}</b>${src ? `<small>${esc(src)}</small>` : ""}</summary><div class="doc-body">${s.docs[dkey] ?? '<p class="hint">Loading…</p>'}</div></details>
-              <button type="button" class="pick" data-action="${feature ? "addFeat" : "select"}" data-step="${step}" data-uuid="${esc(r.uuid)}" aria-pressed="${picked}" aria-label="${picked ? "Unselect" : "Select"} ${name}">${picked ? "✓" : "×"}</button></article>`;
+              <button type="button" class="pick" data-action="${feature ? "addFeat" : "select"}" data-step="${step}" data-uuid="${esc(r.uuid)}" aria-pressed="${picked}" aria-label="${picked ? "Unselect" : "Select"} ${name}">${picked ? "✓" : '<span class="pick-outline" aria-hidden="true"></span>'}</button>${r.rule && picked ? branchHtml(r.rule, s.subculture) : ""}</article>`;
         })
         .join("");
-      return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p>${esc(hint)}</p>${filter.control}<input type="search" placeholder="Filter…" aria-label="Filter ${esc(step)}"><div data-focus="${step}"></div>${cards || `<p class="hint">No imported ${type} options are available. Ask your GM to share the Items compendium.</p>`}</div>`;
+      return `<div>${this.#caps(step)}<h1>${esc(label)}</h1><p>${esc(hint)}</p>${filter.control}<input type="search" placeholder="Filter…" aria-label="Filter ${esc(step)}"><div data-focus="${step}"></div>${cards || `<p class="hint">No imported ${type} options are available. Ask your GM to share the Items compendium.</p>`}${this.#choiceHtml(step)}</div>`;
     }
 
     async #prepareBackground() {
@@ -657,7 +857,7 @@ function workspaceClass() {
       const lastPick = lastKey
         ? `${steps.find((x) => x[0] === lastKey)[1]} — ${s.selected[lastKey].name}`
         : "not yet";
-      return `<div class="land"><svg viewBox="0 0 80 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22 L14 12 L24 18 L38 6 L52 16 L64 9 L80 20 V30 H0 Z" fill="#1c3931"/><path d="M0 26 L20 18 L36 24 L54 15 L80 25 V30 H0 Z" fill="#101516"/></svg></div><img class="token" src="${esc(this.actor.img)}" alt=""><h2 class="name">${esc(this.actor.name)}</h2><div class="stats">${cells}</div><div class="vitals"><div><small>HP</small><b>${hp?.value ?? "—"} / ${hp?.max ?? "—"}</b></div><div><small>AC</small><b>${esc(this.actor.system?.attributes?.ac?.value ?? "—")}</b></div></div>${item("class", "Calling")}${item("race", "Culture")}${item("background", "Background")}${feats}<div class="line"><label>Progress</label><span>${done} of 5 core applied</span></div><div class="line"><label>Last pick</label><span>${esc(lastPick)}</span></div>${s.gearSummary ? `<div class="line"><label>Gear (at finish)</label><span>${esc(s.gearSummary)}</span></div>` : ""}${pending}<div class="line"><label>Draft</label><span>${Object.keys(s.selected).length ? "saved locally" : "empty"}</span></div>`;
+      return `<div class="land"><svg viewBox="0 0 80 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22 L14 12 L24 18 L38 6 L52 16 L64 9 L80 20 V30 H0 Z" fill="#1c3931"/><path d="M0 26 L20 18 L36 24 L54 15 L80 25 V30 H0 Z" fill="#101516"/></svg></div><img class="token" src="${esc(this.actor.img)}" alt=""><h2 class="name">${esc(this.actor.name)}</h2><div class="stats">${cells}</div><div class="vitals"><div><small>HP</small><b>${hp?.value ?? "—"} / ${hp?.max ?? "—"}</b></div><div><small>AC</small><b>${esc(this.actor.system?.attributes?.ac?.value ?? "—")}</b></div></div>${item("class", "Calling")}${item("race", "Culture")}${branch(s.selected.culture, s.subculture) ? `<div class="line"><label>Subculture</label><span>${esc(branch(s.selected.culture, s.subculture).name)}</span></div>` : ""}${item("background", "Background")}${feats}<div class="line"><label>Progress</label><span>${done} of 5 core applied</span></div><div class="line"><label>Last pick</label><span>${esc(lastPick)}</span></div>${s.gearSummary ? `<div class="line"><label>Gear (at finish)</label><span>${esc(s.gearSummary)}</span></div>` : ""}${pending}<div class="line"><label>Draft</label><span>${Object.keys(s.selected).length ? "saved locally" : "empty"}</span></div>`;
     }
 
     #review() {
@@ -702,6 +902,18 @@ function workspaceClass() {
         }
       }
       if (target.dataset.action === "next") {
+        if (["culture", "calling", "background"].includes(s.step)) {
+          await this.#prepareChoices(s.step);
+          const choiceError = validateChoices(
+            s.choiceGroups?.[s.step] ?? [],
+            s.answers,
+          );
+          if (choiceError) {
+            s.error = choiceError;
+            await this.render();
+            return;
+          }
+        }
         // Required picks are validated before any forward move.
         if (!stepComplete(s.step, s)) {
           s.error = missingNotice(s.step);
@@ -711,11 +923,19 @@ function workspaceClass() {
         const index = steps.findIndex(([id]) => id === s.step);
         const next = steps[index + 1];
         if (!next) return;
-        s.step = next[0];
+        s.step =
+          next[0] === "subculture" && !branches(s.selected.culture).length
+            ? "calling"
+            : next[0];
         if (s.skipped.has(next[0])) s.skipped.delete(next[0]);
       } else {
         s.step = target.dataset.value;
       }
+      if (
+        ["culture", "calling", "background"].includes(s.step) &&
+        s.selected?.[s.step]
+      )
+        await this.#prepareChoices(s.step);
       // Equipment is computed, not static markup: any route into the step
       // (nav, Back, or a resumed session) must prepare it, not hang on
       // the placeholder. prepareGear bounces uncommitted users to features.
@@ -787,6 +1007,23 @@ function workspaceClass() {
     static async #onSelect(event, target) {
       const s = this.state;
       const step = target.dataset.step;
+      if (s.busy) return;
+      if (step === "subculture") {
+        const id = target.dataset.uuid;
+        if (
+          s.step !== step ||
+          s.applied.has("culture") ||
+          !branch(s.selected.culture, { id })
+        )
+          return;
+        s.subculture = s.subculture?.id === id ? {} : { id };
+        s.error = "";
+        this.#invalidateChoices("culture");
+        await this.#prepareChoices("culture");
+        this.#save();
+        await this.render();
+        return;
+      }
       if (s.applied?.has(step)) return; // applied choices are locked
       const row = s.rows.find((r) => r.uuid === target.dataset.uuid);
       if (!row) return;
@@ -809,7 +1046,13 @@ function workspaceClass() {
           s.gearSummary = "";
         }
       }
-      if (step === "culture") s.bgRows = undefined;
+      if (step === "culture") {
+        s.bgRows = undefined;
+        s.subculture = {};
+      }
+      this.#invalidateChoices(step);
+      if (["culture", "calling", "background"].includes(step))
+        await this.#prepareChoices(step);
       this.#save();
       await this.render();
     }
@@ -867,7 +1110,14 @@ function workspaceClass() {
       try {
         const doc =
           row && (await game.packs.get(row.collection)?.getDocument(row.id));
-        if (doc)
+        if (key.startsWith("subculture:")) {
+          const source = doc?.toObject?.() ?? doc;
+          const rule = branch(
+            { ...row, name: source?.name ?? row.name },
+            { id: key.split(":")[1] },
+          );
+          if (rule) html = s.docs[key] = doc ? branchLore(doc, rule) : "";
+        } else if (doc)
           html = s.docs[key] = await reviewHtml(doc, {
             inline: /^(features|patron):/.test(key),
           });
@@ -929,6 +1179,11 @@ function workspaceClass() {
         const need = ["culture", "calling", "background"].filter(
           (k) => !s.applied?.has(k) && !s.selected[k],
         );
+        if (
+          !s.applied.has("culture") &&
+          !validBranch(s.selected.culture, s.subculture)
+        )
+          need.push("subculture and its proficiencies");
         if (!stepComplete("abilities", s)) need.push("ability scores");
         if (need.length) throw Error(`Still needed: ${need.join(", ")}.`);
         // The apply order is fixed by the approved flow: scores come before
@@ -943,9 +1198,31 @@ function workspaceClass() {
             }
             continue;
           }
-          if (s.applied?.has(step)) continue;
+          if (s.applied?.has(step)) {
+            if (step === "culture") {
+              const race = this.#sourceDocs().culture;
+              if (race?.flags?.["tomeshare-import"]?.creatorCulture)
+                await finishCulture(actor, race);
+              s.snapshot = this.#core();
+            }
+            continue;
+          }
+          await this.#prepareChoices(step);
+          const choiceError = validateChoices(
+            s.choiceGroups?.[step] ?? [],
+            s.answers,
+          );
+          if (choiceError) {
+            s.step = step;
+            throw Error(choiceError);
+          }
           const row = s.selected[step];
-          const ok = await applyChoice(actor, row);
+          const ok = await applyChoice(
+            actor,
+            row,
+            step === "culture" ? s.subculture : undefined,
+            s.answers?.[step] ?? {},
+          );
           if (!ok)
             throw Error(
               `The ${step} advancement was left open. Complete it, then apply again.`,

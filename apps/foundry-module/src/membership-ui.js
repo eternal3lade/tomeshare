@@ -111,15 +111,14 @@ export function showMembership(
   function actionsHtml() {
     if (!state.isGM) return "";
     const parts = ['<div class="ts-membership-actions">'];
-    if (state.canManage) {
-      if (state.phase === "signingIn")
-        parts.push(button("cancel", "Cancel sign-in"));
-      else {
+    if (state.phase === "signingIn") {
+      parts.push(button("cancel", "Cancel sign-in"));
+    } else {
+      if (!state.linked || state.canManage)
         parts.push(button("signin", "Sign in with Patreon"));
-        parts.push(button("refresh", "Refresh"));
-      }
+      if (state.canManage) parts.push(button("refresh", "Refresh"));
     }
-    parts.push(button("unlink", "Unlink"));
+    if (state.linked || state.canManage) parts.push(button("unlink", "Unlink"));
     parts.push("</div>");
     return parts.join("");
   }
@@ -161,7 +160,7 @@ export function showMembership(
       parts.push(
         `<label>Worker URL<input class="ts-membership-server" type="url" placeholder="https://membership.example.workers.dev" value="${escapeAttribute(api.server?.() ?? "")}"></label><button type="button" class="ts-membership-button" data-ts-action="configure">Save Worker URL</button>`,
       );
-    if (state.isGM && !canManage)
+    if (state.isGM && state.linked && !canManage)
       parts.push(`<p>${escapeHtml(NON_ADMIN_TEXT)}</p>`);
     if (!state.isGM) parts.push(`<p>${escapeHtml(READ_ONLY_TEXT)}</p>`);
     parts.push(
@@ -327,6 +326,7 @@ export function showMembership(
               ok = false;
             }
             if (!open) return;
+            refreshState();
             state.error = ok ? null : GENERIC_ERROR;
             paint();
           },

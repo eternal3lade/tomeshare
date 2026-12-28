@@ -102,19 +102,30 @@ describe("membership browser client", () => {
     vi.restoreAllMocks();
   });
 
-  it("starts a bounded sign-in session with random public and poll IDs", async () => {
+  it("starts a bounded sign-in session with a random table ID and the Worker poll token", async () => {
     settings.set("membershipTable", "");
     const state = "c".repeat(128);
     respond(200, {
+      poll: token(),
       url: "https://patreon.invalid/oauth/authorize?state=" + state,
     });
     const started = await client.start();
     expect(started.table).toMatch(/^[0-9a-f]{64}$/);
-    expect(started.poll).toMatch(/^[0-9a-f]{64}$/);
+    expect(started.poll).toBe(token());
     expect(started.url).toContain("state=" + state);
     expect(settings.get("membershipTable")).toBe(started.table);
-    expect(fetchMock[0].options.headers).toBeDefined();
+    expect(fetchMock[0].options.headers).toEqual({
+      "content-type": "application/json",
+    });
   });
+
+  it.each([undefined, "bad", "A".repeat(64), [token()]])(
+    "rejects invalid Worker poll token %#",
+    async (poll) => {
+      respond(200, { url: "https://patreon.invalid/?state=x", poll });
+      await expect(client.start()).rejects.toThrow("unavailable");
+    },
+  );
 
   it("registers hidden membership settings before reading them", async () => {
     Object.defineProperty(globalThis, "game", {
@@ -158,6 +169,7 @@ describe("membership browser client", () => {
     const admin = "b".repeat(64);
     settings.set("membershipServer", "http://localhost:8787");
     respond(200, {
+      poll: token(),
       url: "https://patreon.invalid/oauth/authorize?state=" + "d".repeat(128),
     });
     const started = await client.start();

@@ -10,12 +10,22 @@ import {
   type DocumentPayload,
 } from "./map.js";
 import { blocksToHtml } from "./render.js";
-import { advancementNodeId, resolve } from "./progression.js";
+import {
+  advancementNodeId,
+  normalizeProficiencyName,
+  resolve,
+} from "./progression.js";
+
+export interface BackgroundMapOptions {
+  skillKeys?: Record<string, string>;
+  toolKeys?: Record<string, string>;
+}
 
 export function mapBackgroundEntry(
   entry: ContentEntry,
   bundleId: string,
   baseFlags: Record<string, unknown>,
+  options: BackgroundMapOptions = {},
 ): DocumentPayload | null {
   if (entry.kind !== "background") return null;
   if (!entry.tags.includes("backgrounds")) return null; // culture backgrounds keep the culture path
@@ -39,7 +49,7 @@ export function mapBackgroundEntry(
       : [text];
     const keys = new Set<string>();
     for (const part of parts) {
-      const key = proficiencyKey(category, part);
+      const key = proficiencyKey(category, part, options);
       if (!key) {
         manual.push(raw);
         return;
@@ -119,7 +129,18 @@ const toolKeys = new Map([
   ["gaming set", "tool:game:*"],
   ["musical instrument", "tool:music:*"],
 ]);
-export function proficiencyKey(category: "skills" | "tools", name: string) {
+export function proficiencyKey(
+  category: "skills" | "tools",
+  name: string,
+  options: BackgroundMapOptions = {},
+) {
+  const dynamicName = normalizeProficiencyName(name);
+  const dynamicKey =
+    category === "skills"
+      ? options.skillKeys?.[dynamicName]
+      : options.toolKeys?.[dynamicName];
+  if (dynamicKey && /^[a-zA-Z0-9_-]+$/.test(dynamicKey))
+    return `${category === "tools" ? "tool" : category}:${dynamicKey}`;
   const normalized = name
     .trim()
     .toLowerCase()

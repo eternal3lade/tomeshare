@@ -167,7 +167,9 @@ export const theme = `
 .ts22 .compact > details > summary small { margin-left:auto; text-align:right; color:#b6c2bc; max-width:48%; }
 .ts22 .compact > details[open] > summary i { color:var(--mint); }
 .ts22 .compact .doc-body { padding:6px 0; }
-.ts22 button.pick { position:absolute; top:6px; right:9px; padding:0; min-height:0; font-size:19px; color:#b8c1be; }
+.ts22 button.pick .pick-outline { width:15px; height:15px; box-sizing:border-box; border:2px solid currentColor; border-radius:2px; background:transparent; pointer-events:none; }
+.ts22 button.pick:hover, .ts22 button.pick:focus-visible { color:var(--gold); border-color:currentColor; cursor:pointer; }
+.ts22 button.pick { position:absolute; top:6px; right:9px; padding:0; min-height:0; font-family:"Segoe UI Symbol", sans-serif; font-size:19px; line-height:1; color:#b8c1be; }
 .ts22 .choice { margin-left: auto; align-self: center; }
 .ts22 .pair { grid-template-columns: 1fr 1fr; gap: 0 16px; margin: 0; }
 .ts22 .pair label { min-width: 0; display: grid; gap: 5px; margin: 12px 0; }

@@ -291,6 +291,7 @@ async function pending(actor, item) {
           name: base.name,
           level: pool.level,
           uuid,
+          pick: flags(item).creatorStylePick ?? flags(base).creatorStylePick,
         };
     }
   }
@@ -344,7 +345,11 @@ async function repair(actor, job) {
     if (!first) continue;
     const snapshot = JSON.stringify([first.uuid, first.level, first.options]);
     job.prompted = true;
-    const key = await choose(first);
+    const inline = first.pick;
+    const key =
+      inline && first.options.some((option) => option.key === inline)
+        ? inline
+        : await choose(first);
     if (!key) return;
     const current = await pending(actor, item);
     if (
@@ -365,7 +370,7 @@ async function repair(actor, job) {
     };
     if (key === "defence")
       updates.effects = [
-        ...(current.grant?.toObject().effects ?? []),
+        ...(current.grant?.toObject?.().effects ?? []),
         {
           name,
           transfer: true,

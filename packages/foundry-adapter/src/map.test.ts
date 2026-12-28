@@ -739,7 +739,7 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // attack activities with valid 16-char ids and activation types) so the
     // sheet groups them instead of dumping every item in Features; the
     // printed-type labels come out of descriptions.
-    expect(MAPPER_VERSION).toBe("1.22");
+    expect(MAPPER_VERSION).toBe("1.23");
   });
 
   it("maps damage resistances to native traits.dr, qualifying nonmagical clauses", () => {
@@ -967,6 +967,75 @@ function cultureEntry(extra = {}) {
     ...extra,
   });
 }
+
+it("passes live proficiency maps to companion documents", () => {
+  const e = cultureEntry({
+    tags: ["backgrounds"],
+    skillProficiencies: ["Hunting", "Old Lore", "Riddle", "Travel"],
+    toolProficiencies: ["Pipe"],
+    body: [{ type: "paragraph", text: "Native background." }],
+  });
+  const docs = mapEntries(e, "b".repeat(16), {
+    skillKeys: {
+      hunting: "hun",
+      "old lore": "lor",
+      riddle: "rid",
+      travel: "tra",
+    },
+    toolKeys: { pipe: "pipes" },
+  });
+  const item = docs.find((doc) => doc.documentType === "Item")!;
+  const advancement = (item.data as any).system.advancement;
+  const cfg = Object.values(advancement)[0].configuration;
+  expect(cfg.grants).toEqual([
+    "skills:hun",
+    "skills:lor",
+    "skills:rid",
+    "skills:tra",
+    "tool:pipes",
+  ]);
+});
+
+it("uses live proficiency maps for culture advancements", () => {
+  const e = cultureEntry({
+    body: [
+      { type: "heading", text: "Cultural Traits", level: 2 },
+      {
+        type: "definition",
+        term: "Skills",
+        text: "You have proficiency in the Hunting skill. You have proficiency in the Old Lore skill. You have proficiency in the Riddle skill. You have proficiency in the Travel skill.",
+      },
+      {
+        type: "definition",
+        term: "Tools",
+        text: "You have proficiency with Pipe",
+      },
+    ],
+  });
+  const docs = mapEntries(e, "b".repeat(16), {
+    skillKeys: {
+      hunting: "hun",
+      "old lore": "lor",
+      riddle: "rid",
+      travel: "tra",
+    },
+    toolKeys: { pipe: "pipes" },
+  });
+  const race = docs.find((doc) => (doc.data as any).type === "race")!;
+  const advancement = Object.values((race.data as any).system.advancement);
+  const grants = advancement.flatMap(
+    (node: any) => node.configuration.grants ?? [],
+  );
+  expect(grants).toEqual(
+    expect.arrayContaining([
+      "skills:hun",
+      "skills:lor",
+      "skills:rid",
+      "skills:tra",
+      "tool:pipes",
+    ]),
+  );
+});
 
 describe("heroic-culture companion items", () => {
   it("plans a race item next to the culture journal", () => {

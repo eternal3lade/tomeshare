@@ -11,7 +11,7 @@
  * reader is never present in a shipped bundle.
  */
 import { build } from "esbuild";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -78,5 +78,8 @@ cpSync(
   join(dist, "pdf.worker.js"),
 );
 
+if (existsSync(join(root, "assets")))
+  cpSync(join(root, "assets"), join(dist, "assets"), { recursive: true });
+cpSync(join(root, "tomeshare.css"), join(dist, "tomeshare.css"));
 cpSync(join(root, "module.json"), join(dist, "module.json"));
 console.log("built apps/foundry-module →", dist);

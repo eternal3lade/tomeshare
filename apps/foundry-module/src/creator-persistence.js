@@ -2,6 +2,7 @@
 // choices; the sheet itself is never serialized. Records are scoped to a
 // world, a user, and an actor so a shared world can never resume someone
 // else's session. Synthetic fixtures only.
+import { validBranch } from "./creator-subculture.js";
 import { STEP_IDS, dependents } from "./creator-flow.js";
 
 export const DRAFT_KEY = "creatorDraft";
@@ -16,6 +17,19 @@ const coreTypes = {
 
 function plainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function stringMap(value) {
+  const out = {};
+  if (!plainObject(value)) return out;
+  for (const [step, groups] of Object.entries(value)) {
+    if (!plainObject(groups)) continue;
+    for (const [id, answer] of Object.entries(groups)) {
+      if (Array.isArray(answer))
+        (out[step] ??= {})[id] = answer.filter((x) => typeof x === "string");
+      else if (typeof answer === "string") (out[step] ??= {})[id] = [answer];
+    }
+  }
+  return out;
 }
 function stringsOnly(value) {
   if (!plainObject(value)) return {};
@@ -70,6 +84,8 @@ export function serializeDraft(state, scope) {
     scope,
     step: STEP_IDS.includes(state.step) ? state.step : STEP_IDS[0],
     selected,
+    answers: stringMap(state.answers),
+    subculture: stringsOnly(state.subculture),
     scores,
     ...(state.scoresApplied === true && { scoresApplied: true }),
     featurePicks: [...(state.featurePicks ?? [])],
@@ -102,8 +118,10 @@ export function restoreDraft(raw, { scope, rows }) {
   if (dropped.length && Object.keys(stringsOnly(raw.gearSel)).length)
     dropped.push("equipment");
   let step = STEP_IDS.includes(raw.step) ? raw.step : STEP_IDS[0];
-  const firstMissing = STEP_IDS.find(
-    (id) => corePicks.includes(id) && !selected[id],
+  const firstMissing = STEP_IDS.find((id) =>
+    id === "subculture"
+      ? !validBranch(selected.culture, stringsOnly(raw.subculture))
+      : corePicks.includes(id) && !selected[id],
   );
   if (firstMissing && STEP_IDS.indexOf(firstMissing) < STEP_IDS.indexOf(step))
     step = firstMissing;
@@ -111,6 +129,8 @@ export function restoreDraft(raw, { scope, rows }) {
   return {
     step,
     selected,
+    answers: stringMap(raw.answers),
+    subculture: selected.culture ? stringsOnly(raw.subculture) : {},
     scores,
     scoresApplied: raw.scoresApplied === true,
     featurePicks: Array.isArray(raw.featurePicks)
@@ -193,7 +213,7 @@ export async function persistDraft(actor, payload) {
     const previous = actor.flags?.tomeshare?.creatorDraft;
     if (payload && previous) {
       payload = { ...payload };
-      for (const group of ["selected", "gearSel"]) {
+      for (const group of ["selected", "gearSel", "subculture", "answers"]) {
         const cleared = Object.fromEntries(
           Object.keys(stringsOnly(previous[group])).map((key) => [key, null]),
         );

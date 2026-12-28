@@ -1,5 +1,8 @@
-import { expect, it } from "vitest";
-import { reconcileSkills } from "../apps/foundry-module/src/creator-skills.js";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  collectToolKeys,
+  reconcileSkills,
+} from "../apps/foundry-module/src/creator-skills.js";
 it("transfers one unconditional per-level HP bonus on a culture copy only", () => {
   const item = {
     synthetic: true,
@@ -158,5 +161,74 @@ it("restores a missing primary skill choice once, only with a complete mapping",
         choices: [{ count: 1, pool: ["skills:tra", "skills:ath"] }],
       },
     },
+  ]);
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("collects the native Pipe proficiency key", () => {
+  vi.stubGlobal("game", {
+    i18n: { lang: "en", localize: (key: string) => key },
+    settings: { get: () => true },
+    system: { id: "dnd5e" },
+    modules: { get: () => undefined },
+  });
+  vi.stubGlobal("CONFIG", {
+    DND5E: {
+      toolProficiencies: { pipe: { label: "LOTR.ToolPipeProf" } },
+      tools: {
+        pipes: {
+          id: "Compendium.lotr-core.items.Pipe",
+          label: "Pipe",
+        },
+      },
+    },
+  });
+  expect(collectToolKeys()).toMatchObject({ pipe: "pipes", pipes: "pipes" });
+  vi.stubGlobal("CONFIG", { DND5E: { toolProficiencies: { pipes: {} } } });
+  expect(collectToolKeys()).toEqual({ pipe: "pipes", pipes: "pipes" });
+});
+
+it("translates removed stock skill IDs in Creator advancements", () => {
+  vi.stubGlobal("game", {
+    i18n: { lang: "en", localize: (key: string) => key },
+    settings: { get: () => true },
+    system: { id: "dnd5e" },
+    modules: { get: () => undefined },
+  });
+  vi.stubGlobal("CONFIG", {
+    DND5E: {
+      skills: {
+        lor: { label: "LOTR.SkillLor" },
+        rid: { label: "LOTR.SkillRid" },
+        tra: { label: "LOTR.SkillTra" },
+        mdc: { label: "LOTR.SkillMdc" },
+      },
+    },
+  });
+  const data = {
+    system: {
+      advancement: {
+        one: {
+          type: "Trait",
+          configuration: {
+            grants: [
+              "skills:sur",
+              "skills:his",
+              "skills:rel",
+              "skills:arc",
+              "skills:med",
+            ],
+          },
+        },
+      },
+    },
+  };
+  reconcileSkills(data, {});
+  expect(data.system.advancement.one.configuration.grants).toEqual([
+    "skills:tra",
+    "skills:lor",
+    "skills:rid",
+    "skills:mdc",
   ]);
 });

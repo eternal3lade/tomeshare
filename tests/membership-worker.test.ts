@@ -209,6 +209,99 @@ beforeEach(() => {
   });
 });
 
+it("links a first-time GM through the browser client and Worker", async () => {
+  const client =
+    await import("../apps/foundry-module/src/membership-client.js");
+  const env = makeEnv();
+  const origin = "https://app.example";
+  const paths: string[] = [];
+  vi.stubGlobal("game", { user: { isGM: true } });
+  vi.stubGlobal("localStorage", undefined);
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    const req = new Request(url, init);
+    paths.push(new URL(url).pathname);
+    req.headers.set("origin", origin);
+    return worker.fetch(req, env, {});
+  });
+  try {
+    await client.setServer(WORKER_ORIGIN);
+    expect(client.canManage()).toBe(false);
+    const session = await client.start();
+    expect(await client.poll(session)).toBeNull();
+    const state = new URL(session.url).searchParams.get("state")!;
+    expect((await callback(env, state)).status).toBe(200);
+    const candidate = await client.poll(session);
+    expect(candidate).toMatchObject({
+      table: session.table,
+      status: "active",
+      admin: expect.stringMatching(HEX64),
+    });
+    expect(client.canManage()).toBe(false);
+    const receipt = await client.bind(candidate);
+    expect(receipt).toEqual({
+      table: session.table,
+      status: "active",
+      verifiedAt: T0,
+    });
+    expect(client.canManage()).toBe(true);
+    expect(await client.verifyReceipt()).toEqual(receipt);
+    expect(paths).toEqual(["/start", "/poll", "/poll", "/check", "/check"]);
+    expect(await client.poll(session)).toMatchObject({ status: "expired" });
+    await client.unlink();
+    expect(client.canManage()).toBe(false);
+  } finally {
+    client.resetClient();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["https://app.example", "https://evil.example"])(
+  "checks JSON preflight and POST for %s",
+  async (origin) => {
+    const env = makeEnv();
+    const preflight = await worker.fetch(
+      new Request(`${WORKER_ORIGIN}/start`, {
+        method: "OPTIONS",
+        headers: {
+          origin,
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "content-type",
+        },
+      }),
+      env,
+      {},
+    );
+    expect(docs.size).toBe(0);
+    const post = await api(env, "/start", { table }, { origin });
+    const allowed = origin === "https://app.example";
+    expect(preflight.status).toBe(allowed ? 204 : 403);
+    expect(post.status).toBe(allowed ? 200 : 403);
+    for (const response of [preflight, post]) {
+      expect(response.headers.get("access-control-allow-origin")).toBe(
+        allowed ? origin : null,
+      );
+    }
+    if (!allowed) {
+      expect(docs.size).toBe(0);
+      return;
+    }
+    expect(preflight.headers.get("access-control-allow-methods")).toContain(
+      "POST",
+    );
+    expect(preflight.headers.get("access-control-allow-headers")).toBe(
+      "content-type",
+    );
+    const { poll } = (await post.json()) as { poll: string };
+    const mismatch = await api(
+      env,
+      "/poll",
+      { table, poll },
+      { origin: WORKER_ORIGIN, "x-ts-origin": origin },
+    );
+    expect(mismatch.status).toBe(401);
+  },
+);
+
 describe("strict configuration", () => {
   it("503 when WORKER_ORIGIN is missing or invalid", async () => {
     for (const bad of [

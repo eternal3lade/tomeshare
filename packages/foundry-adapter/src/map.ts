@@ -1,5 +1,5 @@
 import { mapBackgroundEntry } from "./backgrounds.js";
-import { mapProgression } from "./progression.js";
+import { mapProgression, normalizeProficiencyName } from "./progression.js";
 /**
  * Map validated intermediate-schema entries to native Foundry v14 + dnd5e 6.x
  * document payloads. Output is plain JSON — the module app owns every Foundry
@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.22";
+export const MAPPER_VERSION = "1.23";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -76,6 +76,8 @@ export interface MapOptions {
    * by the importer from the running system config; without it, printed
    * skill-proficiency choices stay as prose (no advancement is emitted). */
   skillKeys?: Record<string, string>;
+  /** Normalized printed tool name → live CONFIG.DND5E.tools key. */
+  toolKeys?: Record<string, string>;
 }
 
 export function mapEntry(
@@ -997,10 +999,28 @@ export function mapEntries(
   // Documents may share identity NAMESPACE but never the same flags object:
   // the importer stamps each document independently.
   const docs = [primary];
+  const resolveTrait = (kind: string, name: string) => {
+    const keys =
+      kind === "skills"
+        ? options.skillKeys
+        : kind === "tool"
+          ? options.toolKeys
+          : undefined;
+    const key = keys?.[normalizeProficiencyName(name)];
+    return key ? `${kind}:${key}` : undefined;
+  };
   const companion =
-    mapProgression(entry, bundleId) ??
-    mapBackgroundEntry(entry, bundleId, {}) ??
-    mapCulture(entry, bundleId);
+    mapProgression(entry, bundleId, options.skillKeys, options.toolKeys) ??
+    mapBackgroundEntry(
+      entry,
+      bundleId,
+      {},
+      {
+        skillKeys: options.skillKeys,
+        toolKeys: options.toolKeys,
+      },
+    ) ??
+    mapCulture(entry, bundleId, { resolveTrait });
   if (companion)
     docs.push(structuredClone(companion) as unknown as DocumentPayload);
   return docs;

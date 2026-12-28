@@ -68,6 +68,22 @@ registerStyles();
 // field after the first call, so the wrap must attach to the class that
 // OWNS getFlagScopes (walk past subclasses that only inherit it). The
 // wrapper appends per call, so double-registration cannot duplicate it.
+import { nativeLotrActive } from "./lotr-mode.js";
+import { installLotrConfig } from "./lotr-config.js";
+import { registerLotrSheets } from "./lotr-sheets.js";
+function registerNativeLotrSetting() {
+  // Register once during init, before reading the world preference.
+  if (game.settings.settings?.has("tomeshare-import.nativeLotr")) return;
+  game.settings.register("tomeshare-import", "nativeLotr", {
+    name: "Native LOTR5e rules",
+    hint: "Use Middle-earth skills, languages and sheet controls in this world. Disable the separate lotr5e module first; it takes priority while active.",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false,
+    requiresReload: true,
+  });
+}
 function registerFlagScope() {
   const candidates = [
     globalThis.ClientDatabase,
@@ -151,7 +167,13 @@ export async function recordBundleTitle(result) {
   }
 }
 if (typeof globalThis.Hooks?.once === "function")
-  globalThis.Hooks.once("init", ensureSettings);
+  globalThis.Hooks.once("init", () => {
+    ensureSettings();
+    registerNativeLotrSetting();
+    if (nativeLotrActive() && installLotrConfig()) {
+      registerLotrSheets();
+    }
+  });
 if (globalThis.game?.settings) ensureSettings();
 
 globalThis.TomeShare = {
@@ -636,7 +658,7 @@ export function openCompletionBox(result) {
   }).render(true);
 }
 
-import { collectSkillKeys } from "./creator-skills.js";
+import { collectSkillKeys, collectToolKeys } from "./creator-skills.js";
 
 /** Book-derived pack id: lowercase, word-safe, length-capped. */
 export function bookSlug(input) {
@@ -840,7 +862,13 @@ async function runImport(file, packId, opts = {}) {
       );
       slug = existing.name;
     }
-    const options = { ...opts, mapOptions: { skillKeys: collectSkillKeys() } };
+    const options = {
+      ...opts,
+      mapOptions: {
+        skillKeys: collectSkillKeys(),
+        toolKeys: collectToolKeys(),
+      },
+    };
     const execute = () =>
       streamImport(input, slug, options, {
         notify,

@@ -450,6 +450,9 @@ describe("creator workspace", () => {
       expect(s.selected[step]).toBeUndefined();
       if (step === "culture") expect(s.selected.background).toBeUndefined();
       expect(t.html()).toContain('aria-pressed="false"');
+      expect(t.html()).toContain('class="pick-outline"');
+      expect(t.html()).not.toContain("▪");
+      expect(t.html()).not.toContain(">×</button>");
     },
   );
   it("checks Features when there are no selectable options", async () => {
@@ -1024,4 +1027,313 @@ describe("creator workspace", () => {
     expect(granted.length).toBe(1);
     expect(t.app().closed).toBe(true);
   });
+});
+it("shows the selected culture’s subculture controls and clears them on replacement", async () => {
+  const t = setup();
+  t.docs.find((d) => d.id === ids.race)!.name = "Hobbits of the Shire";
+  await t.open();
+  await t.pick("culture", ids.race);
+  expect(t.html()).not.toContain('data-subculture="id"');
+  await t.next();
+  const s = workspaceState(t.actor)!;
+  expect(s.step).toBe("subculture");
+  expect(t.html().match(/data-card="subculture"/g)).toHaveLength(3);
+  expect(t.html().match(/fa-book-open/g)).toHaveLength(3);
+  expect(t.html()).toContain("Select Harfoot");
+  await t.next();
+  expect(t.html()).toContain("Choose a subculture");
+  await t.pick("subculture", "harfoot", "harfoot");
+  expect(t.html()).toContain("Herbalism kit");
+  expect(t.html()).toContain("Unselect Harfoot");
+  await t.next();
+  expect(s.step).toBe("subculture");
+  s.subculture.tool = "herb";
+  await t.next();
+  expect(s.step).toBe("calling");
+  await t.step("culture");
+  await t.pick("culture", ids.race2);
+  expect(s.subculture).toEqual({});
+});
+it("applies the selected branch before class and does not regrant it on retry", async () => {
+  const t = setup();
+  const race = packDoc(
+    "race",
+    ids.race,
+    "Hobbits of the Shire",
+    "folk:culture",
+  );
+  Object.assign(race.system.advancement, {
+    asi: {
+      type: "AbilityScoreImprovement",
+      configuration: { fixed: { dex: 2 } },
+    },
+  });
+  Object.assign(race.flags.tomeshare, {
+    creatorReview: {
+      features: ["Pipe-weed Lore"],
+      details: [{ name: "Pipe-weed Lore", body: "<p>Synthetic rule.</p>" }],
+    },
+  });
+  t.docs[0] = race;
+  const manager = vi.fn(() => ({ steps: [] }));
+  vi.stubGlobal("dnd5e", {
+    applications: {
+      advancement: { AdvancementManager: { forNewItem: manager } },
+    },
+  });
+  const s = await pickCore(t);
+  s.subculture = { id: "harfoot", tool: "herb" };
+  await t.commit();
+  expect(s.error).toBe("");
+  expect(t.actor.flags["tomeshare-import"]).toMatchObject({
+    subculture: { name: "Harfoot" },
+  });
+  expect(t.actor.events.indexOf("update:system.tools.herb.value")).toBeLessThan(
+    t.actor.events.indexOf("create:class"),
+  );
+  expect(manager).toHaveBeenCalledWith(
+    t.actor,
+    expect.objectContaining({
+      system: expect.objectContaining({
+        advancement: {
+          asi: {
+            type: "AbilityScoreImprovement",
+            configuration: { fixed: { dex: 2, wis: 1 } },
+          },
+        },
+      }),
+    }),
+  );
+  await t.commit();
+  expect(t.actor.items.filter((i) => i.name === "Pipe-weed Lore")).toHaveLength(
+    1,
+  );
+  expect(t.actor.events).toContain("update:system.tools.pipes.value");
+  expect(
+    t.actor.items.filter((i) => i.name === "Skilful with Tools"),
+  ).toHaveLength(1);
+});
+it("recovers an interrupted branch grant on reopen without creating another race", async () => {
+  const t = setup();
+  const race = packDoc(
+    "race",
+    ids.race,
+    "Hobbits of the Shire",
+    "folk:culture",
+  );
+  Object.assign(race.system.advancement, {
+    asi: {
+      type: "AbilityScoreImprovement",
+      configuration: { fixed: { dex: 2 } },
+    },
+  });
+  t.docs[0] = race;
+  vi.stubGlobal("dnd5e", {
+    applications: {
+      advancement: {
+        AdvancementManager: { forNewItem: () => ({ steps: [] }) },
+      },
+    },
+  });
+  const s = await pickCore(t);
+  s.subculture = { id: "stoor", tool: "water" };
+  const update = t.actor.update.getMockImplementation()!;
+  let interrupt = true;
+  t.actor.update.mockImplementation(async (data) => {
+    if (interrupt && data["flags.tomeshare-import.subculture"]) {
+      interrupt = false;
+      throw Error("interrupted");
+    }
+    return update(data);
+  });
+  await t.commit();
+  expect(s.error).toBe("interrupted");
+  s.snapshot = undefined;
+  await t.commit();
+  expect(t.actor.flags["tomeshare-import"]).toMatchObject({
+    subculture: { name: "Stoor" },
+  });
+  expect(t.actor.items.filter((i) => i.type === "race")).toHaveLength(1);
+  expect(
+    t.actor.items.filter((i) => i.name === "Riverside Dweller"),
+  ).toHaveLength(1);
+});
+it("skips Subculture for a culture without branches in both directions", async () => {
+  const t = setup();
+  await t.open();
+  await t.pick("culture", ids.race);
+  await t.next();
+  expect(workspaceState(t.actor)!.step).toBe("calling");
+  expect(t.html()).toContain('data-value="culture">Back');
+});
+it("previews lore from an unselected book without making a choice", async () => {
+  const t = setup();
+  t.docs[0].toObject = () => ({
+    name: "Hobbits of the Shire",
+    system: { description: { value: "<p>HARFOOT Story harfoot.</p>" } },
+  });
+  await t.open();
+  await t.pick("culture", ids.race);
+  await t.next();
+  const app = t.app();
+  const key = `subculture:harfoot:${uuidOf(ids.race)}`;
+  await app.constructor.DEFAULT_OPTIONS.actions.reviewDoc.call(
+    app,
+    {},
+    { parentElement: { dataset: { doc: key }, open: false } },
+  );
+  expect(app.state.docs[key]).toContain("Story harfoot.");
+  expect(app.state.subculture).toEqual({});
+  await t.pick("subculture", "stoor", "stoor");
+  expect(t.html()).toContain(`<details data-doc="${key}" open>`);
+  expect(t.html()).toContain("Unselect Stoor");
+});
+it("shows only the formatted subculture book rule when lore exists", async () => {
+  const t = setup();
+  t.docs[0].toObject = () => ({
+    name: "Hobbits of the Shire",
+    system: {
+      description: {
+        value:
+          "<p>FALLOHIDE Synthetic lore.</p><p>Ability Score Increase. Raise your score. Skill in Language and Song. Select one instrument. HARFOOT Other.</p>",
+      },
+    },
+  });
+  await t.open();
+  await t.pick("culture", ids.race);
+  await t.next();
+  const app = t.app();
+  const key = `subculture:fallohide:${uuidOf(ids.race)}`;
+  await app.constructor.DEFAULT_OPTIONS.actions.reviewDoc.call(
+    app,
+    {},
+    { parentElement: { dataset: { doc: key }, open: false } },
+  );
+  const html = app.state.docs[key];
+  expect(html).not.toContain("+1 CHA");
+  expect(html).toContain("<strong>Ability Score Increase.</strong>");
+  expect(html).toContain("<p><strong>Skill in Language and Song.</strong>");
+  expect(html.match(/Skill in Language and Song/g)).toHaveLength(1);
+});
+it("requests fighting-style choices while selecting Calling", async () => {
+  const t = setup();
+  Object.assign(t.docs[2].flags.tomeshare, {
+    creatorStyles: {
+      level: 1,
+      options: [
+        { key: "archery", text: "Aim." },
+        { key: "defence", text: "Guard." },
+      ],
+    },
+  });
+  await t.open();
+  await t.pick("culture", ids.race);
+  await t.step("calling");
+  await t.pick("calling", ids.cls);
+  expect(t.html()).toContain("Fighting Style");
+  expect(t.html()).toContain("Archery");
+  expect(t.html()).toContain("Guard");
+});
+it("asks for class starting skills when the pack class carries no advancement nodes", async () => {
+  // Older imported packs encode the class skill choice only in the profile
+  // review payload; applyChoice synthesizes the native node at apply time.
+  // The Creator must ask for that same answer, or the silent apply fails
+  // with "Missing choices for tsCreatorSkills1: expected 2, received 0."
+  const t = setup();
+  Object.assign(t.docs[2].flags.tomeshare, {
+    creatorReview: {
+      choices: [
+        {
+          source: "Skills",
+          level: 1,
+          min: 2,
+          max: 2,
+          options: ["Athletics", "Persuasion", "Stealth"],
+        },
+      ],
+    },
+  });
+  vi.stubGlobal("CONFIG", {
+    DND5E: {
+      skills: {
+        ath: { label: "Athletics" },
+        per: { label: "Persuasion" },
+        ste: { label: "Stealth" },
+      },
+    },
+  });
+  await t.open();
+  await t.pick("culture", ids.race);
+  await t.pick("calling", ids.cls);
+  const s = workspaceState(t.actor)!;
+  const group = s.choiceGroups.calling.find(
+    (g: { id: string }) => g.id === "tsCreatorSkills1",
+  ) as { count: number; options: { value: string }[] } | undefined;
+  expect(group).toBeTruthy();
+  expect(group.count).toBe(2);
+  expect(group.options.map((o: { value: string }) => o.value)).toEqual([
+    "skills:ath",
+    "skills:per",
+    "skills:ste",
+  ]);
+  // Reaching the Calling step is allowed, but leaving it is blocked until
+  // both picks exist.
+  await t.next();
+  expect(s.step).toBe("calling");
+  await t.next();
+  expect(s.step).toBe("calling");
+  expect(s.error).toMatch(/tsCreatorSkills1/);
+  // Answering both lets the flow continue.
+  s.answers = {
+    ...s.answers,
+    calling: { tsCreatorSkills1: ["skills:ath", "skills:per"] },
+  };
+  await t.next();
+  expect(s.error).toBe("");
+  expect(s.step).toBe("abilities");
+});
+
+it("does not invent a class skill choice when the class has no skill pool", async () => {
+  const t = setup();
+  Object.assign(t.docs[2].flags.tomeshare, {
+    creatorReview: {
+      choices: [
+        {
+          source: "Skills",
+          level: 1,
+          min: 1,
+          max: 1,
+          options: ["Mythril Mining"],
+        },
+      ],
+    },
+  });
+  await t.open();
+  await t.pick("culture", ids.race);
+  await t.pick("calling", ids.cls);
+  const s = workspaceState(t.actor)!;
+  expect(
+    (s.choiceGroups.calling ?? []).map((g: { id: string }) => g.id),
+  ).not.toContain("tsCreatorSkills1");
+});
+
+it("requests level one choices at Background before writing any core data", async () => {
+  const t = setup();
+  Object.assign(t.docs[3].flags.tomeshare, {
+    creatorStyles: {
+      level: 1,
+      options: [
+        { key: "archery", text: "Aim." },
+        { key: "defence", text: "Guard." },
+      ],
+    },
+  });
+  const s = await pickCore(t);
+  expect(t.html()).toContain("Fighting Style");
+  expect(t.html()).toContain("Archery");
+  await t.next();
+  expect(s.step).toBe("background");
+  expect(t.actor.items).toHaveLength(0);
+  expect(s.scoresApplied).toBe(false);
+  expect(t.actor.events).not.toContain("update:system.abilities.str.value");
 });

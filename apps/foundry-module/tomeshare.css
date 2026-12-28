@@ -8,3 +8,53 @@
 .compendium-name strong {
   color: #e7d1b1 !important;
 }
+
+/* Keep the native header baseline even when dnd5e's empty top row would
+   share a line with the bottom row. Leave optional abilities intact. */
+.dnd5e2.sheet.actor.character
+  .ability-scores.optional-ability-0
+  .rows:has([data-ts-lotr-ability]) {
+  padding-top: 148px;
+}
+.dnd5e2.sheet.actor.character
+  .ability-scores.optional-ability-0
+  .rows:has([data-ts-lotr-ability])
+  .top {
+  display: none;
+}
+.dnd5e2.sheet.actor.character
+  .ability-scores
+  .rows
+  .bottom:has([data-ts-lotr-ability]) {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  width: min(100%, 666px);
+  gap: clamp(2px, 1cqi, 12px);
+  justify-items: center;
+}
+.dnd5e2.sheet.actor.character
+  .ability-scores
+  .bottom:has([data-ts-lotr-ability])
+  .ability-score {
+  max-width: 100%;
+  display: grid;
+  grid-template-rows: 14px 22px 23px;
+  justify-items: center;
+  justify-content: center;
+}
+.dnd5e2.sheet.actor.character .ability-scores [data-ts-lotr-ability] .score {
+  grid-row: 3;
+}
+.dnd5e2.sheet.actor.character
+  .ability-scores
+  .bottom:has([data-ts-lotr-ability])
+  .ability-score
+  .score:has(> input) {
+  padding: 0;
+}
+.dnd5e2.sheet.actor.character
+  .ability-scores
+  .bottom:has([data-ts-lotr-ability])
+  .ability-score::before {
+  background-size: 100% 100%;
+}
