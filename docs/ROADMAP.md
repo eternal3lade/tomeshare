@@ -32,15 +32,16 @@ Only the guided wizard is planned for $3 USD/month. Target one GM membership per
 - **P25 — Multi-book.** Merge compatible sources, identify duplicates and revisions, filter by book, honor prerequisites and GM restrictions; handle missing dependencies and newly imported books without wizard rewrites.
 - **P26 — Free onboarding and settings.** Import, library, world settings, help and membership navigation. Show local book metadata, counts, packs, visibility, updates and reimport recommendations.
 - **P27 — Access UI.** One guard for both launch controls. Simulate free, active, expired, offline grace, unavailable and unlocked development states in tests only. No production overrides. No startup ads.
-- **P28 — Authentication (Option B, paused; integration blockers).** [Self-hosted Patreon OAuth](MONETIZATION_DECISION.md). Before [live acceptance](DEPLOYMENT.md), verify the complete first-time GM flow against the Worker, not just isolated components:
-  - [ ] Poll using the Worker-issued `/start` poll token instead of generating a second token in the browser.
-  - [ ] Allow an unlinked GM to start sign-in without an existing admin credential; retain the linked-table management guard.
-  - [ ] Remove the browser-supplied `x-ts-origin` header and test CORS preflight plus POST from allowed and disallowed origins. Keep origin forwarding internal to the Worker.
+- **P28 — Authentication (Option B, local fixes passed; live acceptance pending).** [Self-hosted Patreon OAuth](MONETIZATION_DECISION.md). Before [live acceptance](DEPLOYMENT.md), verify the complete first-time GM flow against the Worker, not just isolated components:
+  - [x] Poll using the Worker-issued `/start` poll token instead of generating a second token in the browser.
+  - [x] Allow an unlinked GM to start sign-in without an existing admin credential; retain the linked-table management guard.
+  - [x] Remove the browser-supplied `x-ts-origin` header and test CORS preflight plus POST from allowed and disallowed origins. Keep origin forwarding internal to the Worker.
+  - [ ] Deploy the Worker and verify real Patreon sign-in from Foundry. Local client → Worker → SQLite tests mock Patreon and receipt signing (826 tests passed across 82 files overall).
 - **P29 — Packaging and public beta.** Verify clean installs, upgrades, free-only and member distributions, cancellation and real member activation before opening sales. Publish install, support and privacy guidance.
 
 ## Phase 3 — UI consolidation and native rules (P30–P31, requested 2026-12-26)
 
-- **P30 — Single TomeShare button (implemented locally; in-world check pending).** Merge the TomeShare Import and TomeShare Library toolbar buttons into one TomeShare button; the dialog carries tabs for each former entry point (import, bundle list, library, settings as relevant). Keep existing handlers behind the tabs; no behavior change in the pipelines.
-- **P31 — Native LOTR5e integration.** Absorb the Lord of the Rings Roleplaying system module's functionality into our own system so no external module is required. This phase starts with a determination pass: enumerate exactly what the lotr5e module provides (sheets, dice pools, corruption/fellowship tracks, automation, actors/items semantics), how it implements it, and a mapping to our surfaces; only then implement, and full-feature verification closes the phase.
+- **P30 — Single TomeShare button (passed in-world, 2026-12-26; see PROJECT_STATUS.md).** Merge the TomeShare Import and TomeShare Library toolbar buttons into one TomeShare button; the dialog carries tabs for each former entry point (import, bundle list, library, settings as relevant). Keep existing handlers behind the tabs; no behavior change in the pipelines.
+- **P31 — Native LOTR5e integration (passed in-world, 2026-12-27; see PROJECT_STATUS.md).** [Determination complete](LOTR5E_DETERMINATION.md) for installed 0.8.0. Absorb the Lord of the Rings Roleplaying system module's functionality into our own system so no external module is required: determination pass enumerated the surface (no dice-pool automation; config deltas, sheet play controls, Pipe tool, terminology); native implementation shipped opt-in per world behind `nativeLotr`; GM acceptance repeated with the external module disabled (rc.25): settings, Creator grants, Pipe and legacy sheet edits verified.
 
 Additional systems and adventure imports remain future work. Cloud sync and AI extraction are out of scope. See [project status](PROJECT_STATUS.md) for execution evidence.

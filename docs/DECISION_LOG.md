@@ -90,3 +90,11 @@ Keep v1 and stable IDs unchanged. Compare SHA-256 of the canonical validated ent
 **Context:** P17 live acceptance found 116 false equipment replays, verification mismatches during journal linking, quadratic checkpoint snapshots, and no user-visible progress during a long import.
 **Decision:** Apply the mapper revision salt only to entries whose mapped document is a native Item; source-only journal representations keep the P11 source-only content hash, and no existing baselines are reset to conceal this. Verification of a v14 page link compares a projection excluding `pages[0]._stats.modifiedTime` (root `_stats` remains excluded); other writes retain full state comparison. Durable checkpoints use bounded per-entry writes plus an atomic commit header, created only on first write. `importWithProgress` renders a body-level, ARIA-labelled progress control with monotonic percent (validation 0–25, write/link 25–98, verification 99, success-only 100) and a Pause control.
 **Consequences:** Repeated imports converge to zero writes without losing genuine mapper upgrades; interrupted work can be resumed or safely reported as protected without duplicating documents. Live renderer-memory, true process restart and content-type acceptance remain gated by `docs/P17_MANUAL.md` until owner sign-off.
+
+## DL-015 · 2026-12-27 · Accepted — scoped Creator choice validation
+
+**Context:** The Creator persists answers for every selected step. Validating one step against the complete answer map rejected valid answers from earlier steps as unknown choices, blocking forward navigation after Background.
+
+**Decision:** `validateChoices` validates only the steps represented by the supplied choice groups; answers for other Creator steps remain persisted but are outside that validation pass.
+
+**Consequences:** Required, unknown, duplicate, and cross-group checks still apply within the active step, while saved answers from earlier selections no longer block later steps or silent advancement.
