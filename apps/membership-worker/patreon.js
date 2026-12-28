@@ -114,22 +114,32 @@ export async function verifyPatreon(env, grant) {
     );
   }
 
+  const diagnose = (reason) =>
+    code && Number(env.P28_UNTIL) > Date.now() ? { reason } : {};
   const tokens = await exchangeTokens(config, { code, refreshToken });
 
   if (tokens.invalidGrant) {
     // Definitive: the credential is revoked, expired or already used.
-    return { status: "expired" };
+    return { status: "expired", ...diagnose("INVALID_GRANT") };
   }
 
   const membership = await fetchMembership(config, tokens.accessToken);
-  const active =
-    membership !== null &&
-    membership.entitledTiers.some((id) => config.tierIds.has(id)) &&
-    membership.patronStatus === ACTIVE_PATRON_STATUS;
-
+  const expired = (reason) => ({
+    status: "expired",
+    refresh_token: tokens.refreshToken,
+    ...diagnose(reason),
+  });
+  if (membership.reason) return expired(membership.reason);
+  const active = membership.patronStatus === ACTIVE_PATRON_STATUS;
+  if (!membership.entitledTiers.some((id) => config.tierIds.has(id))) {
+    const mismatch = membership.entitledTiers.length
+      ? "TIER_MISMATCH"
+      : "NO_TIERS";
+    return expired(active ? mismatch : `NOT_ACTIVE_${mismatch}`);
+  }
   return active
     ? { status: "active", refresh_token: tokens.refreshToken }
-    : { status: "expired", refresh_token: tokens.refreshToken };
+    : expired("NOT_ACTIVE");
 }
 
 async function exchangeTokens(config, { code, refreshToken }) {
@@ -201,7 +211,7 @@ async function fetchMembership(config, accessToken) {
       // The access token we just received was rejected outright — treat the
       // grant as dead rather than retryable, but keep the refresh token so
       // the caller can try again later per its own policy.
-      return null;
+      return { reason: "IDENTITY_DENIED" };
     }
     throw new PatreonProviderError("patreon: identity request failed");
   }
@@ -223,7 +233,7 @@ async function fetchMembership(config, accessToken) {
     throw new PatreonProviderError("patreon: identity returned invalid data");
   }
   if (membershipRefs.length === 0) {
-    return null;
+    return { reason: "NO_MEMBERSHIPS" };
   }
 
   const included = Array.isArray(body.included) ? body.included : [];
@@ -281,5 +291,5 @@ async function fetchMembership(config, accessToken) {
   }
 
   // No membership on the configured campaign.
-  return null;
+  return { reason: "NO_CAMPAIGN_MATCH" };
 }

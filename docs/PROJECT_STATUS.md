@@ -44,9 +44,25 @@ Independent review (pre-rc.13) passed with no blocking issues. All four non-bloc
 
 Cleanup left to the GM in-world: the world now holds two Core pack sets; after this build either set can serve as the live one, and the other can be deleted from the Compendium sidebar (the importer will target the set that matches the re-imported entries).
 
-## Roadmap P28 — Paused: integration incomplete
+## Roadmap P28 — Live acceptance in progress
 
-The [three open integration TODOs](ROADMAP.md) block first-time sign-in. The component checks below do not establish an end-to-end login.
+2026-12-28: Deployed Worker with seven secret bindings. Origin checks and live start/pending poll passed. Verified the paid bundle in an isolated GM browser on `test3`. Patreon redirected to the live callback, which returned “No active membership was found for this Patreon account.” Foundry remained unlinked without management access and displayed a generic error. A fresh creator sign-in returned `NO_MEMBERSHIPS`: token exchange and identity lookup succeeded, but the membership list was empty before campaign or tier matching. Rechecked `test3`: unlinked, no management access. The operator then reported redeeming the gift and unpublishing the tier. Second-account OAuth returned “Membership verified” and the GM browser reached Confirm membership binding in `test3` after polling. Binding and guided unlock are separate checks; the nine-point checklist is not complete.
+
+### Live acceptance — test3, 2026-12-28
+
+1. PASS (binding GM): operator approved. `/check` returned HTTP 200 active with a nonempty signature. The release client trusts HTTPS; it does not independently verify the signature. Guided Creator rendered on the existing character.
+2. PASS after unlink: with no membership, a real Core Rulebook PDF dry run checked 678 entries (165 updates and 573 unchanged, with no write applied), Library listed four packs, an existing actor sheet rendered, a manual actor update persisted, and a real skill roll produced a finite result. Temporary actor removed.
+3. PASS after multiplayer fix: second GM inherited Creator access but not the admin token. No sign-in, refresh or unlink controls, and a direct refresh call was rejected. Original GM retained management.
+4. PASS: real confirmation dialog reached Worker `/unlink`, which returned 204. World setting became empty, browser token and management access cleared, membership became `notLinked`, and the live Core PDF dry run still completed.
+5. PARTIAL: Worker unit behavior and client clock probes prove the expiry path, and a simulated expiry correctly ended player access. Real Patreon gift expiry and worker revalidation were not exercised; waiting for a future subscription event without manufacturing paid billing.
+6. PASS within session: browser network block produced offline state. Simulated clock allowed seven days minus 1 ms and denied exactly seven days; network restored and refresh active. Full server/browser restart not exercised.
+7. PASS: with `window.open` returning null, the live dialog exposed a real Patreon HTTPS link marked `target="_blank"` and `rel="noopener noreferrer"`, plus explicit popup-blocked fallback copy. Cancel returned to idle.
+8. PASS after fix and duplicate-popup correction: isolated player and secondary GM each opened the paid Creator on a disposable owned character. No management UI for the player. The GM publishes only world, table, server, status and verification time to a hidden GM-writable world setting. Peers trust Foundry GM settings; this is not independent signature verification. Active snapshots require hourly renewal by the binding browser. A verified outage preserves the original timestamp across reloads. Live player observed offline grace and then loss of access when the shared snapshot was cleared: an open Creator stayed open, new launches were blocked, and a real GM refresh restored access without peer reload. Temporary users and actors removed.
+9. PASS: the test membership was a gifted subscription before the operator enabled sales. No paid charge or external billing assertion is claimed.
+
+The duplicate-popup defect was found by a full-suite failure: successful sign-in opened once during the initial render and again after the Worker URL arrived. Sign-in now opens only from the explicit action path, while the rendered fallback link remains available. Regression coverage asserts exactly one call. Full verification: 988 tests across 97 files, TypeScript, ESLint, Prettier, free build and paid build all passed after two consecutive full-suite passes. The earlier layout failure reproduced only under first-run contention and passed standalone and in both subsequent full suites.
+
+The installed module was not replaced. Only isolated test clients loaded the release bundle.
 
 Option B is implemented as a self-hosted Cloudflare Worker and Durable Object. Patreon returns OAuth authorization URL, token exchange and v2 identity-to-tier validation. The Worker binds one random public table ID to one verified Patreon identity and returns signed local receipts; browser admin and poll tokens are generated independently and are not stored in world settings. The module stores its world ID in a hidden world setting and its management token in browser-local storage, so only the original browser can unlink or refresh. `/check` revalidates at most hourly, confirmed expired clears the credential, and a transport failure preserves the prior verification time for seven days. The GM dialog uses a visible Patreon link for popup blockers, polls the bounded sign-in session for at most 120 seconds, requires explicit confirmation before binding, and exposes unlink as a separate confirmation.
 
@@ -54,7 +70,7 @@ Builds now have three distinct modes: normal development remains fully unlocked;
 
 Local implementation commit: `48e35e1`.
 
-Implementation gates: 807 tests / 80 files, `tsc`, ESLint and Prettier pass. The Worker suite covers token exchange, tier validation, Durable-object storage, replay/race behavior, CORS, rate limits and expiry. Client and UI suites cover the browser boundary, popup fallback, polling, refresh, failed unlink, player behavior, and offline preservation. No deployment, live Patreon account, or live Foundry acceptance has occurred yet. Follow [`docs/DEPLOYMENT.md`](DEPLOYMENT.md) to build the three distributions, deploy the Worker, set the Worker URL from the GM dialog, and complete the live subscription checklist. Until that live evidence is recorded, P28 remains live-acceptance pending.
+Implementation gates: 807 tests / 80 files, `tsc`, ESLint and Prettier pass. The Worker suite covers token exchange, tier validation, Durable-object storage, replay/race behavior, CORS, rate limits and expiry. Client and UI suites cover the browser boundary, popup fallback, polling, refresh, failed unlink, player behavior, and offline preservation. The live results above supersede the initial local-only status. P28 remains open against [the deployment checklist](DEPLOYMENT.md).
 
 ## Roadmap P27 — Access UI (December 26, 2026)
 

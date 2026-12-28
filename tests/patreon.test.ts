@@ -118,6 +118,47 @@ describe("authorizeURL", () => {
 });
 
 describe("verifyPatreon", () => {
+  it("distinguishes denied grants and tier checks without returning identity data", async () => {
+    const empty = memberResource().body;
+    empty.data.relationships.memberships.data = [];
+    for (const [response, reason] of [
+      [jsonResponse({}, 403), "IDENTITY_DENIED"],
+      [jsonResponse(empty), "NO_MEMBERSHIPS"],
+      [
+        jsonResponse(memberResource({ campaignId: "other" }).body),
+        "NO_CAMPAIGN_MATCH",
+      ],
+      [jsonResponse(memberResource({ tierIds: [] }).body), "NO_TIERS"],
+      [
+        jsonResponse(memberResource({ tierIds: ["other"] }).body),
+        "TIER_MISMATCH",
+      ],
+      [jsonResponse(memberResource({ patronStatus: null }).body), "NOT_ACTIVE"],
+      [
+        jsonResponse(memberResource({ patronStatus: null, tierIds: [] }).body),
+        "NOT_ACTIVE_NO_TIERS",
+      ],
+    ] as const) {
+      mockFetch(jsonResponse(tokenBody()), response);
+      expect(
+        await verifyPatreon(
+          { ...ENV, P28_UNTIL: String(Date.now() + 60000) },
+          { code: "test" },
+        ),
+      ).toEqual({
+        status: "expired",
+        refresh_token: "rotated-refresh",
+        reason,
+      });
+    }
+    mockFetch(jsonResponse({ error: "invalid_grant" }, 400));
+    expect(
+      await verifyPatreon(
+        { ...ENV, P28_UNTIL: String(Date.now() + 60000) },
+        { code: "test" },
+      ),
+    ).toEqual({ status: "expired", reason: "INVALID_GRANT" });
+  });
   beforeEach(() => {
     vi.unstubAllGlobals();
   });

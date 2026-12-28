@@ -8,6 +8,9 @@ export function readTable() {
   return { ...DEVELOPMENT };
 }
 
+export function hasBinding() {
+  return false;
+}
 export function snapshot() {
   return { ...DEVELOPMENT };
 }

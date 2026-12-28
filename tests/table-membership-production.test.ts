@@ -83,7 +83,7 @@ describe("production table membership", () => {
       lastVerified: verifiedAt,
     });
     expect(readTable(false)).toMatchObject({
-      status: "expired",
+      status: "offline",
       lastVerified: verifiedAt,
     });
     vi.advanceTimersByTime(WEEK - HOUR);

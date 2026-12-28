@@ -27,6 +27,7 @@ async function load(isGM = true) {
   };
   table = {
     readTable: vi.fn().mockReturnValue({ status: "active", lastVerified: 12 }),
+    hasBinding: vi.fn().mockReturnValue(true),
     snapshot: vi.fn().mockReturnValue({ status: "active", lastVerified: 12 }),
     commit: vi.fn(),
     clear: vi.fn().mockReturnValue({ status: "unavailable", lastVerified: 0 }),
@@ -68,6 +69,16 @@ describe("membership composition API", () => {
     expect(table.commit).not.toHaveBeenCalled();
   });
 
+  it("blocks management calls from other GM browsers", async () => {
+    await load();
+    client.canManage.mockReturnValue(false);
+    for (const method of ["refresh", "unlink", "configure", "start", "bind"])
+      await expect(
+        Promise.resolve().then(() => call(method)),
+      ).rejects.toThrow();
+    expect(table.clear).not.toHaveBeenCalled();
+    expect(client.unlink).not.toHaveBeenCalled();
+  });
   it("uses one refresh path through the reader and never verifies twice", async () => {
     await load();
     await call("refresh");

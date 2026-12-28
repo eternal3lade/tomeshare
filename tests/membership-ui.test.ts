@@ -116,22 +116,11 @@ describe("read-only view", () => {
     expect(dlg.content.toLowerCase()).toContain("opt-in");
   });
 
-  it("lets a GM lacking the admin credential only unlink, with an explicit warning", async () => {
+  it("shows inherited access without any management controls", () => {
     vi.stubGlobal("game", { user: { isGM: true } });
-    const api = createApi({ linked: () => true, canManage: () => false });
-    showMembership(api);
-    const dlg = main();
-    expect(dlg.actions.has("signin")).toBe(false);
-    expect(dlg.actions.has("refresh")).toBe(false);
-    expect(dlg.content).toMatch(/original browser/i);
-    expect(dlg.actions.has("unlink")).toBe(true);
-    await dlg.click("unlink");
-    const confirm = FakeDialog.created[1];
-    expect(confirm.options.title).toMatch(/unlink/i);
-    expect(confirm.content).toMatch(/original browser/i);
-    expect(api.unlink).not.toHaveBeenCalled();
-    await confirm.press("unlink");
-    expect(api.unlink).toHaveBeenCalledTimes(1);
+    showMembership(createApi({ linked: () => true, canManage: () => false }));
+    expect([...main().actions.keys()]).toEqual([]);
+    expect(main().content).toMatch(/original browser/i);
   });
 });
 
@@ -180,6 +169,10 @@ describe("GM sign-in flow (explicit opt-in)", () => {
   });
 
   it("renders a clickable escaped Patreon link with noopener and starts bounded polling", async () => {
+    vi.stubGlobal(
+      "open",
+      vi.fn(() => null),
+    );
     const api = createApi();
     const dlg = openGM(api);
     await dlg.click("signin");
@@ -188,6 +181,7 @@ describe("GM sign-in flow (explicit opt-in)", () => {
       '<a href="https://www.patreon.com/oauth2/authorize?response_type=code&amp;state=x1" target="_blank" rel="noopener noreferrer">',
     );
     expect(dlg.content).toMatch(/blocked/i);
+    expect(globalThis.open).toHaveBeenCalledTimes(1);
     expect(api.poll).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(250);
     expect(api.poll).toHaveBeenCalledTimes(1);

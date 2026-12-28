@@ -203,20 +203,11 @@ export class Table {
 
   async _read(key) {
     const sql = this.ctx.storage.sql;
-    const read = (result) => {
-      if (result === null || result === undefined) return null;
-      if ("row" in result) return result.row ?? null;
-      return result;
-    };
-    if (key === null) {
-      return read(await sql.queryOne("SELECT * FROM binding LIMIT 1"));
-    }
-    return read(
-      await sql.queryOne(
-        "SELECT * FROM binding WHERE table_id = ? LIMIT 1",
-        key,
-      ),
-    );
+    const cursor =
+      key === null
+        ? sql.exec("SELECT * FROM binding LIMIT 1")
+        : sql.exec("SELECT * FROM binding WHERE table_id = ? LIMIT 1", key);
+    return cursor.toArray()[0] ?? null;
   }
 
   _exec(sql, ...bindings) {
@@ -379,9 +370,23 @@ export class Table {
       tableId,
     );
     await this._schedule();
+    const diagnostic =
+      Number(this.env.P28_UNTIL) > Date.now() &&
+      [
+        "INVALID_GRANT",
+        "IDENTITY_DENIED",
+        "NO_MEMBERSHIPS",
+        "NO_CAMPAIGN_MATCH",
+        "NOT_ACTIVE",
+        "NO_TIERS",
+        "TIER_MISMATCH",
+        "NOT_ACTIVE_NO_TIERS",
+        "NOT_ACTIVE_TIER_MISMATCH",
+      ].includes(result.reason);
     return text(
       200,
-      "No active membership was found for this Patreon account.",
+      "No active membership was found for this Patreon account." +
+        (diagnostic ? ` Diagnostic: ${result.reason}` : ""),
     );
   }
 

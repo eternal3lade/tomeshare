@@ -6,51 +6,63 @@ function gm() {
   return globalThis.game?.user?.isGM === true;
 }
 
+function requireControl(initial = false) {
+  if (!gm() || (!client.canManage() && (!initial || table.hasBinding())))
+    throw new Error("Use the original GM browser to manage membership.");
+}
+let refreshTimer;
 export const membership = {
   message() {
     return accessMessage(table.readTable(globalThis.game?.user).status);
   },
   linked() {
-    return table.snapshot().status === "active";
+    return table.hasBinding() || table.snapshot().status === "active";
   },
   canManage() {
     return gm() && client.canManage();
   },
   start() {
+    requireControl(true);
     return client.start();
   },
   poll(active) {
+    requireControl(true);
     return client.poll(active);
   },
   async bind(candidate) {
-    if (!gm()) throw new Error("Only the GM can link Patreon.");
+    requireControl(true);
     const result = await client.bind(candidate);
-    if (result?.status === "active") table.commit(result);
+    if (result?.status === "active") await table.commit(result);
     return result;
   },
   discard() {
     return undefined;
   },
   async refresh() {
-    if (!gm()) throw new Error("Only the GM can refresh membership.");
+    requireControl();
     return table.verify(true);
   },
   async unlink(options = false) {
-    if (!gm()) throw new Error("Only the GM can manage table membership.");
+    requireControl();
     const local = options === true || options?.local === true;
     if (local) return table.clear();
     await client.unlink();
     return table.clear();
   },
   configure(value) {
+    requireControl(true);
+    if (client.canManage())
+      throw new Error("Unlink before changing the Worker.");
     return client.setServer(value);
   },
   server() {
     return client.server();
   },
   initialize() {
-    return typeof table.verify === "function"
-      ? table.verify().catch(() => undefined)
-      : undefined;
+    if (gm() && !refreshTimer)
+      refreshTimer = setInterval(() => {
+        if (client.canManage()) table.verify().catch(() => undefined);
+      }, 60000);
+    return table.verify(true).catch(() => undefined);
   },
 };

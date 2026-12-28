@@ -32,7 +32,7 @@ Only the guided wizard is planned for $3 USD/month. Target one GM membership per
 - **P25 — Multi-book.** Merge compatible sources, identify duplicates and revisions, filter by book, honor prerequisites and GM restrictions; handle missing dependencies and newly imported books without wizard rewrites.
 - **P26 — Free onboarding and settings.** Import, library, world settings, help and membership navigation. Show local book metadata, counts, packs, visibility, updates and reimport recommendations.
 - **P27 — Access UI.** One guard for both launch controls. Simulate free, active, expired, offline grace, unavailable and unlocked development states in tests only. No production overrides. No startup ads.
-- **P28 — Authentication (Option B, local fixes passed; live acceptance pending).** [Self-hosted Patreon OAuth](MONETIZATION_DECISION.md). Before [live acceptance](DEPLOYMENT.md), verify the complete first-time GM flow against the Worker, not just isolated components:
+- **P28 — Authentication (Option B, live acceptance passed 2026-12-28; real Patreon expiry deferred).** [Self-hosted Patreon OAuth](MONETIZATION_DECISION.md). Before [live acceptance](DEPLOYMENT.md), verify the complete first-time GM flow against the Worker, not just isolated components:
   - [x] Poll using the Worker-issued `/start` poll token instead of generating a second token in the browser.
   - [x] Allow an unlinked GM to start sign-in without an existing admin credential; retain the linked-table management guard.
   - [x] Remove the browser-supplied `x-ts-origin` header and test CORS preflight plus POST from allowed and disallowed origins. Keep origin forwarding internal to the Worker.

@@ -20,8 +20,7 @@ const NON_ADMIN_TEXT =
   "This browser does not hold the admin credential for this world. Sign in and refresh must be done from the original browser that set up this world.";
 const UNLINK_WARNING =
   "Unlinking removes the membership for this world. Everyone in this world loses member access until a GM signs in again.";
-const UNLINK_NON_ADMIN_WARNING =
-  "This is not the original browser for this world. Unlink here only if you can no longer open that browser.";
+
 const BIND_CONFIRM_TEXT =
   "Approve linking this Patreon membership to this world? Everyone at this table gains access. No books or actors are uploaded.";
 
@@ -118,7 +117,7 @@ export function showMembership(
         parts.push(button("signin", "Sign in with Patreon"));
       if (state.canManage) parts.push(button("refresh", "Refresh"));
     }
-    if (state.linked || state.canManage) parts.push(button("unlink", "Unlink"));
+    if (state.canManage) parts.push(button("unlink", "Unlink"));
     parts.push("</div>");
     return parts.join("");
   }
@@ -147,7 +146,6 @@ export function showMembership(
       );
     if (state.phase === "signingIn") {
       const link = signInLink(state.url);
-      if (link) openLink();
       if (link)
         parts.push(
           `<p>If your browser blocked the sign-in window, use this link instead:</p>`,
@@ -349,9 +347,8 @@ export function showMembership(
   }
 
   function confirmUnlink() {
-    const warning = state.canManage
-      ? UNLINK_WARNING
-      : `${UNLINK_WARNING} ${UNLINK_NON_ADMIN_WARNING}`;
+    if (!state.canManage) return;
+    const warning = UNLINK_WARNING;
     new globalThis.Dialog({
       title: "TomeShare — Unlink membership",
       content: `<section class="ts-membership"><p>${escapeHtml(warning)}</p></section>`,
@@ -360,7 +357,7 @@ export function showMembership(
           label: "Unlink",
           callback: async () => {
             try {
-              await api.unlink({ local: !state.canManage });
+              await api.unlink({ local: false });
               if (!open) return;
               state.error = null;
               refreshState();

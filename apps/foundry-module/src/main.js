@@ -229,8 +229,8 @@ globalThis.TomeShare = {
   membershipMessage: () => membershipApi.message(),
 };
 Hooks.on("ready", () => {
-  if (!game.user.isGM) return;
   membershipApi.initialize();
+  if (!game.user.isGM) return;
   globalThis.__tomeshareImport = runImport; // debug/test entry point
   globalThis.__tomeshareProgress = importWithProgress;
   globalThis.__tomeshareLibrary = readLibrarySafe;

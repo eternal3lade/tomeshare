@@ -51,6 +51,7 @@ function settings() {
     };
     register(SERVER_SETTING);
     register(TABLE_SETTING);
+    register("membershipAccess");
   }
   return {
     get: (k) => api.get("tomeshare-import", k),
@@ -148,7 +149,7 @@ export async function setServer(value) {
   return next;
 }
 
-function tableId() {
+export function tableId() {
   const value = setting(TABLE_SETTING);
   return HEX64.test(value) ? value : "";
 }
@@ -286,7 +287,9 @@ export async function verifyReceipt() {
   if (result.status !== 200)
     return { table, status: "unavailable", verifiedAt: 0 };
   try {
-    return normalizeReceipt(result.body);
+    const receipt = normalizeReceipt(result.body);
+    if (receipt.table !== table) throw generic(GENERIC_ERROR);
+    return receipt;
   } catch {
     return { table, status: "unavailable", verifiedAt: 0 };
   }

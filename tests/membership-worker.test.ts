@@ -70,19 +70,9 @@ function makeDoc(id: string, env: Record<string, unknown>): FakeDoc {
   const storage = {
     sql: {
       exec: (sql: string, ...b: unknown[]) => {
-        if (b.length === 0) {
-          db.exec(sql);
-        } else {
-          db.prepare(sql).run(...(b.map(fix) as never[]));
-        }
-        return { changes: 0 };
+        const result = rows(sql, b.map(fix));
+        return { toArray: () => result };
       },
-      query: (sql: string, ...b: unknown[]) => ({
-        rows: rows(sql, b.map(fix)),
-      }),
-      queryOne: (sql: string, ...b: unknown[]) => ({
-        row: rows(sql, b.map(fix))[0] ?? null,
-      }),
     },
     getAlarm: async () => record.alarmAt,
     setAlarm: (t: Date | number) => {
@@ -522,6 +512,26 @@ describe("start → callback → poll", () => {
     expect((await callback(env, flow.state)).status).toBe(200);
   });
 
+  it("shows only fixed denial labels during the diagnostic window", async () => {
+    for (const [ms, reason, visible] of [
+      [60000, "NO_MEMBERSHIPS", true],
+      [-1, "NO_MEMBERSHIPS", false],
+      [60000, "private-value", false],
+    ] as const) {
+      const env = makeEnv();
+      docs.clear();
+      env.P28_UNTIL = String(Date.now() + ms);
+      const flow = await start(env);
+      mocks.verifyPatreon.mockResolvedValueOnce({
+        status: "expired",
+        reason,
+        refresh_token: "private-value",
+      });
+      const body = await (await callback(env, flow.state)).text();
+      expect(body.includes("Diagnostic: NO_MEMBERSHIPS")).toBe(visible);
+      expect(body).not.toContain("private-value");
+    }
+  });
   it("a definitive expired result links nothing and ends the flow", async () => {
     const env = makeEnv();
     const flow = await start(env);
