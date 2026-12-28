@@ -13,6 +13,7 @@ it("every book belongs to a declared system; only that system's books list", () 
   expect(booksForSystem("lotr5e").map((b) => b.id)).toEqual([
     "core",
     "keepers-elven-rings",
+    "ruins-eriador",
   ]);
   expect(booksForSystem("daggerheart")).toEqual([]);
   expect(systemById("lotr5e")?.sheetMode).toBe("lotr");

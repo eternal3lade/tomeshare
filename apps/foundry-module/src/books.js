@@ -38,6 +38,15 @@ export const BOOKS = [
     folderName: FOLDER_NAME,
     packName: "Keepers of the Elven Rings",
   },
+  {
+    id: "ruins-eriador",
+    system: "lotr5e",
+    profile: "ruins-eriador",
+    title: "Ruins of Eriador",
+    series: SERIES,
+    folderName: FOLDER_NAME,
+    packName: "Ruins of Eriador",
+  },
 ];
 
 export function systemById(id) {
