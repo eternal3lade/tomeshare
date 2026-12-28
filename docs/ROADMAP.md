@@ -36,7 +36,7 @@ Only the guided wizard is planned for $3 USD/month. Target one GM membership per
   - [x] Poll using the Worker-issued `/start` poll token instead of generating a second token in the browser.
   - [x] Allow an unlinked GM to start sign-in without an existing admin credential; retain the linked-table management guard.
   - [x] Remove the browser-supplied `x-ts-origin` header and test CORS preflight plus POST from allowed and disallowed origins. Keep origin forwarding internal to the Worker.
-  - [ ] Deploy the Worker and verify real Patreon sign-in from Foundry. Local client → Worker → SQLite tests mock Patreon and receipt signing (826 tests passed across 82 files overall).
+  - [x] Deploy the Worker and verify real Patreon sign-in from Foundry (completed 2026-12-28; only a real future subscription-expiry event remains deferred by design).
 - **P29 — Packaging and public beta.** Verify clean installs, upgrades, free-only and member distributions, cancellation and real member activation before opening sales. Publish install, support and privacy guidance.
 
 ## Phase 3 — UI consolidation and native rules (P30–P31, requested 2026-12-26)
