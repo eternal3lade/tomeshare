@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.23";
+export const MAPPER_VERSION = "1.24";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -665,10 +665,12 @@ function mapAdversary(
   // printed lines remain in the biography and flags.structured.stats.
   const nativeTraits: Record<string, unknown> = {};
   const sizes = new Map([
+    ["Tiny", "tiny"],
     ["Small", "sm"],
     ["Medium", "med"],
     ["Large", "lg"],
     ["Huge", "huge"],
+    ["Gargantuan", "grg"],
   ]);
   const size = sizes.get(stats["creature_type"]?.split(/\s+/)[0] ?? "");
   if (size) nativeTraits.size = size;

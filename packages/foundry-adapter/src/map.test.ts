@@ -739,7 +739,7 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // attack activities with valid 16-char ids and activation types) so the
     // sheet groups them instead of dumping every item in Features; the
     // printed-type labels come out of descriptions.
-    expect(MAPPER_VERSION).toBe("1.23");
+    expect(MAPPER_VERSION).toBe("1.24");
   });
 
   it("maps damage resistances to native traits.dr, qualifying nonmagical clauses", () => {
@@ -847,7 +847,9 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
   });
 
   it("maps printed creature size", () => {
+    expect(npc({ creature_type: "Tiny beast" }).traits.size).toBe("tiny");
     expect(npc({ creature_type: "Large beast" }).traits.size).toBe("lg");
+    expect(npc({ creature_type: "Gargantuan dragon" }).traits.size).toBe("grg");
   });
   it("reads details.cr from stats.challenge_rating", () => {
     expect(d().system.details.cr).toBe(4);
