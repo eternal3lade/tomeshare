@@ -4,6 +4,7 @@
  * intermediate-schema content. No PDF.js, no Foundry.
  */
 export { assembleKeepers } from "./keepers/assemble.js";
+export { assembleEriador } from "./eriador/assemble.js";
 export const PACKAGE_NAME = "@tomeshare/profiles";
 export const PHASE = "0";
 export { extractReferenceJournals } from "./lotr-core/reference.js";

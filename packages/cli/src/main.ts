@@ -154,6 +154,10 @@ const KNOWN_BOOKS: Record<
     editions: ["one"],
     profileVersion: "keepers-elven-rings-p25-1",
   },
+  "ruins-eriador": {
+    editions: ["one"],
+    profileVersion: "ruins-eriador-p32-1",
+  },
 };
 
 /* -------------------------------- inspect --------------------------------- */
@@ -316,6 +320,11 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
     const { assembleKeepers } = await import("@tomeshare/profiles");
     bookTitle = "Keepers of the Elven Rings";
     entries = assembleKeepers(flow, { fingerprint, bookTitle, edition });
+  } else if (book === "ruins-eriador") {
+    // Eriador is a self-contained supplement profile (P32): no profile-data.
+    const { assembleEriador } = await import("@tomeshare/profiles");
+    bookTitle = "Ruins of Eriador";
+    entries = assembleEriador(flow, { fingerprint, bookTitle, edition });
   } else {
     const pd: ProfileData = JSON.parse(readFileSync(pdPath, "utf8"));
     bookTitle = pd.bookTitle;

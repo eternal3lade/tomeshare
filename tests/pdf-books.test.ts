@@ -2,12 +2,16 @@ import { it, expect, vi } from "vitest";
 import { libraryKey } from "../packages/core/dist/index.js";
 import { extractPdf } from "../apps/foundry-module/src/pdf.js";
 
-const { flow, assembleKeepers } = vi.hoisted(() => ({
+const { flow, assembleKeepers, assembleEriador } = vi.hoisted(() => ({
   flow: vi.fn(),
   assembleKeepers: vi.fn(),
+  assembleEriador: vi.fn(),
 }));
 vi.mock("../packages/pdf/browser.mjs", () => ({ fileFlow: flow }));
-vi.mock("../packages/profiles/dist/index.js", () => ({ assembleKeepers }));
+vi.mock("../packages/profiles/dist/index.js", () => ({
+  assembleKeepers,
+  assembleEriador,
+}));
 const id = "keepers-elven-rings";
 const file = new File(["synthetic"], "arbitrary.pdf");
 const headings = (...names: string[]) => [
@@ -21,6 +25,7 @@ it("rejects unknown selections", async () => {
     /Unsupported book/,
   );
   expect(assembleKeepers).not.toHaveBeenCalled();
+  expect(assembleEriador).not.toHaveBeenCalled();
 });
 
 it("uses the Keepers profile key and preserves assigned IDs", async () => {
@@ -49,4 +54,33 @@ it("uses the Keepers profile key and preserves assigned IDs", async () => {
   });
   expect(bundle.bundleId).toBe(libraryKey(fingerprint, id, "one"));
   expect(bundle.entries[0].id).toBe("1234567890abcdef");
+});
+
+it("routes the Eriador selection to the Eriador profile key", async () => {
+  flow.mockResolvedValue(keepers);
+  assembleEriador.mockImplementation(
+    (_, { fingerprint, bookTitle, edition }) => [
+      {
+        id: "fedcba0987654321",
+        kind: "feature",
+        name: "Synthetic Eriador",
+        provenance: {
+          book: { fingerprint, title: bookTitle, edition },
+          pages: [{ start: 48 }],
+          sectionPath: ["Test"],
+        },
+        body: [{ type: "paragraph", text: "Test" }],
+      },
+    ],
+  );
+  const eriadorId = "ruins-eriador";
+  const bundle = await extractPdf(file, undefined, eriadorId);
+  const { fingerprint } = bundle.book;
+  expect(assembleEriador).toHaveBeenCalledWith(keepers, {
+    fingerprint,
+    bookTitle: "Ruins of Eriador",
+    edition: "one",
+  });
+  expect(bundle.bundleId).toBe(libraryKey(fingerprint, eriadorId, "one"));
+  expect(bundle.entries[0].id).toBe("fedcba0987654321");
 });

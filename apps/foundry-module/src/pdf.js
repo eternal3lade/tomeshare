@@ -4,7 +4,10 @@ import { deriveProfile } from "./pdf-profile.js";
 import { assignIds, libraryKey } from "../../../packages/core/dist/index.js";
 import { validateBundle } from "@tomeshare/schema";
 import { BOOKS } from "./books.js";
-import { assembleKeepers } from "../../../packages/profiles/dist/index.js";
+import {
+  assembleKeepers,
+  assembleEriador,
+} from "../../../packages/profiles/dist/index.js";
 import {
   assembleAdversaries,
   assembleProgression,
@@ -92,6 +95,10 @@ export async function extractPdf(file, onProgress = () => {}, bookId = "core") {
     bookTitle = book.title;
     const o = { fingerprint, bookTitle, edition };
     entries = assembleKeepers(flow, o);
+  } else if (bookId === "ruins-eriador") {
+    bookTitle = book.title;
+    const o = { fingerprint, bookTitle, edition };
+    entries = assembleEriador(flow, o);
   } else {
     throw new Error(`Unsupported book: ${bookId}`);
   }
