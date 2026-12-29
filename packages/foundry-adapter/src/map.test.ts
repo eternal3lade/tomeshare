@@ -487,8 +487,8 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
     expect(sys.attributes.movement.speeds.climb).toBe(30);
     expect(sys.attributes.senses.ranges.darkvision).toBe(60);
     expect(sys.skills).toEqual({
-      ste: { ability: "dex", value: 1 },
-      sur: { ability: "wis", value: 1 },
+      ste: { ability: "dex", value: 1, roll: { bonus: "" } },
+      sur: { ability: "wis", value: 1, roll: { bonus: "" } },
     });
     expect(sys.details.cr).toBe(2);
   });
@@ -516,8 +516,15 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
       senses: "passive Perception 15",
     });
     expect(sys.skills).toEqual({
-      slt: { ability: "dex", value: 2 },
-      prc: { ability: "wis", value: 1, bonuses: { passive: "2" } },
+      // Proficiency-shaped skills still emit an explicit empty roll.bonus
+      // so pack updates (deep-merge) clear any stale flat bonus.
+      slt: { ability: "dex", value: 2, roll: { bonus: "" } },
+      prc: {
+        ability: "wis",
+        value: 1,
+        roll: { bonus: "" },
+        bonuses: { passive: "2" },
+      },
       ani: { ability: "wis", value: 0, roll: { bonus: "-1" } },
       // P26: Explore now resolves against the LOTR5e skill list too.
       exp: { ability: "wis", value: 0, roll: { bonus: "7" } },
@@ -739,7 +746,7 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // attack activities with valid 16-char ids and activation types) so the
     // sheet groups them instead of dumping every item in Features; the
     // printed-type labels come out of descriptions.
-    expect(MAPPER_VERSION).toBe("1.24");
+    expect(MAPPER_VERSION).toBe("1.25");
   });
 
   it("maps damage resistances to native traits.dr, qualifying nonmagical clauses", () => {
@@ -1377,8 +1384,13 @@ describe("P26: printed saves, flat AC, LOTR skills, biography facts, action labe
     // Explore +8 with wis 14 (+2) at CR 7 (pb +3) → delta 6 = 2×pb, so it
     // encodes as double proficiency; Old Lore +4 is a nonstandard total and
     // must stay a flat +2 roll bonus.
-    expect(sk.exp).toEqual({ ability: "wis", value: 2 });
+    expect(sk.exp).toMatchObject({ ability: "wis", value: 2 });
     expect(sk.lor).toMatchObject({ roll: { bonus: "2" } });
+    // Proficiency-shaped skills must still EMIT an empty roll.bonus:
+    // pack updates deep-merge, and a skill that was flat-bonus before an
+    // ability-score correction would otherwise keep its stale bonus and
+    // render double-counted on the sheet (P32 live regression).
+    expect(sk.exp.roll).toEqual({ bonus: "" });
     expect(sk.rid.ability).toBe("int");
     expect(sk.mdc.ability).toBe("int");
   });

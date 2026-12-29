@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.24";
+export const MAPPER_VERSION = "1.25";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -455,8 +455,15 @@ function mapSkills(entry: AdversaryEntryT, cr: number, passive?: number) {
     // nonstandard differences as flat bonuses rather than inventing training.
     const delta = total - modOf(entry.scores[ability] ?? 10);
     const value = delta === proficiency ? 1 : delta === 2 * proficiency ? 2 : 0;
-    skills[key] = { ability, value };
-    if (!value && delta) skills[key].roll = { bonus: String(delta) };
+    // Always emit roll.bonus — a present-but-empty string — because pack
+    // updates deep-merge: a skill that was flat-bonus before and is
+    // proficiency-shaped now would otherwise KEEP its stale bonus and
+    // render as double-counted totals on the sheet.
+    skills[key] = {
+      ability,
+      value,
+      roll: { bonus: value ? "" : String(delta || "") },
+    };
   }
   if (passive !== undefined && passive !== 10 + perception) {
     const prc = (skills.prc ??= { ability: "wis", value: 0 });
