@@ -435,6 +435,46 @@ type Parsed = {
   delegation: { name: string; page: string; book: string } | null;
 };
 
+const ABILITY_KEYS = ["str", "dex", "con", "int", "wis", "cha"];
+
+/** A six-column score table that prints only five column headers has lost
+ * one column entirely — Giant Spider p.122 prints "STR DEX CON INT WIS"
+ * and its CHA cell surfaces alone inside the interleaved attack line
+ * ("reach 5 ft., one 8 (−1) target"), while its "CHA" header glues onto
+ * the next line ("CHA BITE."). Report the missing ability plus such
+ * orphaned score cells (a value+modifier pair followed by lowercase
+ * words — a real value row is always followed by a cell or an UPPERCASE
+ * label). */
+function orphanedScoreCells(
+  text: string,
+): { key: string; value: number; at: number; len: number }[] {
+  const hdr = ABILITY_HEADER.exec(text);
+  if (hdr?.index === undefined) return [];
+  const present = new Set(
+    hdr[0]
+      .trim()
+      .split(/\s+/)
+      .map((k) => k.toLowerCase()),
+  );
+  const missing = ABILITY_KEYS.filter((k) => !present.has(k));
+  if (missing.length !== 1) return [];
+  const [only] = missing;
+  if (!only) return [];
+  const found: { key: string; value: number; at: number; len: number }[] = [];
+  for (const m of text.matchAll(
+    /(?:^|\s)(\d{1,3})\s*\(\s*[+−-]\d{1,2}\s*\)\s+(?=\p{Ll})/gu,
+  )) {
+    if (m.index! > hdr.index && m.index < hdr.index + hdr[0].length) continue;
+    found.push({
+      key: only,
+      value: Number(m[1]),
+      at: m.index!,
+      len: m[0].length,
+    });
+  }
+  return found;
+}
+
 function parseScores(text: string): Record<string, number> {
   const scores: Record<string, number> = {};
   const inline = /(?:^|\s)(STR|DEX|CON|INT|WIS|CHA)\s+(\d+)\s*\(([+−-]\d+)\)/g;
@@ -466,6 +506,8 @@ function parseScores(text: string): Record<string, number> {
       if (k) scores[k] = Number(c[1]);
     });
   }
+  for (const o of orphanedScoreCells(text))
+    if (scores[o.key] === undefined) scores[o.key] = o.value;
   return scores;
 }
 
@@ -495,6 +537,8 @@ function cutsFor(text: string): Cut[] {
       label: null,
     });
   }
+  for (const o of orphanedScoreCells(text))
+    cuts.push({ at: o.at + o.len, from: o.at, label: null });
   for (const [key, label] of FIELD_LABELS) {
     // Boundaries via lookbehind: a label can also be glued straight onto a
     // lowercase prose word with NO separator ("…the FisherOCCUPATION
@@ -707,6 +751,18 @@ function parseStatBlock(raw: string): Parsed {
       )
     )
       out.stats[k] = m[1].trim();
+  }
+  // A lost score-column header glues onto the next line's first word
+  // ("CHA BITE." = the CHA header cell printed at the row's end); the
+  // ability prefix is glue only in that case — an ability genuinely
+  // printed in an item title (Randur's "CHA ELVEN-SKILL", p.81, block
+  // with all six headers intact) survives.
+  for (const key of new Set(orphanedScoreCells(text).map((o) => o.key))) {
+    const glue = key.toUpperCase() + " ";
+    for (const list of [out.traits, out.actions, out.reactions])
+      for (const it of list)
+        if (it.name.startsWith(glue))
+          it.name = it.name.slice(glue.length).trim();
   }
   detachValueFragments(
     [...out.traits, ...out.actions, ...out.reactions],

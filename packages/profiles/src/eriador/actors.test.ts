@@ -717,6 +717,39 @@ describe.skipIf(!flowPath)("eriador actors against the real flow", () => {
     ).not.toContain("looted barrows");
   });
 
+  it("recovers a lost score-table column instead of gluing it onto items", () => {
+    // Giant Spider p.122: only five column headers print; the CHA cell
+    // surfaces orphaned inside its attack line and the CHA header glues
+    // onto "BITE".
+    const gs = __test.parseStatBlock(
+      "Medium monstrosity STR DEX CON INT WIS 14 (+2) 16 (+3) 14 (+2) 10 (+0) 11 (+0) OCCUPATION Hunter " +
+        "DISTINCTIVE FEATURES Silent ARMOUR CLASS 14 (natural armour) HIT POINTS 26 (4d8+8) SPEED 30 ft., climb 30 ft. " +
+        "SENSES blindsight 60 ft., tremorsense 120 ft., passive Perception 12 LANGUAGES — CHALLENGE 1/2 (100 XP)\n\n" +
+        "WEBS. The spider makes a DC 12 grapple.\nACTIONS CHA BITE. Melee Weapon Attack: +5 to hit, reach 5 ft., one 8 (−1) target. " +
+        "Hit: 7 (1d8 + 3) piercing damage.",
+    );
+    expect(gs.scores.cha).toBe(8);
+    const bite = [...(gs.actions ?? []), ...(gs.attacks ?? [])].find(
+      (a) => a.name === "BITE",
+    );
+    expect(bite).toBeTruthy();
+    expect((bite!.body ?? []).map((b) => b.text).join(" ")).not.toContain(
+      "(−1)",
+    );
+    // With all six headers printed, an ability abbreviation in an item
+    // title is printed prose (Randur-style) and must survive.
+    const full = __test.parseStatBlock(
+      "Medium humanoid (Elf) STR DEX CON INT WIS CHA 8 (−1) 14 (+2) 10 (+0) 16 (+3) 16 (+3) 12 (+1) ARMOUR CLASS 15 " +
+        "HIT POINTS 22 (5d8) SPEED 30 ft. SENSES passive Perception 15 LANGUAGES Sindarin CHALLENGE 1/2 (100 XP)\n\n" +
+        "CHA ELVEN-SKILL (2/day). Randur adds his proficiency once.\nSTAFF. Melee Weapon Attack: +6 to hit, reach 5 ft., one target. Hit: 6 (1d6+3) bludgeoning damage.",
+    );
+    expect(full.scores.cha).toBe(12);
+    const elven = [...(full.traits ?? []), ...(full.actions ?? [])].find(
+      (t) => t.name === "CHA ELVEN-SKILL",
+    );
+    expect(elven).toBeTruthy();
+  });
+
   it("normalizes both printed usage-paren grammar breaks", () => {
     // p.64 variant: no period after the paren; p.94 variant: period lands
     // BEFORE the paren. Both must parse as one canonical usage-bearing item.
