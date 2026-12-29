@@ -587,6 +587,10 @@ function parseStatBlock(raw: string): Parsed {
     prose: [],
     delegation: null,
   };
+  // The size+type line doubles as the creature_type the mapper needs to
+  // set the native size (a missing creature_type silently defaults Medium).
+  const ct = /^ACTIONS\b/.test(text) ? null : SIZE_TYPE.exec(text);
+  if (ct?.[0]) out.stats["creature_type"] = ct[0].replace(/\s+/g, " ").trim();
   const d = DELEGATION.exec(text);
   if (d?.[1] && d[2] && d[3]) {
     out.delegation = {

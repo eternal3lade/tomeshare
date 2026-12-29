@@ -628,4 +628,39 @@ describe.skipIf(!flowPath)("eriador actors against the real flow", () => {
     ]);
     expect(e.stats["senses"]).toBe("truesight 120 ft., passive Perception 12");
   });
+
+  it("emits the printed size+type as creature_type for every block (live-pass regression)", () => {
+    // Without creature_type the mapper silently defaults every NPC to
+    // Medium — the first live pass shipped 64/64 Medium because the
+    // profile parsed the size+type anchor but never emitted it.
+    const sizes = new Set([
+      "tiny",
+      "small",
+      "medium",
+      "large",
+      "huge",
+      "gargantuan",
+    ]);
+    for (const e of entries) {
+      const ct = e.stats["creature_type"];
+      expect(
+        typeof ct === "string" && sizes.has(ct.split(/\s+/)[0].toLowerCase()),
+        `missing/invalid creature_type: ${e.name}`,
+      ).toBe(true);
+    }
+    // Printed values verbatim, including the swarm and glued-anchor cases.
+    expect(get("Marsh-snakes").stats["creature_type"]).toBe("Tiny beast");
+    expect(get("Guardians of the Grove").stats["creature_type"]).toBe(
+      "Medium swarm of Tiny beasts",
+    );
+    expect(get("Hill-troll Marauder").stats["creature_type"]).toBe(
+      "Large giant",
+    );
+    expect(get("Herunen").stats["creature_type"]).toBe("Medium elemental");
+    // p.117 column glue: the CHA orphan must not corrupt this anchor.
+    expect(get("Forgotten Dead").stats["creature_type"]).toBe("Medium undead");
+    expect(get("Hynda Greengrass").stats["creature_type"]).toBe(
+      "Medium humanoid (Man)",
+    );
+  });
 });
