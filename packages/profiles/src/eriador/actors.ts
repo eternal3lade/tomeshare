@@ -417,9 +417,12 @@ function isStatContinuation(b: FlowBlock): boolean {
   const t = b.text;
   if (/^CHA\b/.test(t)) return true;
   if (/^\d+\.\s/.test(t)) return false; // numbered room lists
+  // An ALL-CAPS lead-in ("SCIMITAR.", "PARRY.") is item text at stat
+  // size. The adventure's own site sections print the same shape at prose
+  // size ("THE LIBRARY:" p.66) — those are not stat continuations.
+  if (/^\s*[A-Z][A-Z'’\- ]{2,}[.:]/.test(t)) return (b.size ?? 9) <= 8.2;
   return (
     /\b(?:ARMOUR CLASS|HIT POINTS|CHALLENGE|ACTIONS|REACTIONS)\b/.test(t) ||
-    /^\s*[A-Z][A-Z'’\- ]{2,}[.:]/.test(t) ||
     /Weapon Attack|to hit/.test(t)
   );
 }
@@ -1007,15 +1010,13 @@ export function actors(
     // Drameth p.98 -> p.99 STRIKE FEAR continuation proves that.
     let exhausted = true;
     let inSidebar = false;
-    for (const bb of p.blocks.slice(s.bi + 1)) {
+    let lastGi = s.gi;
+    for (const b of s.extraBlocks)
+      lastGi = Math.max(lastGi, giOf.get(b) ?? s.gi);
+    for (const bb of p.blocks) {
       const g = giOf.get(bb)!;
-      if (
-        bb.col !== s.col ||
-        seedGi.has(g) ||
-        isStatContinuation(bb) ||
-        headings.some((q) => q.gi === g)
-      )
-        continue;
+      if (g <= lastGi) continue;
+      if (seedGi.has(g) || isStatContinuation(bb)) continue;
       if (
         bb.kind === "body" &&
         (bb.size ?? 0) >= 8.9 &&
@@ -1105,6 +1106,41 @@ export function actors(
         return match ? [Number(match[1])] : [];
       });
       if (cells?.length === 1) parsed.scores.cha = cells[0]!;
+    }
+    // A dropped ENTIRE ability column (header and cell) can leave its
+    // value floating in an unrelated paragraph on the page — the PDF
+    // reader-order put Sulrien's CHA cell inside the following location
+    // prose ("the huge roots emerge from the 12 (+1) ground" p.84). Only
+    // act when the block has a printed table (>=3 scores) with exactly one
+    // missing column and the page holds exactly one unclaimed value cell;
+    // the cell pattern demands a lowercase continuation, i.e. a mid-
+    // sentence fragment, never a table cell or item prose.
+    const scoreKeys = ["str", "dex", "con", "int", "wis", "cha"];
+    const missing = scoreKeys.filter((k) => parsed.scores[k] === undefined);
+    if (missing.length === 1 && Object.keys(parsed.scores).length >= 3) {
+      const claimed = new Set<number>([s.gi]);
+      for (const b of [...s.extraBlocks, ...s.bioBlocks])
+        claimed.add(giOf.get(b) ?? -1);
+      for (const other of seeds) claimed.add(other.gi);
+      for (const other of seeds)
+        for (const b of [...other.extraBlocks, ...other.bioBlocks])
+          claimed.add(giOf.get(b) ?? -1);
+      const found: { value: number }[] = [];
+      for (const b of byPage.get(s.page)?.blocks ?? []) {
+        if (claimed.has(giOf.get(b)!)) continue;
+        if (b === s.block || giOf.get(b) === s.heading.gi) continue;
+        for (const m of b.text.matchAll(
+          /(?<![\d(.])\b(\d{1,2})\s*\(([+−-]\d)\)\s+(?=\p{Ll})/gu,
+        )) {
+          const [, v] = m;
+          if (!v) continue;
+          found.push({ value: Number(v) });
+        }
+      }
+      const [onlyMissing] = missing;
+      const [onlyFound] = found;
+      if (found.length === 1 && onlyMissing && onlyFound)
+        parsed.scores[onlyMissing] = onlyFound.value;
     }
     const name = s.heading.name;
     const { attacks, activities } = classifyActions(parsed.actions);

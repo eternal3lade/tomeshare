@@ -717,6 +717,60 @@ describe.skipIf(!flowPath)("eriador actors against the real flow", () => {
     ).not.toContain("looted barrows");
   });
 
+  it("keeps adjacent entries and site prose out of neighbouring boxes (live-pass regression 3)", () => {
+    // Corsairs of Umbar p.44: their box runs from the left column into the
+    // top of the right; the Black Númenórean Soldiers heading printed right
+    // after it must end the run. The old exhausted gate ignored the other
+    // column, "ran out" anyway, and pulled the Soldiers' next-page
+    // skills/senses/languages items into the Corsairs.
+    const c = get("Corsairs of Umbar");
+    expect(c.stats["skills"]).toBe("Athletics +4, Intimidation +2");
+    expect(c.stats["senses"]).toBe("passive Perception 10");
+    expect(c.stats["languages"]).toBe("Haradric, Westron");
+    expect(
+      [...c.traits, ...c.activities, ...c.attacks].map((i) => i.name),
+    ).toEqual(["MULTIATTACK", "SCIMITAR", "HATCHET"]);
+    const s = get("Black Númenórean Soldiers");
+    expect(s.stats["skills"]).toContain("Intimidation +3");
+    // Woleth p.66: the site section "THE LIBRARY:" prints the same
+    // ALL-CAPS-lead shape as item text but at prose size (8.5 vs 8.0) —
+    // only stat-size joined. (THE FLETS p.84 is the same shape.)
+    const w = get("Woleth of Orthanc");
+    expect(w.stats["languages"]).toBe("Sindarin, Westron");
+    expect(
+      [...w.traits, ...w.activities, ...w.attacks].map((i) => i.name),
+    ).toEqual([]);
+    expect(
+      get("Edris of Lindon")
+        .body.map((p) => p.text)
+        .join(" "),
+    ).not.toContain("magnificent terrace");
+    expect(
+      get("Guardians of the Grove").activities.map((a) => a.name),
+    ).not.toContain("THE FLETS");
+  });
+
+  it("recovers an entire dropped ability column from its orphaned page cell", () => {
+    // Sulrien p.84, Braswen p.68, the Beast p.60: the column header is
+    // lost entirely and the value cell is printed inside an unrelated
+    // paragraph ("emerge from the 12 (+1) ground", "awaiting her 12 (+1)
+    // turn"). Only exact-one-unclaimed-candidate pages may be repaired.
+    expect(get("Sulrien").scores.cha).toBe(12);
+    expect(get("Braswen the Custodian").scores.cha).toBe(12);
+    expect(get("The Beast, Terror of Angmar").scores.cha).toBe(7);
+    // social-only three-column blocks must not reach for a fourth
+    expect(get("Woleth of Orthanc").scores).toEqual({
+      int: 16,
+      wis: 14,
+      cha: 14,
+    });
+    expect(get("Aranwe").scores).toEqual({
+      int: 14,
+      wis: 14,
+      cha: 16,
+    });
+  });
+
   it("recovers a lost score-table column instead of gluing it onto items", () => {
     // Giant Spider p.122: only five column headers print; the CHA cell
     // surfaces orphaned inside its attack line and the CHA header glues
