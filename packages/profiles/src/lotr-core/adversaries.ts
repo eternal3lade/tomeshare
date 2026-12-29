@@ -84,6 +84,11 @@ const STAT_STOPS = [
   "CHALLENGE",
   "ACTIONS",
   "REACTIONS",
+  // Sample-NPC boxes ("Barnabas Butterbur", p126) lead with these; they
+  // must stop preceding grabs just like the standard labels do.
+  "OCCUPATION",
+  "DISTINCTIVE FEATURES",
+  "TOOL(?:S| PROFICIENCIES)",
 ];
 
 function isStatHeading(b: FlowBlock): boolean {
@@ -213,13 +218,28 @@ function parseScores(t: string): {
   scores: Record<string, number>;
   missing: string[];
   headerFound: boolean;
+  /** True when only the social trio ("INT WIS CHA") is printed — the
+   * sample-NPC boxes of the Bree-land chapter carry no combat abilities. */
+  socialOnly: boolean;
 } {
-  const header = /STR\s+DEX\s+CON\s+INT\s+WIS(?:\s+(CHA))?/.exec(t);
+  let header = /STR\s+DEX\s+CON\s+INT\s+WIS(?:\s+(CHA))?/.exec(t);
+  let socialOnly = false;
+  if (!header) {
+    header = /\bINT\s+WIS\s+CHA\b/.exec(t);
+    socialOnly = true;
+  }
   if (!header)
-    return { scores: {}, missing: [...ABILITY_KEYS], headerFound: false };
-  const present = header[1]
-    ? [...ABILITY_KEYS]
-    : (ABILITY_KEYS.slice(0, 5) as string[]);
+    return {
+      scores: {},
+      missing: [...ABILITY_KEYS],
+      headerFound: false,
+      socialOnly: false,
+    };
+  const present = socialOnly
+    ? (["int", "wis", "cha"] as string[])
+    : header[1]
+      ? [...ABILITY_KEYS]
+      : (ABILITY_KEYS.slice(0, 5) as string[]);
   // Walk exactly one cell per header label: either "N (±M)", or — when
   // the book defers the value to a table (Nameless Thing) — a "Table NN"
   // cell. Stopping at the first non-cell keeps glued "ARMOUR CLASS 18"
@@ -245,7 +265,7 @@ function parseScores(t: string): {
     if (v !== undefined && v !== null) out[k] = v;
   });
   const missing = present.filter((k) => out[k] === undefined);
-  if (!out.cha) {
+  if (!out.cha && !socialOnly) {
     // Column flow drops the CHA header out of the header line; the label
     // survives in the text and its value follows it ("CHA ACTIONS 10 (+0)",
     // "one CHA target. Hit: … 6 (-2) CLAWS", "…successful 16 (+3)").
@@ -259,7 +279,18 @@ function parseScores(t: string): {
       if (mi >= 0) missing.splice(mi, 1);
     }
   }
-  return { scores: out, missing, headerFound: true };
+  // A social header with no parseable cells (a stray "INT WIS CHA" in
+  // some other box's remnant) is not evidence of a stat block at all.
+  if (socialOnly && Object.keys(out).length < 3)
+    return {
+      scores: {},
+      missing: [...ABILITY_KEYS],
+      headerFound: false,
+      socialOnly: false,
+    };
+  // The trio never satisfies the combat contract on its own: headerFound
+  // stays false; only the caller's social gate may admit such an entry.
+  return { scores: out, missing, headerFound: !socialOnly, socialOnly };
 }
 
 function grab(
@@ -290,6 +321,15 @@ function parseStats(t: string): Record<string, string> {
     t,
   );
   if (type) stats["creature_type"] = type[0].trim();
+  // Sample-NPC boxes lead with occupation/distinctive features, and
+  // Adelard Took prints "TOOL PROFICIENCIES Pipes +6" (mapped to a
+  // rollable tool item by the adapter).
+  const occupation = grab(t, "OCCUPATION", STAT_STOPS);
+  if (occupation) stats["occupation"] = occupation;
+  const distinctive = grab(t, "DISTINCTIVE FEATURES", STAT_STOPS);
+  if (distinctive) stats["distinctive_features"] = distinctive;
+  const tools = grab(t, "TOOL(?:S| PROFICIENCIES)", STAT_STOPS);
+  if (tools) stats["tools"] = tools;
   const ac = /ARMOUR?\s*CLASS\s+(\d+(?:\s*\([^)]*\))?)/.exec(t);
   if (ac) stats["armor_class"] = ac[1]!.replace(/\s+/g, " ").trim();
   const hp = /HIT POINTS\s+(\d+\s*(?:\([^)]*\))?)/.exec(t);
@@ -451,27 +491,96 @@ export function extractAdversaries(
     const entryWarnings: Warning[] = [];
     // Narrative prose columns (size 8.5, no mechanics markers) inside the
     // block range are the creature's flavor text, never stat material.
-    const flavorBlocks = f.blocks.filter(isFlavorBlock);
-    const statBlocks = f.blocks.filter((b) => !isFlavorBlock(b));
+    let flavorBlocks = f.blocks.filter(isFlavorBlock);
+    let statBlocks = f.blocks.filter((b) => !isFlavorBlock(b));
+    const rawOf = (bs: FlowBlock[], strayOk: boolean) =>
+      (strayOk ? bs : bs.filter((b) => !isStrayChaFlavor(b)))
+        .map((b) => b.text.trim())
+        .join("\n");
     // Scores must be read from the full stat block set (a stray CHA column
     // can exist only in blocks dropped as flavor for the item text).
-    const rawAll = statBlocks.map((b) => b.text.trim()).join("\n");
-    const raw = statBlocks
-      .filter((b) => !isStrayChaFlavor(b))
-      .map((b) => b.text.trim())
-      .join("\n");
+    let rawAll = rawOf(statBlocks, true);
+    let raw = rawOf(statBlocks, false);
     // Numeric values can touch their labels; normalize once for both
     // stat parsing and the boundary between challenge and passive traits.
-    const t = delabel(raw);
-    const { scores, missing, headerFound } = parseScores(delabel(rawAll));
-    if (!headerFound || missing.length > 0 || Object.keys(scores).length < 6)
+    let t = delabel(raw);
+    let { scores, missing, headerFound, socialOnly } = parseScores(
+      delabel(rawAll),
+    );
+    // The social trio is only trusted in the sample-NPC shape (an
+    // OCCUPATION/DISTINCTIVE FEATURES box): combat creatures never print
+    // without a full header, and their stray-remnant fragments must not
+    // silently become half-persons.
+    let social = socialOnly && /OCCUPATION\s|DISTINCTIVE FEATURES/.test(t);
+    if (social) {
+      // A sample box's biography prints at body size in kind "small" —
+      // below the flavor band — and would glue onto LANGUAGES. Prose
+      // paragraphs (long, sentence-terminated, mechanics-free, no field
+      // labels) are biography, not stat material.
+      const isProseBlock = (b: FlowBlock): boolean => {
+        const s = b.text.trim();
+        return (
+          s.length >= 60 &&
+          /[.!?]["'”]?$/.test(s) &&
+          !MECHANIC_RE.test(s.toLowerCase()) &&
+          !/^(?:OCCUPATION|DISTINCTIVE FEATURES|ARMOUR? ?CLASS|HIT POINTS|SENSES|LANGUAGES|SKILLS|TOOL)/.test(
+            s,
+          )
+        );
+      };
+      const prose = statBlocks.filter(isProseBlock);
+      if (prose.length) {
+        flavorBlocks = [...flavorBlocks, ...prose];
+        statBlocks = statBlocks.filter((b) => !isProseBlock(b));
+        rawAll = rawOf(statBlocks, true);
+        raw = rawOf(statBlocks, false);
+        t = delabel(raw);
+        ({ scores, missing, headerFound, socialOnly } = parseScores(
+          delabel(rawAll),
+        ));
+        social = socialOnly && /OCCUPATION\s|DISTINCTIVE FEATURES/.test(t);
+      }
+    }
+    if (
+      !social &&
+      (!headerFound || missing.length > 0 || Object.keys(scores).length < 6)
+    )
       entryWarnings.push({
         code: "adversary.incomplete_scores",
         message: `Ability values missing for: ${missing.join(", ") || "header incomplete"}`,
       });
-    const stats = parseStats(t);
+    let stats = parseStats(t);
+    if (social) {
+      // Only the box's own body block carries the fields; everything the
+      // window collected after it (journal prose, next lore box) is noise.
+      const box = statBlocks
+        .map((b) => b.text.trim())
+        .filter((s) => /OCCUPATION\s|DISTINCTIVE FEATURES/.test(s))
+        .sort((a, z) => z.length - a.length)[0];
+      if (box) {
+        const creatureType = stats["creature_type"];
+        stats = parseStats(delabel(box));
+        if (creatureType) stats["creature_type"] = creatureType;
+      }
+      // Safety net: a field value that contains an ALL-CAPS run ("… THE
+      // GREEN: …") was glued past the box end. Cut there.
+      for (const k of [
+        "skills",
+        "senses",
+        "languages",
+        "tools",
+        "occupation",
+        "distinctive_features",
+      ]) {
+        const v = stats[k];
+        if (!v) continue;
+        const cutm = /\s+[A-Z][A-Z'’]{2,}\b/.exec(v);
+        if (cutm) stats[k] = v.slice(0, cutm.index).trim();
+      }
+    }
     // Heading size alone also matches ordinary chapter prose.
-    if (!headerFound && !(stats.armor_class && stats.hit_points)) return [];
+    if (!headerFound && !social && !(stats.armor_class && stats.hit_points))
+      return [];
     // After scores are read, stray ability headers/cells are pure noise in
     // the item text ("one CHA target", "… 6 (-2) CLAWS", "successful 16 (+3)").
     const clean = t
@@ -481,7 +590,13 @@ export function extractAdversaries(
     const ch = /CHALLENGE\s+\d+(?:\/\d+)?\s*(?:\([^)]*\))?/.exec(clean);
     const chDeferred = ch ? null : /CHALLENGE\s+See\s+Table\s+\d+/i.exec(clean);
     const cut = ch ?? chDeferred;
-    const rest = cut ? clean.slice(cut.index + cut[0].length) : clean;
+    // Social sample boxes print no items; their field text must never be
+    // fed to the item parser ("OCCUPATION Innkeeper" is not a trait).
+    const rest = social
+      ? ""
+      : cut
+        ? clean.slice(cut.index + cut[0].length)
+        : clean;
     const { traits, attacks, reactions } = parseItems(rest);
     // Trailing non-mechanical prose glued after an item's last mechanics
     // sentence is flavor printed inside the stat box — peel it into the

@@ -542,6 +542,71 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
     ).toBe("Whistling +7");
   });
 
+  it("maps printed TOOLS lines to tool flags plus rollable tool items", () => {
+    // CR 2 → proficiency bonus 2. The printed lines mirror the audited
+    // inventory across the supported books (Ruins of Eriador pp.15-49,
+    // Core p.191). Printed numbers are TOTALS for the actor's ability
+    // scores (str +2, dex +3, wis 0, int −4 in this fixture), so only
+    // deltas that match the proficiency bonus become proficiency values.
+    const payload = mapEntry(
+      entry({
+        ...adv,
+        stats: {
+          ...adv.stats,
+          challenge: "2",
+          tools:
+            "Brewer's Supplies +4, Calligrapher's Supplies +5, Herbalism Kit +7, Smith's Tools +7, Pipes +5",
+        },
+      }),
+      "b".repeat(16),
+    )!;
+    const sys = payload.data.system as Record<string, any>;
+    expect(sys.tools).toEqual({
+      brewer: { value: 0, ability: "int", roll: { bonus: "8" } },
+      // delta 5−3 = +2 == pb → proficiency, bonus actively cleared
+      calligrapher: { value: 1, ability: "dex", roll: { bonus: "" } },
+      herb: { value: 0, ability: "int", roll: { bonus: "11" } },
+      smith: { value: 0, ability: "str", roll: { bonus: "5" } },
+      pipes: { value: 0, ability: "wis", roll: { bonus: "5" } },
+    });
+    const items = payload.data.items as Record<string, any>[];
+    const toolItems = items.filter((i) => i.type === "tool");
+    expect(toolItems).toHaveLength(5);
+    const smith = toolItems.find((i) => i.name === "Smith's Tools")!;
+    expect(smith.system.type).toEqual({
+      value: "art",
+      subtype: "",
+      baseItem: "smith",
+    });
+    expect(smith.system.ability).toBe("str");
+    expect(smith.system.bonus).toBe("");
+    expect(smith.system.prof.value).toBe(0);
+    // The check activity carries no associated tools: the system resolves an
+    // empty association to the item's own baseItem (dnd5e BaseCheckActivityData).
+    const activity = Object.values(smith.system.activities)[0] as any;
+    expect(activity.type).toBe("check");
+    expect(activity.check.associated).toEqual([]);
+    expect(activity.check.ability).toBe("str");
+  });
+
+  it("maps Water Vehicles to the custom vehicle subtype base item", () => {
+    const sys = npc({
+      challenge: "1/2",
+      tools: "Water Vehicles +4",
+    });
+    expect(sys.tools).toEqual({
+      // delta +4 == 2×pb (CR ½ still carries pb +2) → expertise-shaped,
+      // bonus actively cleared (same rule as mapSkills).
+      waterVehicles: { value: 2, ability: "wis", roll: { bonus: "" } },
+    });
+  });
+
+  it("fails loudly on an unmapped printed tool", () => {
+    expect(() => npc({ tools: "Glassblower's Implements +3" })).toThrow(
+      /Unmapped printed tool/,
+    );
+  });
+
   it("splits printed languages into config keys plus verbatim custom text", () => {
     // Names with a dnd5e equivalent become config keys so the sheet renders
     // them natively; the rest stay verbatim in `custom`, in source order.
@@ -746,7 +811,7 @@ describe("P15: adversary native traits, CR field, reactions, children stability"
     // attack activities with valid 16-char ids and activation types) so the
     // sheet groups them instead of dumping every item in Features; the
     // printed-type labels come out of descriptions.
-    expect(MAPPER_VERSION).toBe("1.25");
+    expect(MAPPER_VERSION).toBe("1.26");
   });
 
   it("maps damage resistances to native traits.dr, qualifying nonmagical clauses", () => {

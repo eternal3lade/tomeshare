@@ -149,7 +149,7 @@ const KNOWN_BOOKS: Record<
   string,
   { editions: string[]; profileVersion: string }
 > = {
-  "lotr-core": { editions: ["one"], profileVersion: "lotr-core-p31-1" },
+  "lotr-core": { editions: ["one"], profileVersion: "lotr-core-p31-2" },
   "keepers-elven-rings": {
     editions: ["one"],
     profileVersion: "keepers-elven-rings-p25-1",

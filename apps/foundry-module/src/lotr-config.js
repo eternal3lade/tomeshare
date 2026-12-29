@@ -19,6 +19,17 @@ export const LOTR_PIPE_TOOL = Object.freeze({
   icon: "modules/tomeshare-import/assets/icons/pipe.svg",
 });
 
+// Ruins of Eriador prints "Water Vehicles" as a tool proficiency (Jan the
+// Frog, p.16). dnd5e 6.x has no such base item — DND5E.vehicleTypes is only
+// a vehicle-tool subtype list — so the proficiency needs a real tools-config
+// key like Pipes above; rolls then resolve via CONFIG.DND5E.tools.
+export const LOTR_WATER_VEHICLES_TOOL = Object.freeze({
+  key: "waterVehicles",
+  label: "LOTR.ToolWaterVehicles",
+  proficiencyLabel: "LOTR.ToolWaterVehiclesProf",
+  ability: "wis",
+});
+
 export const LOTR_SKILLS = Object.freeze({
   ins: Object.freeze({
     label: "LOTR.SkillIns",
@@ -100,6 +111,8 @@ export const LOTR_LOCALIZATION = Object.freeze({
     "LOTR.AdventureAbbr": "adv",
     "LOTR.ToolPipe": "Pipes",
     "LOTR.ToolPipeProf": "Pipes",
+    "LOTR.ToolWaterVehicles": "Water Vehicles",
+    "LOTR.ToolWaterVehiclesProf": "Water Vehicles",
     "LOTR.armorProperties": "Armor Properties",
     "LOTR.WeaponPropertiesFel": "Fell",
     "LOTR.WeaponPropertiesGri": "Grievous",
@@ -190,6 +203,8 @@ export const LOTR_LOCALIZATION = Object.freeze({
     "LOTR.AdventureAbbr": "avent",
     "LOTR.ToolPipe": "Cornemuses",
     "LOTR.ToolPipeProf": "Cornemuses",
+    "LOTR.ToolWaterVehicles": "Véhicules nautiques",
+    "LOTR.ToolWaterVehiclesProf": "Véhicules nautiques",
     "LOTR.armorProperties": "Propriétés d'armure",
     "LOTR.WeaponPropertiesFel": "Féroce",
     "LOTR.WeaponPropertiesGri": "Grievous",
@@ -542,6 +557,12 @@ function applyConfiguredRules(config) {
     rei: "LOTR.ArmorPropertiesRei",
   };
   config.tools ??= {};
+  // Custom base item for the printed "Water Vehicles" proficiency. No id:
+  // nothing creates the item for us, and imported actors embed their own.
+  config.tools[LOTR_WATER_VEHICLES_TOOL.key] = {
+    ability: LOTR_WATER_VEHICLES_TOOL.ability,
+    label: LOTR_WATER_VEHICLES_TOOL.label,
+  };
   Object.assign((config.toolTypes ??= {}), {
     pipe: LOTR_PIPE_TOOL.proficiencyLabel,
   });
@@ -550,6 +571,9 @@ function applyConfiguredRules(config) {
   config.toolProficiencies ??= {};
   delete config.toolProficiencies.pipe;
   config.toolProficiencies.pipes = { label: LOTR_PIPE_TOOL.proficiencyLabel };
+  config.toolProficiencies[LOTR_WATER_VEHICLES_TOOL.key] = {
+    label: LOTR_WATER_VEHICLES_TOOL.proficiencyLabel,
+  };
 }
 
 function installLocale(game, language) {
@@ -620,6 +644,14 @@ export function installLotrConfig() {
         if (config.toolProficiencies?.pipes)
           config.toolProficiencies.pipes.label = label(
             LOTR_PIPE_TOOL.proficiencyLabel,
+          );
+        if (config.tools?.[LOTR_WATER_VEHICLES_TOOL.key])
+          config.tools[LOTR_WATER_VEHICLES_TOOL.key].label = label(
+            LOTR_WATER_VEHICLES_TOOL.label,
+          );
+        if (config.toolProficiencies?.[LOTR_WATER_VEHICLES_TOOL.key])
+          config.toolProficiencies[LOTR_WATER_VEHICLES_TOOL.key].label = label(
+            LOTR_WATER_VEHICLES_TOOL.proficiencyLabel,
           );
       });
     // dnd5e enumerates every tool during any Trait advancement. Its base

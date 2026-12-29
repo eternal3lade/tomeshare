@@ -23,7 +23,7 @@ export const FLAG_KEY = "tomeshare" as const;
  * an older value are refreshed on the next import even when their source
  * hash is unchanged — otherwise mapper fixes could never land.
  */
-export const MAPPER_VERSION = "1.25";
+export const MAPPER_VERSION = "1.26";
 
 export type TomeshareFlags = {
   references?: ContentEntry["links"];
@@ -472,6 +472,96 @@ function mapSkills(entry: AdversaryEntryT, cr: number, passive?: number) {
   return skills;
 }
 
+// Printed stat-block TOOLS lines ("Brewer's Supplies +5, Water Vehicles +4")
+// map to canonical dnd5e 6.x CONFIG.DND5E.tools base items so each imported
+// actor gets a real, rollable tool: a `tool` item whose Check activity
+// auto-associates to system.type.baseItem (verified against dnd5e 6.3.5
+// BaseCheckActivityData: tool items with empty `check.associated` roll their
+// own base item), and a system.tools flag entry carrying proficiency and the
+// residual flat bonus (same totals-preserve rule as mapSkills). Category is
+// the item-side type.value ("art" = artisan in the system config); "pipes" is
+// the TomeShare custom tool type registered by lotr-config.js, and
+// "waterVehicles" is the custom tools key registered there as well.
+const TOOLS = new Map<
+  string,
+  { key: string; category: string; subtype: string; ability: string }
+>([
+  [
+    "brewerssupplies",
+    { key: "brewer", category: "art", subtype: "", ability: "int" },
+  ],
+  [
+    "calligrapherssupplies",
+    { key: "calligrapher", category: "art", subtype: "", ability: "dex" },
+  ],
+  [
+    "herbalismkit",
+    { key: "herb", category: "art", subtype: "", ability: "int" },
+  ],
+  [
+    "smithstools",
+    { key: "smith", category: "art", subtype: "", ability: "str" },
+  ],
+  ["pipes", { key: "pipes", category: "pipe", subtype: "", ability: "wis" }],
+  [
+    "watervehicles",
+    {
+      key: "waterVehicles",
+      category: "vehicle",
+      subtype: "water",
+      ability: "wis",
+    },
+  ],
+  [
+    "watervehicle",
+    {
+      key: "waterVehicles",
+      category: "vehicle",
+      subtype: "water",
+      ability: "wis",
+    },
+  ],
+]);
+
+type ParsedTool = {
+  printed: string;
+  key: string;
+  category: string;
+  subtype: string;
+  ability: string;
+  value: number;
+  flat: number;
+};
+
+function parseTools(entry: AdversaryEntryT, cr: number): ParsedTool[] {
+  const raw = entry.stats["tools"] ?? "";
+  if (!raw.trim()) return [];
+  const proficiency = Math.floor((Math.max(cr, 1) + 7) / 4);
+  const parsed: ParsedTool[] = [];
+  for (const part of raw.split(/[,;]/)) {
+    if (!part.trim()) continue;
+    const match = /^(.+?)\s*\(\w+\)\s*([+−-]\d+)$|^(.+?)\s+([+−-]\d+)$/i.exec(
+      part.trim(),
+    );
+    if (!match) continue;
+    const printed = (match[1] ?? match[3]!).replace(/[.·]+\s*$/, "").trim();
+    const total = Number((match[2] ?? match[4]!).replace("−", "-"));
+    if (!Number.isSafeInteger(total)) continue;
+    const tool = TOOLS.get(printed.toLowerCase().replace(/[^a-z]/g, ""));
+    // The whole printed TOOLS inventory was audited across all supported
+    // books; an unmapped name is new content and must fail loudly rather
+    // than silently drop a printed mechanic.
+    if (!tool)
+      throw new Error(`Unmapped printed tool proficiency: "${printed}"`);
+    const mod = modOf(entry.scores[tool.ability] ?? 10);
+    const delta = total - mod;
+    const value = delta === proficiency ? 1 : delta === 2 * proficiency ? 2 : 0;
+    const flat = value ? 0 : delta;
+    parsed.push({ printed, ...tool, value, flat });
+  }
+  return parsed;
+}
+
 // dnd5e 6.1.2 CONFIG.DND5E.damageTypes / CONFIG.DND5E.conditionTypes,
 // verified against the live system (dnd5e.mjs). 6.x has no template.json:
 // TraitsField defines system.traits.{dr,di,dv} = {value,custom,bypasses}
@@ -862,6 +952,59 @@ function mapAdversary(
     }));
   });
 
+  const tools = parseTools(entry, cr);
+  const toolFlags: Record<
+    string,
+    { value: number; ability: string; roll: { bonus: string } }
+  > = {};
+  for (const t of tools) {
+    // Same always-emit rule as mapSkills: updates deep-merge, so a tool
+    // whose bonus became proficiency-shaped must actively clear its bonus.
+    toolFlags[t.key] = {
+      value: t.value,
+      ability: t.ability,
+      roll: { bonus: String(t.flat || "") },
+    };
+  }
+  const toolItems = tools.map((t, i) => {
+    const aid = activityId("tool", i, t.printed, "check");
+    return {
+      _id: itemId("tool", i, t.printed),
+      name: t.printed,
+      type: "tool",
+      system: {
+        description: { value: "" },
+        ability: t.ability,
+        // The residual lives in the actor's tools flag (one source of
+        // truth); the item stays bonus-free for every roll path.
+        bonus: "",
+        prof: { value: t.value, step: 1 },
+        type: { value: t.category, subtype: t.subtype, baseItem: t.key },
+        activities: {
+          [aid]: {
+            _id: aid,
+            type: "check",
+            name: "Tool Check",
+            section: "",
+            activation: { type: "action", cost: 0, condition: [] },
+            consumption: {
+              type: "",
+              target: { value: null, units: "", type: "" },
+              scope: "self",
+            },
+            scale: null,
+            check: {
+              associated: [],
+              dc: { calculation: "", steps: "", formula: "" },
+              ability: t.ability,
+              visible: true,
+            },
+          },
+        },
+      },
+    };
+  });
+
   return {
     documentType: "Actor",
     data: {
@@ -884,11 +1027,13 @@ function mapAdversary(
           biography: { value: blocksToHtml(bio) },
         },
         skills: mapSkills(entry, cr, passive),
+        ...(Object.keys(toolFlags).length ? { tools: toolFlags } : {}),
         ...(Object.keys(nativeTraits).length ? { traits: nativeTraits } : {}),
       },
       items: [
         ...items,
         ...actionItems,
+        ...toolItems,
         ...entry.reactions.map((r, i) =>
           feat("reaction", i, r, { activation: "reaction" }),
         ),

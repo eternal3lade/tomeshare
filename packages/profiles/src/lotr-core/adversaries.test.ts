@@ -639,3 +639,67 @@ describe("extractAdversaries biography separation", () => {
     expect(a.stats["languages"]).toBe("Synthetic, Common");
   });
 });
+
+describe("extractAdversaries — sample-NPC boxes (Bree-land social shape)", () => {
+  // Mirrors the printed Bree example boxes (e.g. "Adelard Took", p191):
+  // name subhead, then a size-9 anchor carrying only INT/WIS/CHA, then the
+  // sz8 field block (OCCUPATION … TOOL PROFICIENCIES … LANGUAGES), then a
+  // biography paragraph printing at body size (kind "small").
+  const sampleBlocks = [
+    b("subhead", 0, 700, 13, "Adelard Took"),
+    b(
+      "body",
+      0,
+      686,
+      9,
+      "Medium humanoid (Hobbit) INT WIS CHA 10 (+0) 10 (+0) 14 (+2)",
+    ),
+    b(
+      "body",
+      0,
+      672,
+      8,
+      "OCCUPATION Champion Smoker DISTINCTIVE FEATURES Bold, Honourable TOOL PROFICIENCIES Pipes +6 SENSES passive Perception 10 LANGUAGES Westron",
+    ),
+    b(
+      "small",
+      0,
+      660,
+      8,
+      "A young, vigorous Hobbit, Adelard loves blowing smoke rings above everything else. He was inspired by Balin, son of Fundin, who he met at Bag End.",
+    ),
+    b("subhead", 0, 640, 12, "the archet"),
+  ];
+
+  it("emits social sample NPCs with trio scores, occupation, tools and biography", () => {
+    const res = extractAdversaries(
+      [{ ...flow[0]!, blocks: sampleBlocks }],
+      FP,
+      {},
+    );
+    const a = res.adversaries.find((x) => x.name === "Adelard Took")!;
+    expect(a).toBeTruthy();
+    expect(a.scores).toEqual({ int: 10, wis: 10, cha: 14 });
+    expect(a.stats["occupation"]).toBe("Champion Smoker");
+    expect(a.stats["distinctive_features"]).toBe("Bold, Honourable");
+    expect(a.stats["tools"]).toBe("Pipes +6");
+    expect(a.stats["senses"]).toBe("passive Perception 10");
+    expect(a.stats["languages"]).toBe("Westron");
+    expect(a.stats["creature_type"]).toBe("Medium humanoid (Hobbit)");
+    expect(a.traits).toEqual([]);
+    expect(a.attacks).toEqual([]);
+    expect(a.reactions).toEqual([]);
+    expect(a.biography).toContain("smoke rings");
+    expect(a.warnings).toEqual([]);
+  });
+
+  it("refuses the social trio outside an OCCUPATION/DISTINCTIVE box", () => {
+    const blocks = sampleBlocks
+      .filter((x) => !x.text.includes("OCCUPATION"))
+      .slice(0, 4);
+    const res = extractAdversaries([{ ...flow[0]!, blocks }], FP, {});
+    expect(
+      res.adversaries.find((x) => x.name === "Adelard Took"),
+    ).toBeUndefined();
+  });
+});
