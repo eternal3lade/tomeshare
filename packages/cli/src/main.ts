@@ -156,7 +156,7 @@ const KNOWN_BOOKS: Record<
   },
   "ruins-eriador": {
     editions: ["one"],
-    profileVersion: "ruins-eriador-p32-2",
+    profileVersion: "ruins-eriador-p32-3",
   },
 };
 

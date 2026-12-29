@@ -663,4 +663,80 @@ describe.skipIf(!flowPath)("eriador actors against the real flow", () => {
       "Medium humanoid (Man)",
     );
   });
+
+  it("restores the four cross-page / paren-broken limited uses (live-pass regression 2)", () => {
+    // The first live import shipped these 12 use-counters but silently
+    // dropped 13-printed-4: their text crosses a page boundary or breaks
+    // the printed "NAME (paren)." grammar in book-specific ways.
+    const beast = get("The Beast, Terror of Angmar");
+    const hd = beast.traits.find((t) => t.name === "HIDEOUS TOUGHNESS");
+    expect(hd?.usage).toEqual({ value: 1, per: "short" });
+    const alis = get("Alis the Singer");
+    const song = alis.activities.find((a) => a.name === "SONG OF TRIUMPH");
+    expect(song?.usage).toEqual({ value: 1, per: "short" });
+    const drameth = get("Drameth the Houseless");
+    expect(drameth.activities.map((a) => a.name)).toContain("STRIKE FEAR");
+    const dolo = get("Dolomedia, the Monstrous Water Spider");
+    const web = dolo.attacks.find((a) => a.name === "WEB");
+    expect(web?.usage).toEqual({ value: 1, per: "recharge", formula: "5" });
+    // BITE completes across the page cut and keeps its dice contiguous
+    const bite = dolo.attacks.find((a) => a.name === "BITE");
+    const bt = bite?.body.map((p) => p.text).join(" ") ?? "";
+    expect(bt).toContain("damage on a successful one");
+    expect(bt).not.toContain("prudence");
+    expect(bt).toContain("taking 9 (2d8) poison damage");
+  });
+
+  it("carries exactly 15 printed use-counters across the whole book", () => {
+    let n = 0;
+    for (const e of entries)
+      for (const k of [
+        "traits",
+        "actions",
+        "activities",
+        "attacks",
+        "reactions",
+      ] as const)
+        for (const i of (e[k] ?? []) as { usage?: unknown }[]) if (i.usage) n++;
+    expect(n).toBe(15);
+  });
+
+  it("never attributes facing-column biography prose over a page break", () => {
+    // Lady Stock p.60: the facing column's mid-sentence tail belongs to
+    // another NPC ("…grind his kinfolk into the river mud") — the
+    // mid-sentence continuation rule must refuse non-stat prose.
+    expect(
+      get("Lady Stock")
+        .body.map((p) => p.text)
+        .join(" "),
+    ).not.toContain("grind his kinfolk");
+    expect(
+      get("Amelia Kern, Burglar and Treasure Hunter")
+        .body.map((p) => p.text)
+        .join(" "),
+    ).not.toContain("looted barrows");
+  });
+
+  it("normalizes both printed usage-paren grammar breaks", () => {
+    // p.64 variant: no period after the paren; p.94 variant: period lands
+    // BEFORE the paren. Both must parse as one canonical usage-bearing item.
+    const p = __test.parseStatBlock(
+      `Medium beast STR DEX CON INT WIS CHA 20 (+5) 12 (+1) 18 (+4) 7 (-2) 12 (+1) 16 (+3) ARMOUR CLASS 15 HIT POINTS 138 (13d10 + 65) SPEED 40 ft. SENSES passive Perception 10 LANGUAGES — CHALLENGE 5 (1,800 XP, proficiency bonus +3)
+HIDEOUS TOUGHNESS (Recharges after a Short or Long Rest) If the Beast takes damage that reduces it to 0 hit points, roll 1d10.`,
+    );
+    expect(p.traits.map((t) => t.name)).toContain("HIDEOUS TOUGHNESS");
+    expect(p.traits.find((t) => t.name === "HIDEOUS TOUGHNESS")?.usage).toEqual(
+      { value: 1, per: "short" },
+    );
+    const q = __test.parseStatBlock(
+      `Medium humanoid (Man) STR DEX CON INT WIS CHA 10 (+0) 14 (+2) 12 (+1) 13 (+1) 12 (+1) 16 (+3) ARMOUR CLASS 12 HIT POINTS 27 (5d8 + 5) SPEED 30 ft.
+ACTIONS
+SONG OF TRIUMPH. (Recharges after a Short or Long rest). Each creature that hears the song gains advantage on its next Fear saving throw.`,
+    );
+    expect(
+      __test
+        .classifyActions(q.actions)
+        .activities.find((a) => a.name === "SONG OF TRIUMPH")?.usage,
+    ).toEqual({ value: 1, per: "short" });
+  });
 });

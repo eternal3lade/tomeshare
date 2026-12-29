@@ -540,6 +540,39 @@ function detachBuriedHeadings(text: string): string {
   );
 }
 
+/** Printed use-counter parens occasionally break the "NAME (paren)."
+ * grammar in this book in exactly two ways, both verified against the
+ * flow (p.64 Beast of Angmar HIDEOUS TOUGHNESS; p.94 Alis SONG OF
+ * TRIUMPH): the period lands BEFORE the paren, or the closing paren has
+ * no period at all and the sentence runs on. Normalize both into the
+ * canonical "NAME (paren)." so ITEM_SPLIT/TRAIT_LEAD see one grammar.
+ * Anchored on the printed "Recharge…" word — no other parens in stat
+ * regions carry use counters in this book. */
+function normalizeUsageParens(text: string): string {
+  return text
+    .replace(
+      /([A-Z][A-Z'’][A-Z'’\-, ]{1,38})\.\s+(\(\s*(?:Recharg|recharg)[^)]*\))\.?/g,
+      "$1 $2.",
+    )
+    .replace(/(\(\s*(?:Recharg|recharg)[^)]*\))\s+(?=[A-Z][a-z])/g, "$1. ");
+}
+
+/** A value run cut apart by an interleaved prose fragment (Dolomedia
+ * p.122: "taking 9 by her prudence in threading the path of Men. (2d8)
+ * poison damage"): a digit, a lowercase-started fragment ending in a
+ * period, then a dice paren. Detach the fragment into prose; keep the
+ * numeric value contiguous. */
+function detachValueFragments(items: Item[], prose: string[]): void {
+  for (const it of items)
+    it.text = it.text.replace(
+      /(\s\d+(?:\s*\(\d+d\d+\))?)\s+([\p{Ll}][^()!?]*?\p{Lu}[^\s.]*\.)\s+(?=\(\d+d\d+\s*\))/gu,
+      (_m, num: string, frag: string) => {
+        prose.push(frag.trim());
+        return num + " ";
+      },
+    );
+}
+
 function parseItems(text: string): Item[] {
   const out: Item[] = [];
   for (const part of detachBuriedHeadings(text).split(ITEM_SPLIT)) {
@@ -578,6 +611,7 @@ function parseStatBlock(raw: string): Parsed {
     /^(?:CHA|WIS|INT)\s+(?=(?:Tiny|Small|Medium|Large|Huge|Gargantuan)\s)/,
     "",
   );
+  text = normalizeUsageParens(text);
   const out: Parsed = {
     scores: parseScores(text),
     stats: {},
@@ -674,6 +708,10 @@ function parseStatBlock(raw: string): Parsed {
     )
       out.stats[k] = m[1].trim();
   }
+  detachValueFragments(
+    [...out.traits, ...out.actions, ...out.reactions],
+    out.prose,
+  );
   return out;
 }
 
@@ -907,16 +945,34 @@ export function actors(
     // Númenórean Soldiers — anchor right column, continuation top of the
     // left, so the column is NOT required to match). Take leading blocks
     // only while they are stat continuations; any seed or non-stat block
-    // ends the run.
-    const exhausted = p.blocks
-      .slice(s.bi + 1)
-      .every(
-        (b) =>
-          b.col !== s.col ||
-          seedGi.has(giOf.get(b)!) ||
-          isStatContinuation(b) ||
-          headings.some((q) => q.gi === giOf.get(b)),
-      );
+    // ends the run. An adventure sidebar printed below the block (a
+    // stand-alone ALL-CAPS body-size section head and its prose, "PEACE
+    // FOR DRAMETH" p.98) does not keep the stat text on the page: the
+    // Drameth p.98 -> p.99 STRIKE FEAR continuation proves that.
+    let exhausted = true;
+    let inSidebar = false;
+    for (const bb of p.blocks.slice(s.bi + 1)) {
+      const g = giOf.get(bb)!;
+      if (
+        bb.col !== s.col ||
+        seedGi.has(g) ||
+        isStatContinuation(bb) ||
+        headings.some((q) => q.gi === g)
+      )
+        continue;
+      if (
+        bb.kind === "body" &&
+        (bb.size ?? 0) >= 8.9 &&
+        (bb.size ?? 0) < 11 &&
+        /^[A-Z][A-Z'’ .,!?\-–—0-9]{3,59}$/.test(bb.text.trim())
+      ) {
+        inSidebar = true;
+        continue;
+      }
+      if (inSidebar && (bb.size ?? 0) < 8.9) continue; // sidebar prose
+      exhausted = false;
+      break;
+    }
     const next = byPage.get(s.page + 1);
     if (exhausted && next)
       for (const b of next.blocks) {
@@ -947,10 +1003,38 @@ export function actors(
       dropped.push(s);
       continue;
     }
-    const joined = [s.block, ...s.extraBlocks]
+    let joined = [s.block, ...s.extraBlocks]
       .map((b) => b.text)
       .join(" ")
       .trim();
+    // A stat block cut mid-sentence at a page end continues at the top of
+    // the following page(s) even when the exhausted gate cannot see it —
+    // the intervening page is full of the facing adventure text
+    // (Dolomedia p.122 -> p.123: BITE ends "...or half as much", the next
+    // page opens with the lowercase completion "damage on a successful
+    // one."). Only lowercase-started small blocks that carry stat grammar
+    // (an attack/damage/save token) qualify: biography prose that merely
+    // runs over a page break (Lady Stock p.60: the facing column continues
+    // with another NPC's life story) must never be attributed here.
+    for (
+      let pg = s.page + 1;
+      pg <= s.page + 2 && !/[.!?'"]$/.test(joined);
+      pg++
+    ) {
+      const np = byPage.get(pg);
+      if (!np) break;
+      for (const bb of np.blocks) {
+        if ((bb.size ?? 99) >= 8.9 || seedGi.has(giOf.get(bb)!)) break;
+        if (!/^[a-z,;:]/.test(bb.text.trim())) break;
+        if (
+          !/[^\p{L}](?:Weapon Attack|to hit\b|\d+d\d+\b|damage|saving throw|Recharge|Hit:)/u.test(
+            bb.text.slice(0, 400),
+          )
+        )
+          break;
+        joined += " " + bb.text.trim();
+      }
+    }
     const parsed = (s.parsed ??= parseStatBlock(joined));
     // Narrow side columns can drop the CHA cell out of the ability header
     // (Hugh p.24, Thunir p.76); recover it from the adjacent block, as the
