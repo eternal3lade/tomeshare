@@ -314,6 +314,69 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
             }
           } else run = 0;
         }
+        // P35: two side-by-side stat boxes (or prose beside a box) still fail
+        // the histogram test when anything spans their gutter — a wide centered
+        // display title, or an ability-score row that reaches past the column
+        // edge — and a margin narrower than two histogram bins never registers
+        // as empty at all. Fall back to real item edges: propose empty runs
+        // >= 6pt wide, reject a candidate when a BODY-sized item crosses it
+        // (display-sized spanners are titles, not columns), and require the
+        // same >=8 items / >=6 baselines support on both sides.
+        if (split < 0) {
+          const bigSize = (globalBodySize || 0) * 1.15;
+          // Display-size items (page titles spanning both columns) are not
+          // evidence of a single column — they would hide every real gutter
+          // in a max-x1 sweep. Ignore them; columns are proved by body type.
+          const sized = halfItems
+            .filter(
+              (i) =>
+                i.w > 5 &&
+                i.str.trim().length > 0 &&
+                !(globalBodySize && i.size >= bigSize),
+            )
+            .map((i) => ({
+              x0: i.x - off,
+              x1: i.x + i.w - off,
+              y: i.y,
+              size: i.size,
+            }));
+          let gA = 0,
+            gB = 0,
+            bestSpan = 0;
+          const byX = [...sized].sort((p, q) => p.x0 - q.x0);
+          let sweep = -1;
+          for (const it of byX) {
+            if (sweep > 0 && it.x0 - sweep >= 6) {
+              const g0 = sweep,
+                g1 = it.x0;
+              if (g1 - g0 <= HW * 0.18) {
+                const crossed = sized.filter(
+                  (p) => p.x0 < g0 - 1 && p.x1 > g1 + 1 && p.size < bigSize,
+                );
+                const side = (s) =>
+                  sized.filter((p) => (s === "L" ? p.x1 <= g0 : p.x0 >= g1));
+                const rows = (arr) =>
+                  new Set(arr.map((p) => Math.round(p.y / 3))).size;
+                const sup = side("L"),
+                  sup2 = side("R");
+                if (
+                  crossed.length === 0 &&
+                  sup.length >= 8 &&
+                  sup2.length >= 8 &&
+                  rows(sup) >= 6 &&
+                  rows(sup2) >= 6 &&
+                  g1 - g0 > bestSpan
+                ) {
+                  bestSpan = g1 - g0;
+                  gA = g0;
+                  gB = g1;
+                }
+              }
+            }
+            if (it.x1 > sweep) sweep = it.x1;
+          }
+          if (bestSpan >= 6) split = (gA + gB) / 2 + off;
+        }
         // The run-midpoint can sit inside the left column's right edge when
         // justified lines end close to the gutter; nudge the boundary to the
         // midpoint of the true empty space so near-boundary items (hyphens,
@@ -339,9 +402,43 @@ export async function readFlow(doc, { onlyPages, writeOverlay, onPage } = {}) {
 
       // --- line-group per column, then merge line lists with col tags
       const nCols = Math.max(1, columns.length - 1);
+      // P35b: letter-spaced display titles arrive as separate items per
+      // glyph ("part" + "3"), and a page-wide title can sit astride a
+      // detected gutter (p.32 "part 3:", p.70 "mordor-orcs!"). Chain
+      // display-class items sharing a baseline within a couple of glyph
+      // widths; a chain that would be split across columns is kept whole
+      // on the side where it visually starts.
+      const forcedCol = new Map();
+      if (columns.length > 2 && globalBodySize) {
+        const disp = halfItems
+          .filter(
+            (i) => i.size >= globalBodySize * 1.15 && i.str.trim().length > 0,
+          )
+          .sort((a, b) => a.x - b.x);
+        const used = new Set();
+        for (const a of disp) {
+          if (used.has(a)) continue;
+          used.add(a);
+          const chain = [a];
+          let edge = a.x + a.w;
+          for (const b of disp) {
+            if (used.has(b) || Math.abs(b.y - a.y) > 2) continue;
+            if (b.x - edge <= Math.max(a.size, b.size) * 2.2) {
+              chain.push(b);
+              used.add(b);
+              edge = Math.max(edge, b.x + b.w);
+            }
+          }
+          const home = colOf({ x: Math.min(...chain.map((i) => i.x)), w: 1 });
+          if (chain.some((i) => colOf(i) !== home))
+            for (const i of chain)
+              forcedCol.set(i, Math.min(nCols - 1, Math.max(0, home)));
+        }
+      }
       const perCol = Array.from({ length: nCols }, () => []);
       for (const i of halfItems) {
-        const c = Math.min(nCols - 1, Math.max(0, colOf(i)));
+        const c =
+          forcedCol.get(i) ?? Math.min(nCols - 1, Math.max(0, colOf(i)));
         perCol[c].push(i);
       }
       for (const arr of perCol)

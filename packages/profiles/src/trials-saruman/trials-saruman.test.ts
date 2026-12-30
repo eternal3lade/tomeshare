@@ -152,6 +152,58 @@ describe.skipIf(!golden)("Trials of Saruman golden flow", () => {
     )!;
     expect(crypt.body.some((b) => b.type === "image")).toBe(true);
   });
+
+  it("backcheck: de-interleaved columns leave no spliced field values (rc.58)", () => {
+    // p.70 printed Baugrim and his Black Uruks as side-by-side boxes whose
+    // baselines share y: without a real column split the line merger splices
+    // one box's row into the other ("…Westron damage attack). CHALLENGE 1…",
+    // doubled LANGUAGES values, half an attack per row).
+    const actors = sarumanTrialsActors(doc, opts);
+    for (const n of ["Baugrim", "Black Uruk Soldier"]) {
+      const a = actors.find((x) => x.name === n)!;
+      for (const f of ["languages", "senses"]) {
+        const v = a.stats[f] ?? "";
+        const first = v.split(",")[0].trim();
+        expect(
+          v.split(first).length - 1,
+          `${n}.${f} doubled: ${v}`,
+        ).toBeLessThanOrEqual(1);
+        expect(v, `${n}.${f} spilled into the next row`).not.toMatch(
+          /CHALLENGE|HP|HIT POINTS|melee weapon|damage attack/i,
+        );
+      }
+    }
+    const baugrim = actors.find((a) => a.name === "Baugrim")!;
+    const yell = baugrim.activities.find((a) =>
+      a.name.startsWith("YELL OF TRIUMPH"),
+    )!;
+    const text = yell.body.map((b) => ("text" in b ? b.text : "")).join(" ");
+    expect(text).toContain("until the start of Baugrim's next turn");
+    expect(baugrim.attacks.length).toBeGreaterThanOrEqual(2);
+    for (const at of baugrim.attacks) {
+      const d = at.body.map((b) => ("text" in b ? b.text : "")).join(" ");
+      expect(d, `attack spliced: ${d}`).not.toMatch(
+        /can hear him|gains advantage|intimidation\) checks/i,
+      );
+    }
+  });
+
+  it("routes OCCUPATION / DISTINCTIVE FEATURES to bio fields, not traits", () => {
+    // The 5e sheet renders these as free-text traits on the main page; the
+    // mapper puts stats.occupation/distinctive_features in the biography.
+    const actors = sarumanTrialsActors(doc, opts);
+    for (const n of ["Finir the Mastersmith", "Gambold"]) {
+      const a = actors.find((x) => x.name.startsWith(n))!;
+      expect(
+        a.traits.some((t) =>
+          /OCCUPATION|DISTINCTIVE/.test(t.name.toUpperCase()),
+        ),
+        `${n}: bio field emitted as trait`,
+      ).toBe(false);
+      expect(a.stats.occupation?.length).toBeGreaterThan(0);
+      expect(a.stats.distinctive_features?.length).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe("Trials of Saruman guards", () => {

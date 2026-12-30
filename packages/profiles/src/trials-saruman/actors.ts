@@ -770,6 +770,28 @@ function parseStatBlock(raw: string, pairedCompanion = false): Parsed {
     const pb = /proficiency bonus\s*\+(\d+)/i.exec(raw);
     if (pb) out.stats["proficiency_bonus"] = pb[1]!;
   }
+  // OCCUPATION / DISTINCTIVE FEATURES are bio fields, not features. When a
+  // segment opens on one with no active field label, TRAIT_LEAD parses it
+  // as an item (Finir, Gambold); route those back into stats so the mapper
+  // renders them in the biography instead of the trait list.
+  const pushTraitItems = (items: Item[]) => {
+    for (const it of items) {
+      const nm = it.name.trim().toUpperCase();
+      const key =
+        nm === "OCCUPATION"
+          ? "occupation"
+          : nm === "DISTINCTIVE FEATURES"
+            ? "distinctive_features"
+            : null;
+      if (!key) {
+        out.traits.push(it);
+        continue;
+      }
+      const text = it.text.replace(/\s+/g, " ").trim();
+      if (text)
+        out.stats[key] = out.stats[key] ? `${out.stats[key]} ${text}` : text;
+    }
+  };
   let prev = 0;
   let current: string | null = null;
   const flush = (rawSeg: string) => {
@@ -782,7 +804,7 @@ function parseStatBlock(raw: string, pairedCompanion = false): Parsed {
     // nor prose — drop it.
     if (/^(?:\d+\s*\([+−-]\d+\)\s*)+$/.test(seg)) return;
     if (!current) {
-      if (TRAIT_LEAD.test(seg)) out.traits.push(...parseItems(seg));
+      if (TRAIT_LEAD.test(seg)) pushTraitItems(parseItems(seg));
       else {
         // A positional-trait region fused with the facing column's prose
         // ("…spawned CHALLENGE 1 (…) from the belly of … SPIDER CLIMB. …")
@@ -790,16 +812,16 @@ function parseStatBlock(raw: string, pairedCompanion = false): Parsed {
         // items, drop the fused lead (the same lore is printed in full in
         // its own column).
         const items = parseItems(seg);
-        if (items.length) out.traits.push(...items);
+        if (items.length) pushTraitItems(items);
         else out.prose.push(seg);
       }
       return;
     }
-    if (ITEM_BUCKET.has(current))
-      (out[current as "traits" | "actions" | "reactions"] as Item[]).push(
-        ...parseItems(seg),
-      );
-    else {
+    if (ITEM_BUCKET.has(current)) {
+      const items = parseItems(seg);
+      if (current === "traits") pushTraitItems(items);
+      else (out[current as "actions" | "reactions"] as Item[]).push(...items);
+    } else {
       const [value, tails] =
         /_(?:immunities|resistances)$/.test(current) ||
         /^understands /.test(seg)
@@ -852,6 +874,24 @@ function parseStatBlock(raw: string, pairedCompanion = false): Parsed {
     [...out.traits, ...out.actions, ...out.reactions],
     out.prose,
   );
+  // A section header split by the page/column edge glues its first word
+  // onto the tail of the last item ("…against the attacker. LEGENDARY" —
+  // the rest of "LEGENDARY ACTIONS" fell off the bottom of p.144). The
+  // full header prints elsewhere in the same box, so the fragment is orphan.
+  for (const list of [out.traits, out.actions, out.reactions])
+    for (const it of list) {
+      const m = /\s+([A-Z][A-Z'’ ]{2,25})\s*$/.exec(it.text);
+      if (
+        m &&
+        ["LEGENDARY", "ACTIONS", "REACTIONS", "APPENDIX"].includes(
+          m[1]!.trim(),
+        ) &&
+        new RegExp("\\b" + m[1]!.trim() + "\\s+[A-Z][A-Z'’ ]{2,25}\\b").test(
+          text,
+        )
+      )
+        it.text = it.text.slice(0, m.index).trim();
+    }
   return out;
 }
 
@@ -900,6 +940,9 @@ type Seed = {
   descriptive?: boolean;
   /** The seed begins at a size/type anchor inside a fused block. */
   anchorOpened?: boolean;
+  /** Smallest block body size carrying this box's own segments — the
+   * printed box body. Adjacent sidebars print larger (9pt). */
+  boxSize?: number;
   /** Prefix text of the seed's own block before the box starts. */
   ownBio: string | null;
   /** Paired-box companion: the printed inner box title names the entry,
@@ -1003,7 +1046,41 @@ export function actors(
       for (const g of segGroup(segs)) {
         if (!open) {
           if (!SEED_KIND.has(g.kind)) {
-            // A lone prose fragment with no open box is adventure text.
+            // A lone prose fragment with no open box is adventure text —
+            // UNLESS it resumes a box on this page whose own column was
+            // interrupted (a sidebar printed under it, Saruman p.144):
+            // then it is the stat column flowing into the next column,
+            // which keeps the box body size and whose box text stopped
+            // mid-sentence.
+            let resumed: Seed | undefined;
+            // The block itself must read as a continuation: it starts
+            // mid-sentence (lowercase / connective), while adventure
+            // prose at the top of a column starts a fresh sentence.
+            const midSentence = /^[a-z,;)\u2019”]/.test(g.text.trim());
+            if (g.kind === "fragment" && (b.size ?? 9) <= 8.2 && midSentence) {
+              const tail = (sq: Seed) =>
+                sq.parts.length
+                  ? String(sq.parts[sq.parts.length - 1]).trim()
+                  : "";
+              resumed = seeds
+                .filter(
+                  (sq) =>
+                    sq.page === Number(p.page) &&
+                    !sq.descriptive &&
+                    sq.boxSize != null &&
+                    sq.boxSize === b.size &&
+                    (sq.block.col ?? 0) !== (b.col ?? 0) &&
+                    (tail(sq) === "" ||
+                      !/[.!?\u201d\u2019…]\s*["”’]?\s*$/.test(tail(sq)) ||
+                      midSentence),
+                )
+                .sort((a, c) => a.gi - c.gi)
+                .pop();
+            }
+            if (!resumed) continue;
+            resumed.parts.push(g.text);
+            resumed.extraBlocks.push(b);
+            contOf.set(giOf.get(b)!, g.text);
             continue;
           }
           // Prose printed before a mid-block box may be a biography for a
@@ -1041,7 +1118,41 @@ export function actors(
         ) {
           // Heading-less continuation of the open box: label runs, score
           // cells, interleaved prose columns (Kinir p.116 alternates
-          // one-line stat blocks with adventure text in the same box).
+          // one-line stat lines with adventure text inside the box).
+          // A bare prose FRAGMENT is different: printed below a box it is
+          // usually the adventure text resuming (Gorgol p.111), and beside
+          // it the parallel column's narrative (Baugrim p.70). Accept it
+          // only when the box provably continues: same-column text with
+          // more stat segments behind it (interleave), or a parallel-column
+          // block right after the box's own text stopped mid-sentence
+          // (a stat column flowing across the gutter, Ringwraith p.139).
+          if (g.kind === "fragment") {
+            const sameCol = (open.block.col ?? 0) === (b.col ?? 0);
+            let accept: boolean;
+            if (sameCol) {
+              accept = false;
+              for (let bj = bi + 1; bj < p.blocks.length; bj++) {
+                const b2 = p.blocks[bj]!;
+                if ((b2.col ?? 0) !== (b.col ?? 0)) continue;
+                if (headings.some((h) => h.gi === giOf.get(b2))) break;
+                const s2 = segmentsOf(b2);
+                if (s2.some((gg) => gg.kind !== "fragment")) {
+                  accept = true;
+                  break;
+                }
+                if (s2.length === 0) break;
+              }
+            } else {
+              // A stat column flowing into the next column keeps the box
+              // body size (8pt); adventure prose is 8.5/9.
+              accept =
+                (b.size ?? 0) === (open.boxSize ?? open.block.size) &&
+                (b.size ?? 0) <= 8.2;
+            }
+            if (!accept) continue;
+          }
+          if (g.kind !== "fragment")
+            open.boxSize = Math.min(open.boxSize ?? b.size ?? 0, b.size ?? 0);
           open.parts.push(g.text);
           open.extraBlocks.push(b);
           contOf.set(giOf.get(b)!, g.text);
@@ -1071,6 +1182,7 @@ export function actors(
       extraBlocks: [],
       bioBlocks: [],
       ownBio: null,
+      boxSize: b.size,
     };
     if (!seedByGi.has(gi)) seedByGi.set(gi, s); // block-owner = first opener
     seeds.push(s);
@@ -1376,9 +1488,16 @@ export function actors(
     const p = byPage.get(s.page);
     if (!p) continue;
     let lastPartGi = s.gi;
+    // On multi-column pages the reading-order merge interleaves blocks from
+    // parallel columns by baseline, so the adventure text beside a stat box
+    // (Trials p.70) can look like it follows the box. Box continuation is
+    // a same-column phenomenon: ignore blocks printed in other columns.
+    const ownCol = s.block.col ?? 0;
+    const otherCol = (b: FlowBlock) => (b.col ?? 0) !== ownCol;
     for (let bi = s.bi + 1; bi < p.blocks.length; bi++) {
       const b = p.blocks[bi]!;
       const g = giOf.get(b)!;
+      if (otherCol(b)) continue;
       const h = headings.find((q) => q.gi === g);
       if (h) {
         if (h.takenBy === s.sid) continue; // own (interleaved) heading
@@ -1406,6 +1525,7 @@ export function actors(
       let ahead = 0;
       for (let bj = bi + 1; bj < p.blocks.length && ahead < 2; bj++) {
         const g2 = p.blocks[bj]!;
+        if (otherCol(g2)) continue;
         if (headings.some((h) => h.gi === giOf.get(g2))) break;
         if (
           contOf.has(giOf.get(g2)!) ||
@@ -1462,6 +1582,7 @@ export function actors(
     for (const bb of p.blocks) {
       const g = giOf.get(bb)!;
       if (g <= lastGi) continue;
+      if (otherCol(bb)) continue; // text beside the box, not below it
       if (seedByGi.has(g) || contOf.has(g)) continue;
       if (
         bb.kind === "body" &&
@@ -1586,7 +1707,9 @@ export function actors(
       if (owner && !owner.heading) {
         // An unowned label fragment inside our column: absorb it here so
         // the later rescue pass does not duplicate it.
-        for (const t of owner.parts) s.parts.push(t);
+        for (const t of owner.parts) {
+          s.parts.push(t);
+        }
         for (const eb of owner.extraBlocks)
           if (!s.extraBlocks.includes(eb)) s.extraBlocks.push(eb);
         owner.parts = [""];
@@ -1657,8 +1780,9 @@ export function actors(
     if (between) continue;
     const tail = f.gi > host.gi;
     for (const t of f.parts) {
-      if (tail) host.parts.push(t);
-      else host.parts.unshift(t);
+      if (tail) {
+        host.parts.push(t);
+      } else host.parts.unshift(t);
     }
     for (const b of f.extraBlocks)
       if (!host.extraBlocks.includes(b)) host.extraBlocks.push(b);
@@ -1694,6 +1818,36 @@ export function actors(
     "TRAITS",
     "ACTIONS",
   ]);
+  // ---- box-title renames ----
+  // A seed whose own block carries a printed ALL-CAPS box title directly
+  // above its anchor (p.70 "BLACK URUK SOLDIER") is named by that line,
+  // not by the section heading above it ("Baugrim's Black Uruks"). The
+  // biography pass drops such short prefixes (<40 chars) as non-biography,
+  // but the title still names the box. (Split-column layouts make this the
+  // ordinary case; fused columns reached it via the companion pass below.)
+  for (const s of seeds) {
+    if (!s.heading || s.descriptive || s.companionOf || s.nameOverride)
+      continue;
+    const prefix = s.block.text.slice(0, segmentsOf(s.block)[0]?.at ?? 0);
+    const t = /(?:^|\n)([A-Z][A-Z'’-]*(?:\s+[A-Z][A-Z'’-]*)+)\s*$/.exec(prefix);
+    if (!t) continue;
+    const words = t[1]!.trim().split(/\s+/);
+    while (words.length && CAPS_LABEL.has(words[words.length - 1]!))
+      words.pop();
+    if (words.length < 2) continue;
+    const name = words.map((w) => w[0] + w.slice(1).toLowerCase()).join(" ");
+    if (
+      entityKey(name) === entityKey(s.heading.name) ||
+      seeds.some(
+        (q) =>
+          q !== s &&
+          q.heading?.name &&
+          entityKey(q.heading.name) === entityKey(name),
+      )
+    )
+      continue;
+    s.nameOverride = name;
+  }
   const companionTitles = new Set<string>();
   for (const s of [...seeds]) {
     if (!s.heading || s.descriptive || s.companionOf) continue;
