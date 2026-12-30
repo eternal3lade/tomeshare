@@ -74,6 +74,9 @@ export async function organize(pack, job) {
     (a, b) => a.data.sort - b.data.sort,
   );
   for (const { data } of writes) {
+    // A profile-declared folderPath chain (P34) files the document itself via
+    // ensureFolderChain; never re-home it into the flat sectionPath folder.
+    if (flags(data).folderPath?.length || data.folder) continue;
     const name = flags(data).provenance?.sectionPath?.join(" / ");
     if (!name) continue;
     if (!folders.has(name))

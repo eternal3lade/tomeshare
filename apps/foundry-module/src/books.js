@@ -47,6 +47,15 @@ export const BOOKS = [
     folderName: FOLDER_NAME,
     packName: "Ruins of Eriador",
   },
+  {
+    id: "trials-of-saruman",
+    system: "lotr5e",
+    profile: "trials-saruman",
+    title: "Trials of Saruman",
+    series: SERIES,
+    folderName: FOLDER_NAME,
+    packName: "Trials of Saruman",
+  },
 ];
 
 export function systemById(id) {

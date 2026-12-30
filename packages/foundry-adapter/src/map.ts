@@ -41,6 +41,9 @@ export type TomeshareFlags = {
   skillProficiencies?: string[];
   toolProficiencies?: string[];
   structured?: Record<string, unknown>;
+  // P34: pack-local folder chain for journal hierarchy (stream.js creates
+  // the compendium folders before writing the document).
+  folderPath?: string[];
 };
 
 export type DocumentPayload = {
@@ -115,20 +118,16 @@ export function mapEntry(
       flags[FLAG_KEY].references = entry.links.filter(
         (l) => l.role === "reference" || l.role === "optional",
       );
+      // P34: a profile-declared pack-local folder chain, carried in flags so
+      // stream.js can materialize the folders before writing the document.
+      if (entry.folderPath?.length)
+        flags[FLAG_KEY].folderPath = entry.folderPath;
       return {
         documentType: "JournalEntry",
         data: {
           name: entry.name,
           sort: page * 100000,
-          pages: [
-            {
-              _id: entry.id,
-              name: entry.name,
-              text: {
-                content: `<h2 id="page-${page}">Page ${page}</h2>${html}`,
-              },
-            },
-          ],
+          pages: splitJournalPages(entry, html),
           flags,
         },
       };
@@ -156,6 +155,41 @@ export function mapEntry(
 }
 
 /* ----------------------------- P06 complex kinds ---------------------------- */
+
+/**
+ * Journal page materialization. Default (all existing books): exactly one
+ * page — entry id, printed page header — byte-identical to before P34.
+ * With entry.splitPages (P34 Trials of Saruman): the level-2 body headings
+ * become separate sidebar pages; the intro stays the first page.
+ */
+function splitJournalPages(entry: ContentEntry, html: string): unknown[] {
+  if (!entry.splitPages) {
+    const page = entry.provenance.pages[0]!.start;
+    return [
+      {
+        _id: entry.id,
+        name: entry.name,
+        text: { content: `<h2 id="page-${page}">Page ${page}</h2>${html}` },
+      },
+    ];
+  }
+  const groups: { name: string; blocks: Block[] }[] = [
+    { name: entry.name, blocks: [] },
+  ];
+  for (const b of entry.body) {
+    if (b.type === "heading" && b.level === 2)
+      groups.push({ name: b.text.replace(/<[^>]+>/g, "").trim(), blocks: [b] });
+    else groups[groups.length - 1]!.blocks.push(b);
+  }
+  // An entry whose first block is an H2 has no intro: do not ship a blank
+  // title page — the first real section becomes page 0 and keeps the _id.
+  if (groups[0]!.blocks.length === 0) groups.shift();
+  return groups.map((g, i) => ({
+    ...(i === 0 ? { _id: entry.id } : {}),
+    name: g.name,
+    text: { content: blocksToHtml(g.blocks) },
+  }));
+}
 
 const ASI_ABILITIES: Record<string, string> = {
   strength: "str",

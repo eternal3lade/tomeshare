@@ -41,6 +41,21 @@ export type FlowPage = {
   height: number;
   bodySize: number;
   blocks: FlowBlock[];
+  /**
+   * P34 additive: extractor-produced image payloads for this physical page
+   * (embedded maps rendered by the sidecar extractor). Attached to the first
+   * half-page entry only; absent when the flow was produced without images.
+   */
+  images?: FlowImage[];
+};
+
+/** A self-contained rendered image (data URI) carried beside the text flow. */
+export type FlowImage = {
+  page: number;
+  name: string;
+  mime: string;
+  bytes: number;
+  dataUrl: string;
 };
 
 export type Flow = { flow: FlowPage[] };

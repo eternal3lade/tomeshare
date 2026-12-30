@@ -98,6 +98,12 @@ export const BlockSchema = z.discriminatedUnion("type", [
     /** Normalized [x1, y1, x2, y2] in 0..1 page space; omit for full page. */
     rect: z.array(z.number().min(0).max(1)).length(4).optional(),
     alt: z.string().optional(),
+    /**
+     * P34 additive: self-contained data-URI image payload produced by the
+     * extractor (embedded maps). Absent means "reference only" — the existing
+     * placeholder behavior is unchanged.
+     */
+    dataUrl: z.string().startsWith("data:image/").optional(),
   }),
   z.object({
     type: z.literal("table"),
@@ -172,6 +178,12 @@ const entryBase = {
   // P09 additive extensions (DL-010/DL-012): optional, default-empty.
   links: z.array(LinkSchema).default([]),
   choices: ChoiceSetSchema.optional(),
+  // P34 additive (Trials of Saruman): pack-local journal hierarchy.
+  // folderPath names a chain of compendium folders (type = the document
+  // type); splitPages renders level-2 body headings as separate journal
+  // pages instead of one page. Both default to the previous behavior.
+  folderPath: z.array(z.string().min(1).max(120)).max(4).optional(),
+  splitPages: z.boolean().optional(),
 };
 
 export const JournalEntrySchema = z.object({

@@ -14,6 +14,7 @@ it("every book belongs to a declared system; only that system's books list", () 
     "core",
     "keepers-elven-rings",
     "ruins-eriador",
+    "trials-of-saruman",
   ]);
   expect(booksForSystem("daggerheart")).toEqual([]);
   expect(systemById("lotr5e")?.sheetMode).toBe("lotr");

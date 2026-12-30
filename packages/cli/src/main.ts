@@ -158,6 +158,10 @@ const KNOWN_BOOKS: Record<
     editions: ["one"],
     profileVersion: "ruins-eriador-p32-5",
   },
+  "trials-of-saruman": {
+    editions: ["one"],
+    profileVersion: "trials-saruman-p34-1",
+  },
 };
 
 /* -------------------------------- inspect --------------------------------- */
@@ -325,6 +329,11 @@ async function cmdExtract(_positional: string[], opts: Opts): Promise<void> {
     const { assembleEriador } = await import("@tomeshare/profiles");
     bookTitle = "Ruins of Eriador";
     entries = assembleEriador(flow, { fingerprint, bookTitle, edition });
+  } else if (book === "trials-of-saruman") {
+    // P34: self-contained adventure-book profile; no profile-data.
+    const { assembleSarumanTrials } = await import("@tomeshare/profiles");
+    bookTitle = "Trials of Saruman";
+    entries = assembleSarumanTrials(flow, { fingerprint, bookTitle, edition });
   } else {
     const pd: ProfileData = JSON.parse(readFileSync(pdPath, "utf8"));
     bookTitle = pd.bookTitle;

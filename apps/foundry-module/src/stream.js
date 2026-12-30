@@ -454,6 +454,36 @@ export async function streamImport(
     await prune();
     return result;
   }
+  /* P34: pack-local folder chains (journal hierarchy). The mapper carries
+     flags.tomeshare.folderPath; folders are Folder documents inside the pack
+     itself (v14 compendium folders), found by name+parent, created once. */
+  const folderChains = new Map();
+  async function ensureFolderChain(pack, type, path) {
+    const chainKey = [pack.collection, type, ...path].join("\u0000");
+    const known = folderChains.get(chainKey);
+    if (known) return known;
+    let parent = null;
+    for (const name of path) {
+      const existing = [...pack.folders.values()].find(
+        (f) =>
+          f.name === name &&
+          f.type === type &&
+          (f.parent?.id ?? null) === parent,
+      );
+      if (existing) parent = existing.id;
+      else {
+        const created = await globalThis.Folder.create(
+          { name, type, parent },
+          { pack: pack.collection },
+        );
+        if (!created) throw Error(`folder chain failed at ${name}`);
+        parent = created.id;
+      }
+    }
+    folderChains.set(chainKey, parent);
+    return parent;
+  }
+
   async function persist(r, data, phase) {
     const { job, key } = r;
     job.pack ??= await createPack(
@@ -482,6 +512,9 @@ export async function streamImport(
         return `Compendium.${job.collection}.Item.${target.id}`;
       });
       mark("planned");
+      const folderPath = flags(data).folderPath;
+      if (folderPath?.length)
+        data.folder = await ensureFolderChain(pack, job.type, folderPath);
       await organize(pack, {
         type: job.type,
         collection: job.collection,

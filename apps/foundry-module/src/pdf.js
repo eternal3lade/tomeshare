@@ -7,6 +7,7 @@ import { BOOKS } from "./books.js";
 import {
   assembleKeepers,
   assembleEriador,
+  assembleSarumanTrials,
 } from "../../../packages/profiles/dist/index.js";
 import {
   assembleAdversaries,
@@ -99,6 +100,29 @@ export async function extractPdf(file, onProgress = () => {}, bookId = "core") {
     bookTitle = book.title;
     const o = { fingerprint, bookTitle, edition };
     entries = assembleEriador(flow, o);
+  } else if (bookId === "trials-of-saruman") {
+    bookTitle = book.title;
+    const o = { fingerprint, bookTitle, edition };
+    // P34: the book's five cartographic plates were rasterized offline
+    // (pdf.js cannot composite them); ship them as a module asset and splice
+    // them into the flow before assembly so journals embed them.
+    try {
+      const res = await fetch(
+        new URL("./assets/trials-saruman-maps.json", import.meta.url).href,
+      );
+      if (res.ok) {
+        const maps = await res.json();
+        const first = new Map();
+        for (const p of flow) if (!first.has(p.page)) first.set(p.page, p);
+        for (const m of maps) {
+          const p = first.get(m.page);
+          if (p) (p.images ??= []).push({ name: m.name, dataUrl: m.dataUrl });
+        }
+      }
+    } catch {
+      /* maps are an enhancement; the text import stands without them */
+    }
+    entries = assembleSarumanTrials(flow, o);
   } else {
     throw new Error(`Unsupported book: ${bookId}`);
   }

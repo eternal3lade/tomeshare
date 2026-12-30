@@ -5,6 +5,10 @@
  */
 export { assembleKeepers } from "./keepers/assemble.js";
 export { assembleEriador } from "./eriador/assemble.js";
+export { assembleSarumanTrials } from "./trials-saruman/assemble.js";
+export { actors as sarumanTrialsActors } from "./trials-saruman/actors.js";
+export { rollTables as sarumanTrialsTables } from "./trials-saruman/tables.js";
+export { journals as sarumanTrialsJournals } from "./trials-saruman/journals.js";
 export const PACKAGE_NAME = "@tomeshare/profiles";
 export const PHASE = "0";
 export { extractReferenceJournals } from "./lotr-core/reference.js";

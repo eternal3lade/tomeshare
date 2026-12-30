@@ -23,6 +23,12 @@ function renderBlock(b: Block): string {
     case "quote":
       return `<blockquote>${sanitizeHtml(b.text)}</blockquote>`;
     case "image": {
+      // P34: a dataUrl payload is self-contained (extractor-produced map) —
+      // render it directly. Without one, keep the placeholder figure.
+      if (b.dataUrl) {
+        const alt = escapeHtml(b.alt ?? `map on page ${b.page}`);
+        return `<figure class="tomeshare-image"><img src="${b.dataUrl}" alt="${alt}"><figcaption>${alt}</figcaption></figure>`;
+      }
       // Placeholder figure: replaced with an extracted asset path when image
       // extraction lands; never fabricate a source we have not produced.
       const rect = b.rect ? ` data-tomeshare-rect="${b.rect.join(",")}"` : "";
