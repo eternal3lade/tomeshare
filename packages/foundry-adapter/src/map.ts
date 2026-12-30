@@ -475,7 +475,10 @@ function mapSkills(entry: AdversaryEntryT, cr: number, passive?: number) {
   const proficiency = Math.floor((Math.max(cr, 1) + 7) / 4);
   let perception = modOf(entry.scores.wis ?? 10);
   for (const part of entry.stats.skills?.split(/[,;]/) ?? []) {
-    const match = /^([a-z\s]+?)\s*([+−-]\d+)$/i.exec(
+    // Not anchored at the end: interleaved two-column plates print the
+    // facing box's next row straight onto this line ("Intimidation +4 or
+    // 15 (2d10 + 4)"). The leading "Name +N" total is the box's own.
+    const match = /^([a-z\s]+?)\s*([+−-]\d+)/i.exec(
       part.replace(/^\s*\([^)]*\)\s*/, "").trim(),
     );
     if (!match) continue;

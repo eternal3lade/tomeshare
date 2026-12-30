@@ -508,6 +508,24 @@ describe("P06: adversary → dnd5e npc with stats, trait items, attacks", () => 
     expect(npc({ challenge }).details.cr).toBe(expected);
   });
 
+  it("parses skill totals through interleaved-column contamination", () => {
+    // The p.135/p.70 boxes print the next row of the FACING column
+    // straight onto the skill line ("Intimidation +4 or 15 (2d10 + 4)" /
+    // "...Intimidation +3 15 (+2) 12 (+1) ..."). The leading "Name +N"
+    // total is still the box's own and must parse; trailing garbage must
+    // not veto the entry.
+    const sys = npc({
+      challenge: "5",
+      skills: "Intimidation +4 or 15 (2d10 + 4)",
+    });
+    // CHA 7 (-2), CR 5 -> PB +3: +4 = -2 + 2*3 -> expertise.
+    expect(sys.skills.itm).toEqual({
+      ability: "cha",
+      value: 2,
+      roll: { bonus: "" },
+    });
+  });
+
   it("uses CR for expertise, preserves unusual bonuses and ignores unknown keys", () => {
     const sys = npc({
       challenge: "5",

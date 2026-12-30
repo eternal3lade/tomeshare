@@ -58,6 +58,60 @@ describe.skipIf(!golden)("Trials of Saruman golden flow", () => {
       expect(actors.some((a) => a.name.includes(n))).toBe(true);
   });
 
+  it("backcheck: title-case anchors and alias heading lines still emit size/type", () => {
+    const actors = sarumanTrialsActors(doc, opts);
+    // p.139/p.144 print "Medium Undead" with a title-case type word;
+    // p.42 names its box's size line one line above the printed name
+    // ("SNOW-TROLL" heading, "Large giant" anchor). The sheets must not
+    // silently default these to Medium.
+    const ringwraith = actors.find((a) => a.name === "Ringwraith")!;
+    expect(ringwraith.stats.creature_type).toMatch(/^Medium Undead$/);
+    const kinir = actors.find((a) => a.name.startsWith("Kinir"))!;
+    expect(kinir.stats.creature_type).toMatch(/^Medium Undead$/);
+    const beast = actors.find((a) => a.name === "The Beast of Dunland")!;
+    expect(beast.stats.creature_type).toMatch(/^Large giant$/);
+  });
+
+  it("backcheck: splits the paired box fused into Baugrim's (Black Uruk Soldier p.70)", () => {
+    // The printed page 70 holds TWO boxes: Baugrim's and the indexed
+    // "BLACK URUK SOLDIER" one, fused into one text run by reading order.
+    // Both must become actors, with each box's own numbers.
+    const actors = sarumanTrialsActors(doc, opts);
+    const soldier = actors.find((a) => a.name === "Black Uruk Soldier")!;
+    expect(soldier).toBeDefined();
+    expect(actors.length).toBe(43);
+    expect(soldier.stats.creature_type).toMatch(/^Medium humanoid \(Orc\)$/);
+    expect(soldier.scores).toMatchObject({
+      str: 15,
+      dex: 12,
+      con: 15,
+      int: 9,
+      wis: 10,
+      cha: 10,
+    });
+    expect(soldier.stats.armour_class).toMatch(/^16/);
+    expect(soldier.stats.hit_points).toMatch(/^32/);
+    expect(soldier.stats.challenge).toMatch(/^1 \(200 XP/);
+    // In the fused text the traits region lands inside the actions
+    // bucket; assert the item SET (and the primary's items' absence).
+    const items = new Set(
+      [...soldier.traits, ...soldier.attacks, ...soldier.activities].map((i) =>
+        i.name.toUpperCase(),
+      ),
+    );
+    expect([...items].sort()).toEqual([
+      "AGGRESSIVE",
+      "BROAD-BLADED SWORD",
+      "HORRIBLE STRENGTH",
+      "SHORT SPEAR",
+    ]);
+    expect(items.has("MULTIATTACK")).toBe(false);
+    expect(items.has("YELL OF TRIUMPH")).toBe(false);
+    const baugrim = actors.find((a) => a.name === "Baugrim")!;
+    expect(baugrim.stats.challenge_rating).toBe("3");
+    expect(baugrim.stats.hit_points).toMatch(/^52/);
+  });
+
   it("builds the chapter-folder / part-entry / section-page hierarchy", () => {
     const journals = sarumanTrialsJournals(doc, opts);
     const counsel = journals.find(

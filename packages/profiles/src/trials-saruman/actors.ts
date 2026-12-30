@@ -20,8 +20,11 @@ import type { ContentEntry, Warning } from "@tomeshare/schema";
 import type { Flow, FlowBlock, FlowPage } from "../flow.js";
 import type { AssembleOpts } from "../lotr-core/assemble.js";
 
+// Type words print title-case in this book's plates ("Medium Undead",
+// "Large giant"): the first letter must match either case. The SIZE word
+// itself stays title-case-only — prose prints it lowercase.
 const ANCHOR_TYPES =
-  "humanoid|beast|monstrosity|undead|plant|construct|swarm|fiend|fey|ooze|dragon|elemental|giant";
+  "[Hh]umanoid|[Bb]east|[Mm]onstrosity|[Uu]ndead|[Pp]lant|[Cc]onstruct|[Ss]warm|[Ff]iend|[Ff]ey|[Oo]oze|[Dd]ragon|[Ee]lemental|[Gg]iant";
 /** NO leading word boundary: the p.34 anchor is glued into facing-column
  * prose ("…some underMedium humanoid (Man) water giant…"). */
 const SIZE_TYPE = new RegExp(
@@ -68,7 +71,11 @@ const LABEL_START =
  * preceded by a lowercase letter is a mid-block stat start. Anchors that
  * occur mid-SENTENCE (never verified in this book's prose) are handled
  * by the sentence-punctuation alternative. */
-const MID_ANCHOR = /(?:[a-z][,.;:]\s*|[\p{Ll}]\s)$/u;
+// The p.42 box names its own alias one line above the printed
+// ("SNOW-TROLL" / "The Beast of Dunland"), so a caps-word tail before the
+// anchor is also an opening — prose never prints a caps word glued to a
+// title-case size word.
+const MID_ANCHOR = /(?:[a-z][,.;:]\s*|[\p{Ll}]\s|[\p{Lu}][\p{Lu}'’.-]*\s)$/u;
 type SegKind =
   "anchor" | "header" | "labels" | "values" | "inline" | "fragment";
 type Seg = { text: string; kind: SegKind; at: number };
@@ -711,7 +718,7 @@ function extractDelegation(text: string): Parsed["delegation"] {
   };
 }
 
-function parseStatBlock(raw: string): Parsed {
+function parseStatBlock(raw: string, pairedCompanion = false): Parsed {
   // p.117 column glue: a stray leading "CHA" label from the previous
   // column's ability row is not part of this block.
   let text = raw.replace(
@@ -744,9 +751,17 @@ function parseStatBlock(raw: string): Parsed {
     text = text.replace(d[0], " ");
   }
 
-  const challenge = /(?:^|\s)CHALLENGE\s+(\d+(?:\/\d+)?(?:\s*\([^)]*\))?)/.exec(
-    text,
-  );
+  let challenge: RegExpExecArray | null;
+  {
+    const chRe = /(?:^|\s)CHALLENGE\s+(\d+(?:\/\d+)?(?:\s*\([^)]*\))?)/g;
+    challenge = null;
+    if (pairedCompanion) {
+      // Paired-box companion: the facing box's CHALLENGE row interleaves
+      // before its own — take the last, which belongs to this box.
+      let last: RegExpExecArray | null;
+      while ((last = chRe.exec(text))) challenge = last;
+    } else challenge = chRe.exec(text);
+  }
   if (challenge?.[1]) {
     const raw = challenge[1].replace(/\s+/g, " ").trim();
     out.stats["challenge"] = raw;
@@ -791,9 +806,14 @@ function parseStatBlock(raw: string): Parsed {
           ? ([seg, []] as [string, string[]])
           : proseSplit(seg);
       if (value)
-        out.stats[current] = out.stats[current]
-          ? `${out.stats[current]} ${value}`
-          : value;
+        if (pairedCompanion)
+          // Paired-box companion: both boxes' rows interleave, each
+          // box's own value printing last in the reading order.
+          out.stats[current] = value;
+        else
+          out.stats[current] = out.stats[current]
+            ? `${out.stats[current]} ${value}`
+            : value;
       out.prose.push(...tails);
     }
   };
@@ -882,6 +902,11 @@ type Seed = {
   anchorOpened?: boolean;
   /** Prefix text of the seed's own block before the box starts. */
   ownBio: string | null;
+  /** Paired-box companion: the printed inner box title names the entry,
+   * not the section heading the fused box claimed. */
+  nameOverride?: string;
+  /** Set on the companion seed of a paired two-column box (p.70). */
+  companionOf?: Seed;
 };
 
 export function actors(
@@ -1640,7 +1665,166 @@ export function actors(
     f.heading = { consumedDrop: true } as unknown as Seed["heading"]; // mark merged
     host.parsed = undefined;
   }
+  // ---- paired boxes: a second printed box fused into one seed ----
+  // p.70 prints Baugrim and the indexed "BLACK URUK SOLDIER" side by
+  // side; reading order fuses them into one text run (the inner box's
+  // title, anchor and fields interleave with the outer box's). A second
+  // box opening is an all-caps box title followed within a line by its
+  // own size/type anchor and its own stat fields. The companion parses
+  // from that anchor onward; features naming the primary creature are
+  // dropped from it afterwards.
+  const CAPS_LABEL = new Set([
+    "ARMOUR",
+    "ARMOR",
+    "CLASS",
+    "HIT",
+    "POINTS",
+    "SAVING",
+    "SKILLS",
+    "SENSES",
+    "LANGUAGES",
+    "SPEED",
+    "DAMAGE",
+    "CHALLENGE",
+    "PROFICIENCY",
+    "WEAPONS",
+    "STRENGTH",
+    "DEFENSE",
+    "ABILITIES",
+    "TRAITS",
+    "ACTIONS",
+  ]);
+  const companionTitles = new Set<string>();
+  for (const s of [...seeds]) {
+    if (!s.heading || s.descriptive || s.companionOf) continue;
+    const joined = s.parts.join(" ").trim();
+    const re = new RegExp(SIZE_TYPE.source, "g");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(joined))) {
+      if (m.index === 0) continue;
+      const before = joined.slice(Math.max(0, m.index - 140), m.index);
+      const title =
+        /([A-Z][A-Z'’-]*(?:\s+[A-Z][A-Z'’-]*)+)(?:\s+[\s\S]{0,45})?$/.exec(
+          before,
+        );
+      if (!title) continue;
+      // The uppercase run greedily swallows the next row's labels
+      // ("BLACK URUK SOLDIER HIT POINTS"); they are not part of the
+      // box title.
+      const words = title[1]!.trim().split(/\s+/);
+      while (words.length && CAPS_LABEL.has(words[words.length - 1]!))
+        words.pop();
+      if (words.length < 2) continue;
+      const tail = joined.slice(m.index);
+      if (
+        !/ARMOUR CLASS[\s\S]{0,400}HIT POINTS|HIT POINTS[\s\S]{0,400}ARMOUR CLASS/.test(
+          tail,
+        )
+      )
+        continue;
+      if (!/\d+\s*\([+−-]\d+\)/.test(tail.slice(0, 400))) continue;
+      const name = words.map((w) => w[0] + w.slice(1).toLowerCase()).join(" ");
+      if (
+        entityKey(name) === entityKey(s.heading.name) ||
+        companionTitles.has(entityKey(name)) ||
+        seeds.some(
+          (q) =>
+            q.heading?.name && entityKey(q.heading.name) === entityKey(name),
+        )
+      )
+        continue;
+      seeds.push({
+        sid: seeds.length,
+        gi: s.gi,
+        page: s.page,
+        bi: s.bi,
+        col: s.col,
+        block: s.block,
+        heading: s.heading,
+        parts: [tail],
+        extraBlocks: [],
+        bioBlocks: [],
+        ownBio: null,
+        nameOverride: name,
+        companionOf: s,
+      });
+      break; // one companion per fused box
+    }
+  }
+
   const dropped: Seed[] = [];
+  // Orphan label seeds: on heavily interleaved stat pages the printed
+  // box's own label rows ("DAMAGE RESISTANCES ...", "CHALLENGE ...")
+  // can split off as heading-less seeds of their own (Kinir p.116, where
+  // the adventure column alternates with every stat line). They would be
+  // dropped with their fields lost. Return each one to the nearest stat
+  // seed printed above it on the same page — unless that seed already
+  // carries the label (then it belongs to a different box).
+  const LABEL_LEAD =
+    /^(ARMOUR CLASS|ARMOR CLASS|HIT POINTS|SPEED|CHALLENGE|SKILLS|SAVING THROWS|DAMAGE RESISTANCES|DAMAGE IMMUNITIES|CONDITION IMMUNITIES|SENSES|LANGUAGES|PROFICIENCY BONUS|STRENGTH|WEAPONS)\b/;
+  for (const o of seeds) {
+    if (o.heading || o.companionOf) continue;
+    const first = o.parts.map((p) => p.trim()).find(Boolean);
+    if (!first || !LABEL_LEAD.test(first)) continue;
+    let best: Seed | null = null;
+    for (const s of seeds) {
+      if (
+        !s.heading ||
+        s.descriptive ||
+        s.companionOf ||
+        s === o ||
+        s.page !== o.page ||
+        s.bi > o.bi
+      )
+        continue;
+      if (!best || s.bi > best.bi) best = s;
+    }
+    if (!best) continue;
+    const have = best.parts.join(" ");
+    const labelKey = first.split(/\s+/).slice(0, 2).join(" ");
+    if (have.includes(labelKey)) continue;
+    best.parts.push(...o.parts);
+    best.extraBlocks.push(...o.extraBlocks);
+  }
+  // Same rule for label blocks that never became seeds at all: SKILLS on
+  // p.116 sits above the orphan run and was skipped outright. Claim any
+  // unowned small block that opens with a stat label.
+  for (const p of pages) {
+    const page = byPage.get(Number(p.page));
+    if (!page || page !== p) continue;
+    for (const b of p.blocks) {
+      if ((b.size ?? 0) >= 8.9 || !LABEL_LEAD.test(b.text.trim())) continue;
+      const g = giOf.get(b);
+      if (g === undefined || seedByGi.has(g)) continue;
+      const owned = seeds.some(
+        (s) =>
+          (byPage.get(s.page)?.blocks.includes(b) ?? false) &&
+          (s.extraBlocks.includes(b) ||
+            s.block === b ||
+            s.parts.some((x) => x === b.text || x.includes(b.text.trim()))),
+      );
+      if (owned) continue;
+      let best: Seed | null = null;
+      for (const s of seeds) {
+        if (
+          !s.heading ||
+          s.descriptive ||
+          s.companionOf ||
+          !byPage.get(s.page)?.blocks.includes(b) ||
+          (byPage.get(s.page)!.blocks.indexOf(s.block) as number) >
+            p.blocks.indexOf(b)
+        )
+          continue;
+        if (!best || p.blocks.indexOf(s.block) > p.blocks.indexOf(best.block))
+          best = s;
+      }
+      if (!best) continue;
+      const labelKey = b.text.trim().split(/\s+/).slice(0, 2).join(" ");
+      if (best.parts.join(" ").includes(labelKey)) continue;
+      best.parts.push(b.text);
+      best.extraBlocks.push(b);
+    }
+  }
   for (const s of seeds) {
     if (!s.heading) {
       dropped.push(s);
@@ -1689,11 +1873,54 @@ export function actors(
     const tailParts = delIdx > 0 ? s.parts.slice(delIdx) : [];
     const fieldText =
       delIdx > 0 ? s.parts.slice(0, delIdx).join(" ").trim() : joined;
+    const parsed = (s.parsed ??= parseStatBlock(fieldText, !!s.companionOf));
     if (env().P34_DEBUG && /Kinir/.test(s.heading?.name ?? "")) {
       console.log("KINIR parts", s.parts.length, "len", joined.length);
       console.log("KINIR FIELDTAIL:", fieldText.slice(300, 1400));
     }
-    const parsed = (s.parsed ??= parseStatBlock(fieldText));
+    if (s.companionOf?.heading) {
+      // The fused text carries both boxes' features; anything that names
+      // the primary creature (printed as such) is not this box's trait.
+      const foreign = (s.companionOf.heading.name ?? "")
+        .split(/\s+/)
+        .map((w) => w.replace(/[^A-Za-z']/g, ""))
+        .filter(
+          (w) =>
+            w.length >= 4 &&
+            !/^(with|from|that|this|their|they|when|into|onto|over|under|after|before|have|been|will)$/.test(
+              w.toLowerCase(),
+            ),
+        );
+      if (foreign.length) {
+        const re = new RegExp(
+          `\\b(${foreign.map((w) => w.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")).join("|")})\\b`,
+        );
+        const duplicates = new Set(
+          [...parsed.traits, ...parsed.actions, ...parsed.reactions]
+            .map((i) => i.name.toUpperCase().trim())
+            .filter((n, _idx, all) => all.filter((m) => m === n).length > 1),
+        );
+        // Each box prints its own copy of the shared traits; in the
+        // fused reading order the companion's copy always comes last.
+        const keepLast = (list: { name: string; text: string }[]) => {
+          const last = new Map<string, (typeof list)[number]>();
+          for (const i of list) last.set(i.name.toUpperCase().trim(), i);
+          return list.filter(
+            (i) => last.get(i.name.toUpperCase().trim()) === i,
+          );
+        };
+        // Traits printed ONCE that name the primary creature belong to it.
+        // Duplicated names are each box's own copy — keep this box's last.
+        const own = (i: { name: string; text: string }) =>
+          duplicates.has(i.name.toUpperCase().trim()) ||
+          !re.test(`${i.name} ${i.text}`);
+        const filtered = (list: { name: string; text: string }[]) =>
+          keepLast(list.filter(own));
+        parsed.traits = filtered(parsed.traits);
+        parsed.actions = filtered(parsed.actions);
+        parsed.reactions = filtered(parsed.reactions);
+      }
+    }
     if (tailParts.length) {
       for (const t of tailParts) parsed.prose.push(clean(t));
       parsed.delegation ??= extractDelegation(tailParts.join(" "));
@@ -1773,7 +2000,7 @@ export function actors(
         if (done) break;
       }
     }
-    const name = s.heading.name;
+    const name = s.nameOverride ?? s.heading.name;
     if (env().P34_DEBUG && /Toirlas/.test(name))
       console.error(
         "TRACE",
