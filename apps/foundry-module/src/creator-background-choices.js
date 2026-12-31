@@ -136,6 +136,33 @@ const nodeConfig = (node) => node?.configuration ?? {};
 const nodeValue = (node) => node?.value ?? {};
 const nodeName = (node) => (typeof node?.name === "string" && node.name) || "";
 
+// dnd5e titles a mixed-pool Trait node "Traits" — a word that never tells a
+// player what they are picking. Specific printed names survive; generic ones
+// get a label derived from the pool's kinds (same rule as creator-choices.js).
+const GENERIC_TRAIT_NAME = /^(bonus )?(traits?|proficienc)/i;
+function traitDisplayLabel(candidates, options, mode) {
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim() && !GENERIC_TRAIT_NAME.test(candidate.trim()))
+      return candidate.trim();
+  }
+  const suffix = mode === "expertise" ? " (Expertise)" : "";
+  const kinds = new Set(
+    options.map((option) => String(option.value).split(":")[0]),
+  );
+  if (kinds.size === 1) {
+    if (kinds.has("skills")) return "Skill Proficiencies" + suffix;
+    if (kinds.has("tool")) return "Tool Proficiencies" + suffix;
+    if (kinds.has("weapon") || kinds.has("weaponProf"))
+      return "Weapon Proficiencies" + suffix;
+    if (kinds.has("armor")) return "Armor Proficiencies" + suffix;
+    if (kinds.has("save") || kinds.has("saves"))
+      return "Saving Throw Proficiencies" + suffix;
+  }
+  if (kinds.size === 2 && kinds.has("skills") && kinds.has("tool"))
+    return "Skill & Tool Proficiencies" + suffix;
+  return "Proficiencies" + suffix;
+}
+
 function flattenConfig(input, prefix, output, labels) {
   const walk = (node, path) => {
     if (!isRecord(node)) {
@@ -464,7 +491,11 @@ function rawTrait(step, node, catalog, owned) {
   return {
     id: nodeId(node),
     type: "Trait",
-    label: nodeName(node) || "Proficiencies",
+    label: traitDisplayLabel(
+      [nodeName(node)],
+      available,
+      nodeConfig(node).mode,
+    ),
     count,
     options: available,
   };
@@ -499,7 +530,11 @@ async function nativeTrait(step, node, catalog, owned) {
   return {
     id: nodeId(advancement),
     type: "Trait",
-    label: nodeName(advancement) || available.label || "Proficiencies",
+    label: traitDisplayLabel(
+      [nodeName(advancement), available.label],
+      options,
+      nodeConfig(advancement).mode,
+    ),
     count,
     options,
   };

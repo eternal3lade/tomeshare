@@ -451,13 +451,32 @@ function expandPool(pool, context) {
   return result;
 }
 
+// The dnd5e system titles a mixed-pool Trait node "Traits" — a word that
+// never tells the player what they are picking. Specific pools keep their
+// printed name; generic ones get a label derived from the pool's kinds.
+const GENERIC_TRAIT_NAME = /^(bonus )?(traits?|proficienc)/i;
 function traitLabel(node, options, mode) {
-  if (typeof node?.name === "string" && node.name.trim()) return node.name;
-  if (mode === "expertise") return "Expertise";
-  const kinds = new Set(options.map((option) => option.value.split(":")[0]));
-  if (kinds.size === 1 && kinds.has("skills")) return "Skill proficiencies";
-  if (kinds.size === 1 && kinds.has("tool")) return "Tool proficiencies";
-  return "Proficiencies";
+  const suffix = mode === "expertise" ? " (Expertise)" : "";
+  const kinds = new Set(
+    options.map((option) => String(option.value).split(":")[0]),
+  );
+  const specific = () => {
+    if (kinds.size === 1) {
+      if (kinds.has("skills")) return "Skill Proficiencies" + suffix;
+      if (kinds.has("tool")) return "Tool Proficiencies" + suffix;
+      if (kinds.has("weapon") || kinds.has("weaponProf"))
+        return "Weapon Proficiencies" + suffix;
+      if (kinds.has("armor")) return "Armor Proficiencies" + suffix;
+      if (kinds.has("save") || kinds.has("saves"))
+        return "Saving Throw Proficiencies" + suffix;
+    }
+    if (kinds.size === 2 && kinds.has("skills") && kinds.has("tool"))
+      return "Skill & Tool Proficiencies" + suffix;
+    return "Proficiencies" + suffix;
+  };
+  const named = typeof node?.name === "string" ? node.name.trim() : "";
+  if (!named || GENERIC_TRAIT_NAME.test(named)) return specific();
+  return named;
 }
 
 function annotate(group, kind, mode, data) {
@@ -787,25 +806,26 @@ export function validateChoices(groups, answers) {
       return "Invalid choice group.";
     const key = `${group.step}:${group.id}`;
     expected.add(key);
+    const what = group.label || group.id;
     const stepAnswers = answers[group.step];
     const chosen = isRecord(stepAnswers) ? stepAnswers[group.id] : undefined;
     if (!Array.isArray(chosen))
-      return `Missing choice for ${group.step}/${group.id}.`;
+      return `${what}: make your selection — nothing was chosen yet.`;
     if (chosen.length !== group.count)
-      return `Choose exactly ${group.count} value(s) for ${group.step}/${group.id}.`;
+      return `${what}: choose exactly ${group.count} option(s).`;
     const allowed = new Set(group.options.map((option) => option.value));
     const local = new Set();
     const kind = inferredKind(group);
     for (const value of chosen) {
       if (typeof value !== "string" || !allowed.has(value))
-        return `Unknown value "${value}" for ${group.step}/${group.id}.`;
+        return `${what}: your selection is no longer available — choose again.`;
       if (kind !== "asi" && local.has(value))
-        return `Duplicate value "${value}" for ${group.step}/${group.id}.`;
+        return `${what}: "${optionLabel(group, value)}" is already chosen — pick a different option.`;
       local.add(value);
       const acrossKey = value.includes(":") ? identity(value) : value;
       const prior = selectedAcrossGroups.get(acrossKey);
       if (prior && (kind !== "asi" || prior !== key))
-        return `Duplicate choice "${value}" across ${group.step}.`;
+        return `${what}: "${optionLabel(group, value)}" was already chosen elsewhere in this step.`;
       selectedAcrossGroups.set(acrossKey, key);
     }
   }
@@ -818,4 +838,26 @@ export function validateChoices(groups, answers) {
     }
   }
   return "";
+}
+
+function optionLabel(group, value) {
+  return (
+    group.options?.find((option) => option.value === value)?.label ?? value
+  );
+}
+
+/** Group keys (`step:id`) the user has not completed yet — drives the
+ * red-box highlighting. Cross-group duplicates stay with validateChoices. */
+export function missingGroups(groups, answers) {
+  const out = [];
+  for (const group of groups ?? []) {
+    if (!isRecord(group) || typeof group.id !== "string") continue;
+    const stepAnswers = isRecord(answers) ? answers[group.step] : undefined;
+    const chosen = isRecord(stepAnswers) ? stepAnswers[group.id] : undefined;
+    const filled = Array.isArray(chosen)
+      ? chosen.filter((value) => typeof value === "string" && value !== "")
+      : [];
+    if (filled.length !== group.count) out.push(`${group.step}:${group.id}`);
+  }
+  return out;
 }

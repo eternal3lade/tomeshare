@@ -33,9 +33,17 @@ async function submitTrait(flow, supplied) {
     );
   const keys = new Set(advancement.configuration?.grants ?? []);
   // Preserve native singleton/fixed choices when the system offers them.
-  const automatic = await advancement.automaticApplicationValue?.(level, {
-    initial: true,
-  });
+  // Custom token pools ("skills:*", "tool:game:*") are resolved by the
+  // Creator's own planner; the system cannot evaluate them and throws, so
+  // a failed evaluation simply means the system has no automatic value.
+  let automatic = null;
+  try {
+    automatic = await advancement.automaticApplicationValue?.(level, {
+      initial: true,
+    });
+  } catch {
+    automatic = null;
+  }
   for (const key of automatic?.chosen ?? []) keys.add(key);
   for (const key of selected) keys.add(key);
   for (const key of keys) {

@@ -2,12 +2,14 @@
   "id": "tomeshare-import",
   "title": "TomeShare",
   "description": "Import supported local PDFs or prepared bundles into world compendiums and build characters from imported options.",
-  "version": "0.7.0-rc.59",
+  "version": "0.7.0-rc.67",
   "compatibility": {
     "minimum": "14",
     "verified": "14"
   },
-  "esmodules": ["main.js"],
+  "esmodules": [
+    "main.js"
+  ],
   "authors": [
     {
       "name": "TomeShare"
@@ -15,5 +17,7 @@
   ],
   "url": "https://github.com/eternal3lade/tomeshare",
   "license": "UNLICENSED",
-  "styles": ["tomeshare.css"]
+  "styles": [
+    "tomeshare.css"
+  ]
 }

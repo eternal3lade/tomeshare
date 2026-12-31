@@ -14,7 +14,7 @@ import {
 } from "./creator-subculture.js";
 import { branchLore } from "./creator-subculture-lore.js";
 import { planBackground } from "./creator-background-choices.js";
-import { autoAnswer, planChoices, validateChoices } from "./creator-choices.js";
+import { autoAnswer, missingGroups, planChoices, validateChoices } from "./creator-choices.js";
 import { reconcileSkills } from "./creator-skills.js";
 import { backgroundRows } from "./creator-background.js";
 import { patrons, isElfLord } from "./creator-books.js";
@@ -93,7 +93,6 @@ function workspaceClass() {
         next: CreatorWorkspaceApp.#onStep,
         select: CreatorWorkspaceApp.#onSelect,
         reviewDoc: CreatorWorkspaceApp.#onReviewDoc,
-        commit: CreatorWorkspaceApp.#onCommit,
         addFeat: CreatorWorkspaceApp.#onAddFeat,
         addCalling: CreatorWorkspaceApp.#onAddCalling,
         skipIdentity: CreatorWorkspaceApp.#onSkip,
@@ -312,6 +311,7 @@ function workspaceClass() {
           s.error = "";
           this.#save();
           if (step === "calling") return this.render();
+          this.#refreshChoiceValidation();
         }),
       );
       el.querySelectorAll("input[type=search]").forEach((input) => {
@@ -378,6 +378,38 @@ function workspaceClass() {
         const target = el.querySelector(`[data-focus="${focus}"]`);
         target?.focus();
       }
+      this.#refreshChoiceValidation();
+    }
+
+    // Required-choice gating: every asked advancement group that still lacks
+    // a full selection gets a red outline, and Continue stays disabled until
+    // nothing is missing. The footer error text stays for legacy paths
+    // (equipment, races) that have no grouped selects.
+    #refreshChoiceValidation() {
+      const s = this.state;
+      const el = this.element;
+      if (!el || !s) return;
+      const asked = [];
+      for (const [stepKey, groups] of Object.entries(s.choiceGroups ?? {})) {
+        const onStep =
+          stepKey === s.step ||
+          (s.step === "features" && stepKey.startsWith("feature:"));
+        if (!onStep || !Array.isArray(groups)) continue;
+        asked.push(...groups.filter((group) => !autoAnswer(group)));
+      }
+      const missing = new Set(missingGroups(asked, s.answers));
+      let incomplete = false;
+      for (const field of el.querySelectorAll("[data-choice-group]")) {
+        const done = !missing.has(field.dataset.choiceGroup);
+        field.classList.toggle("missing-required", !done);
+        if (!done) incomplete = true;
+      }
+      const next = el.querySelector('footer button[data-action="next"]');
+      if (next) {
+        next.disabled = incomplete;
+        if (incomplete) next.title = "Make every highlighted choice first";
+        else next.removeAttribute("title");
+      }
     }
 
     #debounce(fn, ms) {
@@ -415,26 +447,12 @@ function workspaceClass() {
 
     #nav() {
       const s = this.state;
-      const buttons = steps
-        .map(([id, label], i) => {
-          const featuresDone =
-            id === "features" &&
-            s.committed &&
-            s.featuresLoaded &&
-            s.feats.length === 0;
-          const done =
-            s.applied?.has(id) ||
-            (id === "abilities" && stepComplete(id, s)) ||
-            (["culture", "subculture"].includes(id)
-              ? stepComplete(id, s)
-              : s.selected[id]) ||
-            (id === "equipment" && s.gearComplete) ||
-            (id === "identity" && Object.keys(s.identity).length) ||
-            s.steps?.[id];
-          return `<button type="button" data-action="step" data-value="${id}" ${id === s.step ? 'aria-current="true"' : ""}>${featuresDone || (done && id !== s.step) ? '<i class="ok">✓</i>' : `<i>${i + 1}</i>`}<span>${esc(label)}</span>${id === "identity" && s.skipped.has(id) ? '<small class="grow"></small><small>skipped</small>' : ""}${id === "patron" && (s.selected.patron || s.skipped.has(id)) ? `<small class="grow"></small><small>${s.selected.patron ? "done" : "skipped"}</small>` : ""}</button>`;
-        })
-        .join("");
-      return `<nav><p class="caps">Character Creator</p>${buttons}<small class="grow"></small><small>Choices apply to ${esc(this.actor.name)} in this world. Nothing is deleted.</small></nav>`;
+      // The step rail was removed on purpose: free navigation let users jump
+      // ahead or re-enter settled steps mid-apply and wedge the flow. The
+      // single current step is shown instead; movement is Continue/Back only.
+      const index = steps.findIndex(([id]) => id === s.step);
+      const label = steps[index]?.[1] ?? "";
+      return `<nav><p class="caps">Character Creator</p><p class="current-step">Step ${index + 1} — ${esc(label)}</p><small class="grow"></small><small>Choices apply to ${esc(this.actor.name)} in this world. Nothing is deleted.</small></nav>`;
     }
 
     #footer() {
@@ -458,9 +476,7 @@ function workspaceClass() {
         s.step === "review"
           ? ""
           : `<button type="button" data-action="saveExit">Save &amp; Exit</button>`;
-      const optionalSkip =
-        s.step === "identity" || (s.step === "patron" && !s.selected.patron);
-      return `<footer style="position:sticky;bottom:0;background:#151c1e;border-top:1px solid #39423f;padding:10px 18px;display:flex;gap:10px;grid-column:1/-1">${s.error ? `<p class="error grow">${esc(s.error)}</p>` : '<span class="grow"></span>'}${saveExit}${back ? `<button type="button" data-action="step" data-value="${back[0]}">Back</button>` : ""}${optionalSkip ? `<button type="button" data-action="skipIdentity">Skip for now</button>` : ""}${primary}</footer>`;
+      return `<footer style="position:sticky;bottom:0;background:#151c1e;border-top:1px solid #39423f;padding:10px 18px;display:flex;gap:10px;grid-column:1/-1">${s.error ? `<p class="error grow">${esc(s.error)}</p>` : '<span class="grow"></span>'}${saveExit}${back ? `<button type="button" data-action="step" data-value="${back[0]}">Back</button>` : ""}${primary}</footer>`;
     }
 
     /* ---------------------------------------------------------- steps */
@@ -687,7 +703,7 @@ function workspaceClass() {
               .join("");
             return `<label>${esc(group.label)}${group.count > 1 ? ` ${index + 1}` : ""}<select data-choice-step="${esc(step)}" data-choice-id="${esc(group.id)}" data-choice-index="${index}"><option value="">Choose…</option>${options}</select></label>`;
           }).join("");
-          return `<div class="pair">${controls}</div>`;
+          return `<div class="pair" data-choice-group="${esc(`${step}:${group.id}`)}">${controls}</div>`;
         })
         .join("");
       return `<section class="card choice-choices"><h3>Advancement choices</h3><p class="hint">These choices are applied automatically to the character sheet.</p>${fields}</section>`;
@@ -813,7 +829,7 @@ function workspaceClass() {
     #features() {
       const s = this.state;
       if (!s.committed)
-        return `<div>${this.#caps("features")}<h1>Features</h1><p>Your ability scores, culture, calling, and background are ready to be written to the sheet, in that order. Applying them opens any remaining advancement prompts once each.</p>${this.#planList()}<button type="button" class="primary" data-action="commit"><i class="fa-solid fa-feather"></i> ${s.conflict ? "Review changes and retry" : "Apply to sheet"}</button></div>`;
+        return `<div>${this.#caps("features")}<h1>Features</h1><p>Your ability scores, culture, calling, and background are written to the sheet, in that order, when you press Continue. Applying them opens any remaining advancement prompts once each.</p>${this.#planList()}<p class="hint">Nothing is applied until you press Continue.</p></div>`;
       if (!s.featuresLoaded)
         return `<div>${this.#caps("features")}<h1>Features</h1><p class="error">Could not load feature choices. Reopen the Creator to retry.</p></div>`;
       if (!s.feats.length)
@@ -922,6 +938,22 @@ function workspaceClass() {
         this.element.querySelector("select[data-gear]:invalid")?.focus();
         return;
       }
+      // The Features step applies everything on Continue — the Apply button
+      // is gone, so there is no back-and-forth with the sheet. On failure
+      // the footer states what is still needed and the step stays put.
+      if (
+        target.dataset.action === "next" &&
+        s.step === "features" &&
+        !s.committed
+      ) {
+        await this.#commitCore();
+        if (!s.committed || !s.featuresLoaded || s.feats?.length) return;
+        s.step = "equipment";
+        await this.#prepareGear();
+        this.#save();
+        await this.render();
+        return;
+      }
       if (
         s.featurePicks.length &&
         STEP_IDS.indexOf(dest) > STEP_IDS.indexOf("features")
@@ -968,19 +1000,10 @@ function workspaceClass() {
       )
         await this.#prepareChoices(s.step);
       // Equipment is computed, not static markup: any route into the step
-      // (nav, Back, or a resumed session) must prepare it, not hang on
-      // the placeholder. prepareGear bounces uncommitted users to features.
+      // (Back, or a resumed session) must prepare it, not hang on
+      // the placeholder. prepareGear bounces uncommitted users to features,
+      // where Continue performs the apply.
       if (s.step === "equipment") await this.#prepareGear();
-      // The Features apply-confirmation box was removed: entering the step
-      // with unapplied core picks applies them immediately, and the step is
-      // passed through unless leftover features still need a decision.
-      if (s.step === "features" && !s.committed) {
-        await this.#commitCore();
-        if (s.committed && s.featuresLoaded && !s.error && !s.feats?.length) {
-          s.step = "equipment";
-          await this.#prepareGear();
-        }
-      }
       this.#save();
       await this.render();
     }
@@ -1201,19 +1224,7 @@ function workspaceClass() {
       await this.render();
     }
 
-    static async #onCommit(event, target) {
-      target.disabled = true;
-      try {
-        await this.#commitCore(true);
-      } finally {
-        if (this.state.error) target.disabled = false;
-      }
-    }
-
-    // The apply itself, callable from the button or automatically when the
-    // user reaches the Features step (the confirmation box was removed).
-    // An instance method, not static: actions run with the app as receiver.
-    async #commitCore(explicit = false) {
+    async #commitCore() {
       const s = this.state;
       const actor = this.actor;
       if (s.busy) return; // duplicate clicks never double-apply
@@ -1228,7 +1239,7 @@ function workspaceClass() {
         const current = this.#core();
         if (s.snapshot && s.snapshot !== current) {
           s.step = "features";
-          const retry = explicit && s.conflict === current;
+          const retry = s.conflict === current;
           s.conflict = current;
           const before = JSON.parse(s.snapshot),
             after = JSON.parse(current);
@@ -1258,7 +1269,7 @@ function workspaceClass() {
           (k) => !s.applied?.has(k) && !s.selected[k],
         );
         if (
-          !s.applied.has("culture") &&
+          !s.applied?.has("culture") &&
           !validBranch(s.selected.culture, s.subculture)
         )
           need.push("subculture and its proficiencies");
@@ -1329,9 +1340,10 @@ function workspaceClass() {
         await stylesStep(actor);
         await this.#refreshFeatures();
         this.#save();
-      } catch (e) {
-        s.error = e.message;
-      } finally {
+        } catch (e) {
+          console.warn("TomeShare | Creator commit failed", e);
+          s.error = e.message;
+        } finally {
         s.busy = false;
       }
       await this.render();

@@ -70,6 +70,27 @@ function copyScores(scores) {
       return null;
     result.pool = [...pool];
   }
+  // Per-method in-progress assignments survive method switches (and drafts).
+  const savedBy = {};
+  for (const [method, record] of Object.entries(scores.savedBy ?? {})) {
+    if (
+      !["standard", "roll", "point", "manual"].includes(method) ||
+      !plainObject(record) ||
+      !Array.isArray(record.values) ||
+      record.values.length !== 6 ||
+      !record.values.every((v) => v === null || Number.isSafeInteger(v))
+    )
+      continue;
+    const entry = { values: [...record.values] };
+    if (
+      Array.isArray(record.pool) &&
+      record.pool.length === 6 &&
+      record.pool.every((v) => Number.isInteger(v) && v >= 3 && v <= 18)
+    )
+      entry.pool = [...record.pool];
+    savedBy[method] = entry;
+  }
+  if (Object.keys(savedBy).length) result.savedBy = savedBy;
   return result;
 }
 export function serializeDraft(state, scope) {

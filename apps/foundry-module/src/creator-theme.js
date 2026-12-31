@@ -189,6 +189,27 @@ export const theme = `
 }
 .ts22 textarea { resize: vertical; min-height: 80px; }
 .ts22 .error { color: #ffb295; }
+/* Required-choice gate: an unfulfilled advancement group is boxed in red. */
+.ts22 .missing-required {
+  outline: 2px solid #c4553d;
+  outline-offset: 5px;
+  border-radius: 8px;
+  background: rgba(196, 85, 61, .08);
+  box-shadow: 0 0 0 6px rgba(196, 85, 61, .12);
+}
+.ts22 .missing-required select { border-color: #c4553d; color: #ffd9cd; }
+/* The step rail is gone; the sidebar names only the current step. */
+.ts22 nav .current-step {
+  display: block;
+  margin-block: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  background: rgba(228, 191, 123, .06);
+  color: #ffdea2;
+  font-weight: 600;
+  letter-spacing: .3px;
+}
 .ts22 .hint, .ts22 p { color: #aebbb8; }
 .ts22 h1, .ts22 h2, .ts22 h3, .ts22 .name { font: normal 34px/1.25 Georgia, serif; margin: 0; }
 .ts22 h2, .ts22 .name { font-size: 23px; }

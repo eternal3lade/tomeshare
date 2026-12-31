@@ -414,9 +414,10 @@ async function advance(actor, pack, row, data, doc, answers) {
   const manager = creatorItemManager(Manager, actor, data);
   if (!manager.steps.length) return null;
   const before = JSON.stringify(actor.toObject?.());
-  // Core Creator choices are planned inline. Features retain the native
-  // manager path until their own inline choice flow is ready.
-  const silent = answers !== undefined && row.type !== "feat";
+  // All Creator choices are planned inline, features included: the answers
+  // arrive keyed by advancement id and the same silent completion applies
+  // them without ever showing the native dialog (no sheet back-and-forth).
+  const silent = answers !== undefined;
   // The system's pre-completion hook is synchronous. Check its actual write set,
   // not just the original pool: native flows can also accept external drops.
   return new Promise((resolve, reject) => {

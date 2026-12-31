@@ -266,20 +266,35 @@ export async function changeScores(actor, state, action, value) {
   requireOwner(actor);
   const nextState = structuredClone(state || initialScores(actor));
   if (action === "method") {
-    nextState.method = value;
-    if (value === "standard") {
-      nextState.values = keys.map(() => null);
-      nextState.pool = null;
-    } else if (value === "roll") {
-      nextState.pool = [];
-      nextState.values = keys.map(() => null);
-    } else if (value === "point") {
-      nextState.values = [8, 8, 8, 8, 8, 8];
-      nextState.pool = null;
-    } else if (value === "manual") {
-      nextState.values = [10, 10, 10, 10, 10, 10];
-      nextState.pool = null;
+    const defaults = {
+      standard: { values: keys.map(() => null), pool: null },
+      roll: { values: keys.map(() => null), pool: [] },
+      point: { values: [8, 8, 8, 8, 8, 8], pool: null },
+      manual: { values: [10, 10, 10, 10, 10, 10], pool: null },
+    };
+    if (!defaults[value]) return nextState;
+    // Switching methods must not destroy in-progress work: each method's
+    // assignment (and a rolled dice pool) is kept per method and restored
+    // when the user returns to it.
+    const savedBy = { ...(nextState.savedBy ?? {}) };
+    if (defaults[nextState.method]) {
+      savedBy[nextState.method] = {
+        values: nextState.values ?? null,
+        pool: Array.isArray(nextState.pool) ? [...nextState.pool] : null,
+      };
     }
+    const saved = savedBy[value] ?? {};
+    nextState.method = value;
+    nextState.savedBy = savedBy;
+    nextState.values = Array.isArray(saved.values)
+      ? [...saved.values]
+      : [...defaults[value].values];
+    nextState.pool =
+      value === "roll"
+        ? Array.isArray(saved.pool)
+          ? [...saved.pool]
+          : []
+        : null;
   } else if (action === "roll") {
     const rolled = await rollScores();
     nextState.pool = rolled;
