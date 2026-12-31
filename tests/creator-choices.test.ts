@@ -165,7 +165,10 @@ describe("creator choice planning", () => {
     expect(groups.map((group) => group.id)).toEqual(["tools"]);
     expect(autoAnswer(groups[0]!)).toEqual(["tool:art:smith"]);
     expect(groups[0]!.count).toBe(1);
-    expect(validateChoices(groups, { culture: {} })).toMatch(/tools/i);
+    // The shipped message names the group by label, not by internal id.
+    expect(validateChoices(groups, { culture: {} })).toMatch(
+      /Tool Proficiencies/i,
+    );
     expect(
       validateChoices(groups, { culture: { tools: ["tool:art:smith"] } }),
     ).toBe("");
@@ -233,7 +236,7 @@ describe("creator choice planning", () => {
     expect(validateChoices(groups, valid)).toBe("");
     expect(
       validateChoices(groups, { background: { one: ["skills:ath"] } }),
-    ).toMatch(/two/i);
+    ).toMatch(/Skill Proficiencies/i);
     expect(
       validateChoices(groups, {
         background: { one: ["skills:ath", "skills:ste"], two: ["skills:ste"] },
@@ -243,12 +246,12 @@ describe("creator choice planning", () => {
       validateChoices(groups, {
         background: { one: ["skills:unknown"], two: ["skills:ste"] },
       }),
-    ).toMatch(/unknown/i);
+    ).toMatch(/no longer available/i);
     expect(
       validateChoices(groups, {
         background: { one: ["skills:ath"], two: ["skills:ath"] },
       }),
-    ).toMatch(/duplicate/i);
+    ).toMatch(/already chosen/i);
   });
 
   it("ignores saved answers from other Creator steps when validating one step", () => {

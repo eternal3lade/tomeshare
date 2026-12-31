@@ -1,10 +1,21 @@
 import { expect, it, vi } from "vitest";
 import { creatorItemManager } from "../apps/foundry-module/src/creator-feature-advance.js";
 
+// rc.67 instruments managers through the Foundry hook bus; tests never
+// render a manager, so an inert bus is enough.
+vi.stubGlobal("Hooks", { on: () => 0, off: () => {} });
+
 function step(type: string, configuration: object, automatic: unknown = false) {
   const native = vi.fn(async () => automatic);
   const flow = {
-    advancement: { type, configuration, allowFeat: false },
+    // rc.67 guards dnd5e's render bootstrap by wrapping advancement.apply;
+    // the fake must carry one like the real class does.
+    advancement: {
+      type,
+      configuration,
+      allowFeat: false,
+      apply: async () => true,
+    },
     getAutomaticApplicationValue: native,
   };
   return {
@@ -43,12 +54,19 @@ it("uses native auto application for mandatory feature grants, without rendering
 });
 
 it.each(["race", "class", "background", "subclass"])(
-  "leaves %s managers unchanged",
-  (type) => {
-    const trait = step("Trait", {});
+  "delegates unhandled %s flows to the native value",
+  async (type) => {
+    // rc.67 wraps every forward flow: for Trait the wrapper is a passthrough
+    // (plus error suppression), so the native evaluation is preserved.
+    const trait = step("Trait", {}, { selected: ["x"] });
     const { forNewItem, actor, data } = setup(type, trait);
-    expect(forNewItem).toHaveBeenCalledWith(actor, data);
-    expect(trait.flow.getAutomaticApplicationValue).toBe(trait.native);
+    expect(forNewItem).toHaveBeenCalledWith(actor, data, {
+      automaticApplication: true,
+    });
+    expect(await trait.flow.getAutomaticApplicationValue()).toEqual({
+      selected: ["x"],
+    });
+    expect(trait.native).toHaveBeenCalled();
   },
 );
 

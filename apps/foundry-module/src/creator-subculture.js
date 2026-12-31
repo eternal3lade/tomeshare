@@ -157,7 +157,9 @@ export function branchHtml(rule, pick) {
         `<label>${k === "skill" ? "Skill" : "Tool"}<select aria-label="${rule.name} ${k}" data-subculture="${k}"><option value="">Choose…</option>${rule[k].map((value) => `<option value="${value}" ${pick?.[k] === value ? "selected" : ""}>${optionLabel(value)}</option>`).join("")}</select></label>`,
     )
     .join("");
-  return fields ? `<div class="pair">${fields}</div>` : "";
+  return fields
+    ? `<div class="pair" data-subculture-fields>${fields}</div>`
+    : "";
 }
 const scope = "tomeshare-import";
 // Only the actor-bound copy is modified. The native advancement manager owns

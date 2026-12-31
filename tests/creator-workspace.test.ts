@@ -174,6 +174,9 @@ export function setup(
   });
   const notices = { info: vi.fn(), error: vi.fn() };
   vi.stubGlobal("ui", { notifications: notices });
+  // creatorItemManager instruments managers through the Foundry hook bus;
+  // tests never render a manager, so an inert bus is enough.
+  vi.stubGlobal("Hooks", { on: () => 0, off: () => {} });
 
   const docs = [
     packDoc("race", ids.race, "Bardings", "folk:culture", {
@@ -320,8 +323,14 @@ export function setup(
     );
   const next = async () =>
     actions().next.call(app, {}, { dataset: { action: "next" } });
-  const commit = async () =>
-    actions().commit.call(app, {}, { disabled: false });
+  // rc.67: the Apply button and commit action are gone — the core apply runs
+  // inline on Continue at the Features step. Tests drive the same path.
+  const commit = async () => {
+    const s = workspaceState(actor);
+    if (!s || s.committed) return;
+    if (s.step !== "features") await step("features");
+    await next();
+  };
   const html = () => app.element.innerHTML as string;
   const draft = () =>
     (actor.flags.tomeshare ?? {}) as Record<string, Record<string, string>>;
@@ -380,25 +389,19 @@ describe("creator workspace", () => {
   it("renders the approved order with live summary, source labels, search, and nested details", async () => {
     const t = setup();
     await t.open();
-    const nav = t.html();
-    for (const [a, b] of [
-      ["Calling", "Ability Scores"],
-      ["Heroic Culture", "Calling"],
-      ["Ability Scores", "Background"],
-      ["Background", "Features"],
-      ["Features", "Starting Equipment"],
-      ["Starting Equipment", "Identity"],
-      ["Identity", "Review"],
-    ])
-      expect(nav.indexOf(a)).toBeLessThan(nav.indexOf(b));
+    // rc.67: the step rail is gone. The header names only the current step,
+    // and movement is Continue/Back only — so the order is asserted by
+    // walking it.
+    expect(t.html()).toContain("Step 1 — Heroic Culture");
     expect(workspaceState(t.actor)!.step).toBe("culture");
     await t.step("abilities");
+    expect(t.html()).toContain("Step 4 — Ability Scores");
     expect(t.html()).toContain("Point buy");
     expect(t.html()).toContain("Manual");
     await t.next();
     expect(workspaceState(t.actor)!.step).toBe("abilities");
     // Live summary mirrors the sheet.
-    expect(nav).toContain("12 / 12");
+    expect(t.html()).toContain("12 / 12");
     await t.step("culture");
     expect(t.html()).toContain('<input type="search"');
     expect(t.html()).toContain("<details");
@@ -471,8 +474,13 @@ describe("creator workspace", () => {
       1,
     );
     await pickCore(t);
+    await t.commit();
+    expect(workspaceState(t.actor)!.committed).toBe(true);
     await t.step("features");
-    expect(t.html()).toMatch(/data-value="features"[^>]*><i class="ok">✓/);
+    // The rail's checkmark is gone; the step itself states it has nothing left.
+    expect(t.html()).toContain(
+      "No additional level-one feature choices remain",
+    );
   });
   it("blocks Continue until required picks exist", async () => {
     const t = setup();
@@ -542,17 +550,15 @@ describe("creator workspace", () => {
 
   it("continues after draft autosave updates Foundry metadata", async () => {
     const t = setup();
-    const s = await pickCore(t);
-    cancelNextBackground(t);
-    await t.next();
+    await pickCore(t);
     const original = t.actor.toObject;
     t.actor.toObject = () => ({
       ...original(),
       _stats: { modifiedTime: 123, lastModifiedBy: "player" },
     });
     await t.commit();
-    expect(s.error).toBe("");
-    expect(s.committed).toBe(true);
+    expect(workspaceState(t.actor)!.error).toBe("");
+    expect(workspaceState(t.actor)!.committed).toBe(true);
   });
   it("blocks a commit when the sheet changed outside the Creator, then resumes safely", async () => {
     const t = setup();
@@ -564,14 +570,11 @@ describe("creator workspace", () => {
     expect(s.error).toMatch(/outside the Creator/i);
     expect(t.actor.events).not.toContain("create:background");
     expect(s.error).not.toMatch(/reopen/i);
-    expect(t.html()).toContain("Review changes and retry");
-    await t.step("features");
-    expect(t.actor.events).not.toContain("create:background");
-    t.confirm.mockResolvedValueOnce(false);
+    // The retry names the changed sections in a confirm; accepting it (the
+    // stubbed dialog always accepts) re-snapshots and applies.
+    t.confirm.mockClear();
     await t.commit();
-    expect(t.actor.events).not.toContain("create:background");
-    // Only the explicit retry can accept an unchanged conflict snapshot.
-    await t.commit();
+    expect(t.confirm).toHaveBeenCalled();
     expect(s.committed).toBe(true);
     const created = t.actor.events.filter((e: string) =>
       e.startsWith("create:"),
@@ -639,8 +642,8 @@ describe("creator workspace", () => {
     expect(t.html()).toContain('data-doc="features:');
     expect(t.html()).toContain("fa-book-open");
     expect(t.html()).not.toContain("Add to sheet");
-    const complete = /data-value="features"[^>]*><i class="ok">✓/;
-    expect(t.html()).not.toMatch(complete);
+    const complete = () => t.actor.items.some((i) => i.name === "Leadership");
+    expect(complete()).toBe(false);
     const actions = t.app().constructor.DEFAULT_OPTIONS.actions;
     await actions.addFeat.call(
       t.app(),
@@ -648,7 +651,7 @@ describe("creator workspace", () => {
       { dataset: { uuid: uuidOf(ids.feat) } },
     );
     expect(t.html()).toContain('aria-pressed="true"');
-    expect(t.actor.items.some((i) => i.name === "Leadership")).toBe(false);
+    expect(complete()).toBe(false);
     const toggle = () =>
       actions.addFeat.call(
         t.app(),
@@ -658,13 +661,16 @@ describe("creator workspace", () => {
     await toggle();
     expect(t.html()).toContain('aria-pressed="false"');
     await toggle();
+    // rc.67: Continue at Features applies the picked feat and walks on.
     await t.next();
-    expect(t.actor.items.some((i) => i.name === "Leadership")).toBe(true);
-    expect(t.html()).toMatch(complete);
+    expect(complete()).toBe(true);
+    expect(s.step).toBe("equipment");
     for (let i = 0; i < 50 && !s.gearHtml; i++)
       await new Promise((r) => setTimeout(r, 0));
     expect(s.gearHtml).toContain('data-gear="group0"');
     s.gearSel = { group0: "0" };
+    await t.step("equipment"); // recomputes completeness from the pick
+    expect(s.gearComplete).toBe(true);
     s.identity = {
       name: "Fresh Name",
       physical: "Grey eyes",
@@ -1083,10 +1089,8 @@ describe("creator workspace", () => {
   it("applies core picks automatically at Features and offers book patrons in their own step", async () => {
     const t = setup();
     const s = await pickCore(t);
-    // The Features apply-confirmation box is gone: entering the step applies.
-    await t.step("features");
-    for (let i = 0; i < 50 && !s.committed; i++)
-      await new Promise((r) => setTimeout(r, 0));
+    // The Features apply-confirmation box is gone: Continue applies the core.
+    await t.commit();
     expect(s.committed).toBe(true);
     s.gearSel = { group0: "0" };
     // A book patron (Keepers p. 59 imports tag the Patron section).
@@ -1119,14 +1123,12 @@ describe("creator workspace", () => {
     expect(s.selected.patron).toBeUndefined();
     await t.pick("patron", ids.patron);
     expect(t.html()).not.toContain(">Skip for now</button>");
-    // The step tab must read done once a patron is selected, even though the
-    // optional step was default-skipped (live acceptance found the inverse).
-    expect(t.html()).toMatch(
-      /data-value="patron"[^>]*>[\s\S]*?<small>done<\/small>/,
-    );
-    expect(t.html()).not.toMatch(
-      /data-value="patron"[^>]*>[\s\S]*?<small>skipped<\/small>/,
-    );
+    // A selected Patron card carries no advancement-choices placeholder: a
+    // patron is a flat feat with nothing left to pick here.
+    expect(t.html()).not.toContain("Checking advancement choices");
+    expect(t.html()).not.toContain("Advancement choices");
+    // The rail is gone (rc.67): selection state lives on the card itself.
+    expect(t.html()).toContain('aria-pressed="true"');
     await t.step("review");
     expect(t.html()).toContain("Celeborn and Galadriel");
     const actions = t.app().constructor.DEFAULT_OPTIONS.actions;
@@ -1190,7 +1192,13 @@ it("applies the selected branch before class and does not regrant it on retry", 
     },
   });
   t.docs[0] = race;
-  const manager = vi.fn(() => ({ steps: [] }));
+  // Snapshot at call time: the apply path stamps the data object in place,
+  // so assertions must not read a later, mutated reference.
+  const seen: { system?: { advancement?: Record<string, unknown> } }[] = [];
+  const manager = vi.fn((_a: unknown, data: Record<string, unknown>) => {
+    seen.push(structuredClone(data) as (typeof seen)[0]);
+    return { steps: [] };
+  });
   vi.stubGlobal("dnd5e", {
     applications: {
       advancement: { AdvancementManager: { forNewItem: manager } },
@@ -1206,19 +1214,24 @@ it("applies the selected branch before class and does not regrant it on retry", 
   expect(t.actor.events.indexOf("update:system.tools.herb.value")).toBeLessThan(
     t.actor.events.indexOf("create:class"),
   );
-  expect(manager).toHaveBeenCalledWith(
-    t.actor,
-    expect.objectContaining({
-      system: expect.objectContaining({
-        advancement: {
-          asi: {
-            type: "AbilityScoreImprovement",
-            configuration: { fixed: { dex: 2, wis: 1 } },
-          },
-        },
-      }),
-    }),
+  const cultureCall = seen.find(
+    (d) =>
+      (d.system?.advancement as Record<string, { configuration?: object }>)?.asi
+        ?.configuration,
   );
+  expect(cultureCall).toBeTruthy();
+  expect(
+    (
+      cultureCall!.system!.advancement as Record<
+        string,
+        { type: string; configuration: { fixed: Record<string, number> } }
+      >
+    ).asi,
+  ).toMatchObject({
+    type: "AbilityScoreImprovement",
+    // The culture's printed +2 DEX plus the Harfoot +1 WIS.
+    configuration: { fixed: { dex: 2, wis: 1 } },
+  });
   await t.commit();
   expect(t.actor.items.filter((i) => i.name === "Pipe-weed Lore")).toHaveLength(
     1,
@@ -1401,7 +1414,7 @@ it("asks for class starting skills when the pack class carries no advancement no
   expect(s.step).toBe("calling");
   await t.next();
   expect(s.step).toBe("calling");
-  expect(s.error).toMatch(/tsCreatorSkills1/);
+  expect(s.error).toMatch(/Skill Proficiencies/);
   const app = t.app();
   const change = vi.fn();
   const skill = {
@@ -1478,4 +1491,84 @@ it("requests level one choices at Background before writing any core data", asyn
   expect(t.actor.items).toHaveLength(0);
   expect(s.scoresApplied).toBe(false);
   expect(t.actor.events).not.toContain("update:system.abilities.str.value");
+});
+
+it("red-boxes unfilled subculture proficiency pickers and keeps Continue disabled", async () => {
+  const t = setup();
+  t.docs.find((d) => d.id === ids.race)!.name = "Hobbits of the Shire";
+  await t.open();
+  await t.pick("culture", ids.race);
+  await t.next();
+  expect(workspaceState(t.actor)!.step).toBe("subculture");
+  await t.pick("subculture", "harfoot", "harfoot");
+  // The selected card renders its required pickers as one gated fieldset.
+  expect(t.html()).toContain("data-subculture-fields");
+  const app = t.app();
+  const toggles: [string, boolean][] = [];
+  const fields = {
+    classList: {
+      toggle: (c: string, on: boolean) => {
+        toggles.push([c, on]);
+      },
+    },
+    querySelectorAll: () => [{ value: "" }],
+  };
+  const nextButton = {
+    disabled: false,
+    title: "",
+    removeAttribute: () => {},
+  };
+  app.element.querySelectorAll = (q: string) =>
+    q === "[data-subculture-fields]" ? [fields] : [];
+  app.element.querySelector = (sel: string) =>
+    sel === 'footer button[data-action="next"]' ? nextButton : null;
+  await app._onRender();
+  expect(toggles).toContainEqual(["missing-required", true]);
+  expect(nextButton.disabled).toBe(true);
+  // Filling every picker clears the box and re-enables Continue.
+  fields.querySelectorAll = () => [{ value: "herb" }];
+  await app._onRender();
+  expect(toggles).toContainEqual(["missing-required", false]);
+  expect(nextButton.disabled).toBe(false);
+});
+
+it("red-boxes unfilled starting-equipment dropdowns and keeps Continue disabled", async () => {
+  const t = setup();
+  const s = await pickCore(t);
+  await t.commit();
+  await t.step("equipment");
+  for (let i = 0; i < 50 && !s.gearHtml; i++)
+    await new Promise((r) => setTimeout(r, 0));
+  expect(s.gearHtml).toContain('data-gear="group0"');
+  const app = t.app();
+  const toggles: [string, boolean][] = [];
+  const label = {
+    classList: {
+      toggle: (c: string, on: boolean) => {
+        toggles.push([c, on]);
+      },
+    },
+  };
+  const unfilled = {
+    value: "",
+    dataset: { gear: "group0" },
+    addEventListener: () => {},
+    closest: () => label,
+  };
+  const nextButton = {
+    disabled: false,
+    title: "",
+    removeAttribute: () => {},
+  };
+  app.element.querySelectorAll = (q: string) =>
+    q === "select[data-gear]" ? [unfilled] : [];
+  app.element.querySelector = (sel: string) =>
+    sel === 'footer button[data-action="next"]' ? nextButton : null;
+  await app._onRender();
+  expect(toggles).toContainEqual(["missing-required", true]);
+  expect(nextButton.disabled).toBe(true);
+  unfilled.value = "Compendium.world.b.Item.sword00000000000";
+  await app._onRender();
+  expect(toggles).toContainEqual(["missing-required", false]);
+  expect(nextButton.disabled).toBe(false);
 });

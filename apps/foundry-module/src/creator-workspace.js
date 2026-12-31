@@ -14,7 +14,12 @@ import {
 } from "./creator-subculture.js";
 import { branchLore } from "./creator-subculture-lore.js";
 import { planBackground } from "./creator-background-choices.js";
-import { autoAnswer, missingGroups, planChoices, validateChoices } from "./creator-choices.js";
+import {
+  autoAnswer,
+  missingGroups,
+  planChoices,
+  validateChoices,
+} from "./creator-choices.js";
 import { reconcileSkills } from "./creator-skills.js";
 import { backgroundRows } from "./creator-background.js";
 import { patrons, isElfLord } from "./creator-books.js";
@@ -404,6 +409,23 @@ function workspaceClass() {
         field.classList.toggle("missing-required", !done);
         if (!done) incomplete = true;
       }
+      // The subculture skill/tool pickers and the starting-equipment
+      // dropdowns are the same kind of required choice as an advancement
+      // group: an unfilled select gets the red box and keeps Continue
+      // disabled. (Found in the DOM rather than the planner because these
+      // pickers are rendered outside the advancement-group pipeline.)
+      for (const fields of el.querySelectorAll("[data-subculture-fields]")) {
+        const unfilled = [
+          ...fields.querySelectorAll("select[data-subculture]"),
+        ].some((select) => !select.value);
+        fields.classList.toggle("missing-required", unfilled);
+        if (unfilled) incomplete = true;
+      }
+      for (const select of el.querySelectorAll("select[data-gear]")) {
+        const unfilled = !select.value;
+        select.closest("label")?.classList.toggle("missing-required", unfilled);
+        if (unfilled) incomplete = true;
+      }
       const next = el.querySelector('footer button[data-action="next"]');
       if (next) {
         next.disabled = incomplete;
@@ -673,6 +695,9 @@ function workspaceClass() {
 
     #choiceHtml(step) {
       const s = this.state;
+      // A Patron is a single flat feat: it has no advancement groups, so a
+      // selected patron card must not even show the planning placeholder.
+      if (step === "patron") return "";
       if (
         (!step.startsWith("feature:") && !s.selected?.[step]) ||
         s.applied?.has(step)
@@ -1340,10 +1365,10 @@ function workspaceClass() {
         await stylesStep(actor);
         await this.#refreshFeatures();
         this.#save();
-        } catch (e) {
-          console.warn("TomeShare | Creator commit failed", e);
-          s.error = e.message;
-        } finally {
+      } catch (e) {
+        console.warn("TomeShare | Creator commit failed", e);
+        s.error = e.message;
+      } finally {
         s.busy = false;
       }
       await this.render();
