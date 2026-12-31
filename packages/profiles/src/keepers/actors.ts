@@ -782,7 +782,26 @@ export function actors(
     // glued headings ("2977: ATTACK ON DWARFERRY Dorlas the Messenger") and
     // prose-tailed glue ("Zagruk, the Voice From Beyond on a staff …").
     // The more complete name wins: a heading that STARTS with the record
-    // ("Galdor of the Quill" vs index "Galdor") keeps the heading.
+    // ("Galdor of the Quill" vs index "Galdor") keeps the heading. The
+    // substring clause must not fire when the heading is a genuine title
+    // form ("Captain of Mithlond") whose trailing word is a bare indexed
+    // place ("Mithlond 27"): a Title-Case lead before the record is the
+    // person's own printed title, not chapter glue.
+    const titleLeadBefore = (recordName: string): boolean => {
+      const low = trimmed.toLowerCase();
+      const at = low.lastIndexOf(" " + entityKey(recordName));
+      if (at <= 0) return false;
+      const lead = trimmed.slice(0, at).trim();
+      if (!lead) return false;
+      return lead
+        .split(/\s+/)
+        .every(
+          (w) =>
+            /^(?:of|the|and|a|an|in|on|from|to|de|van)$/.test(
+              w.toLowerCase(),
+            ) || /^[A-Z][\p{Ll}à-ÿ'’-]+$/u.test(w),
+        );
+    };
     const reg = registry.find(
       (r) =>
         Math.abs(r.page - page) <= 2 &&
@@ -790,7 +809,8 @@ export function actors(
           (entityKey(r.name).startsWith(tkey) &&
             !tkey.startsWith(entityKey(r.name))) ||
           (!tkey.startsWith(entityKey(r.name)) &&
-            tkey.includes(entityKey(r.name)))),
+            tkey.includes(entityKey(r.name)) &&
+            !titleLeadBefore(r.name))),
     );
     return reg ? reg.name : trimmed;
   };
@@ -884,9 +904,20 @@ export function actors(
           // Lórien" over both Galadriel's and Celeborn's blocks) leaves the
           // covering set ambiguous; the block's own text settles it.
           const self = norm(c.block.text);
+          // A heading printed with the entity's full name ("Captain of
+          // Mithlond") is never improved by a bare index item it contains
+          // (the place "Mithlond"): a heading on this spread already
+          // carries it.
+          const spreadHeads = headingAbove(p, c, c.block.y).map((h) =>
+            entityKey(canonical(clean(h.text), pg)),
+          );
           const mentioned = covering.filter((r) => {
             const k = entityKey(r.name);
-            return k.length > 3 && self.includes(" " + k + " ");
+            return (
+              k.length > 3 &&
+              !spreadHeads.some((hk) => hk && (" " + hk + " ").includes(" " + k + " ")) &&
+              self.includes(" " + k + " ")
+            );
           });
           // Index often carries both "Celeborn" and "Lord Celeborn"; keep
           // the most complete mention.
@@ -1050,6 +1081,17 @@ export function actors(
     // Window must clear the leading score tokens ("INT 18 (+4) WIS 18 (+4)
     // CHA 20 (+5) Lord Celeborn …" puts the name at word 11).
     const head = c.block.text.split(/\s+/).slice(0, 24).join(" ").toLowerCase();
+    // A block that already has its own printed heading gets its name from
+    // the heading pass; an index name merely MENTIONED in the block's first
+    // words ("Argond was among the founders of Mithlond") must not steal it.
+    const above = byPage.get(c.page);
+    if (
+      above &&
+      headingAbove(above, c, c.block.y).some(
+        (h) => !isChapterLabel(clean(h.text), above),
+      )
+    )
+      return null;
     const rec = registry.find(
       (r) =>
         r.page - 1 <= c.page &&

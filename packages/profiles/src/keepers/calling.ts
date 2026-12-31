@@ -6,13 +6,22 @@ import type { AssembleOpts } from "../lotr-core/assemble.js";
 /**
  * Keepers of the Elven Rings — "Elf-lord" calling profile (PDF 143–146).
  *
- * The corrected analyzer merges the FL edition's baseline-sharing columns
- * line-by-line into single blocks (and promotes titles to heading/subhead
- * kinds), so nothing here may be addressed by block index or word offset.
- * Every fact is anchored by content instead: blocks are located by unique
- * lead phrases, interleaved column streams are separated with split() using
- * the exact phrases that start (or end) each column segment, and advancement
- * rows are matched by their literal "N +B <cell>" shape wherever they sit.
+ * Two analyzer layouts must parse:
+ *
+ * - LEGACY (pre-P34): the FL edition's baseline-sharing columns were merged
+ *   line-by-line into single blocks. Nothing there may be addressed by block
+ *   index or word offset; columns are separated with split() using the exact
+ *   phrases that start (or end) each column segment.
+ * - CURRENT (P34 de-interleaving, rc.58+): the columns arrive as separate,
+ *   clean blocks; only the p.145 Mind-pictures/Wrath interleaving and the
+ *   p.146 VIRTUE/Calling-Mastery fusions survived, and those parse through
+ *   the shared split() machinery in both modes.
+ *
+ * The layout is detected once per extraction (the merged p.143 rules block is
+ * the only place "lord calling described" can appear), then each mode builds
+ * the same named prose streams; entry assembly is shared and identical.
+ * Advancement rows are matched by their literal "N +B <cell>" shape wherever
+ * they sit.
  */
 
 function check(ok: unknown, why?: string): asserts ok {
@@ -116,57 +125,31 @@ const findBlock = (blocks: { text: string }[], lead: string) => {
   return hits[0]!;
 };
 
-export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
-  const p143 = pageBlocks(flow, 143),
-    p144 = pageBlocks(flow, 144),
-    p145 = pageBlocks(flow, 145),
-    p146 = pageBlocks(flow, 146);
-  const title = p144.find(
-    (b) => b.kind === "heading" && b.text.trim() === "Elf-lord",
-  );
-  check(title, "no Elf-lord heading block");
-  const name = title.text.trim();
-  for (const h of [
-    "ELF-WARRIOR",
-    "ELVEN-CRAFT",
-    "ELVISH VITALITY",
-    "FOE OF THE DARK LORD",
-    "HIT DICE: 1d8",
-    "LIGHT OF THE TWO TREES",
-    "MIND-PICTURES",
-    "ELVEN-WISE",
-    "QUICKER THAN SIGHT",
-    "RADIANCE OF THE STARS",
-    "SEE THE UNSEEN",
-    "WRATH REVEALED",
-    "VIRTUE",
-    "ELVEN-MASTERY",
-    "BODY MASTERY",
-    "CALLING MASTERY",
-    "CRAFT MASTERY",
-    "SENSES MASTERY",
-    "SKILL MASTERY",
-    "LORD OF THE ELDAR",
-  ])
-    check(textOf([...p144, ...p145, ...p146]).includes(h), `heading ${h}`);
-  // Character-level advancement (11→20 XP + proficiency bonus): the table is
-  // split between narrow "small" blocks and interleaved prose lines; the
-  // literal row shape is the only stable anchor, and it is checked strict.
-  const characterAdvancement = Array.from(
-    textOf(p143).matchAll(/\b(1[1-9]|20) ([\d,]+) \+(\d)/g),
-    (m) => ({
-      level: Number(m[1]),
-      xp: Number(m[2]!.replace(/,/g, "")),
-      proficiencyBonus: Number(m[3]),
-    }),
-  ).sort((x, y) => x.level - y.level);
-  check(
-    characterAdvancement.length === 10 &&
-      characterAdvancement.every((r, i) => r.level === 11 + i),
-  );
-  const minCharacterLevel = characterAdvancement[0]!.level,
-    maxCharacterLevel = characterAdvancement[9]!.level;
-  // Culture rules and eligibility, from one two-column block on p. 143.
+/** Prose streams both layouts must produce; entry assembly below is shared. */
+type Prose = {
+  culture: string;
+  eligibility: string;
+  introParagraph: string;
+  hitPoints: string;
+  chooser: string;
+  elvenWise: string;
+  mindFrom144: string; // Mind-pictures text through the end of page 144
+  elfWarrior: string;
+  elvenCraft: string;
+  elvishVitality: string;
+  foeOfTheDarkLord: string;
+  lightOfTheTwoTrees: string;
+};
+
+const revealItself =
+  "Also at 1st level, your Eldarin heritage begins to reveal itself.";
+
+// ---------------- LEGACY (pre-P34 merged-column) prose ----------------
+
+function legacyProse(
+  p143: { text: string }[],
+  p144: { text: string; kind?: string; size?: number }[],
+): Prose {
   const rules = findBlock(p143, "Players creating an Elf-lord");
   const rl = split(rules.text, "R", [
     { to: "L", s: "lord calling described" },
@@ -194,40 +177,11 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
       between(rl.L!, "If they already", "gained after level 10."),
   );
   check(eligibility.includes("more than one calling"), "eligibility mismatch");
-  // Calling progression (levels 1–10): rows interleave with feature prose.
-  // [- ]+ so both the tight join ("Elf-lord") and legacy split ("Elf- lord") match.
-  const cell = String.raw`(?:Elven[- ]+wise|Elven[- ]+mastery|Elf[- ]+lord features?|Craft or Virtue|Virtue|Lord of the Eldar)`;
-  const rowRe = new RegExp(
-    String.raw`\b(\d{1,2}) (\+\d) (${cell}(?:, (?:Elf[- ]+lord features?|Virtue|Craft or Virtue))?)`,
-    "g",
-  );
-  const progression = Array.from(
-    p144.flatMap((b) => [...b.text.matchAll(rowRe)]),
-    (m) => ({ level: Number(m[1]), bonus: m[2]!, features: clean(m[3]!) }),
-  ).sort((x, y) => x.level - y.level);
-  check(
-    progression.length === 10 &&
-      progression.every(
-        (r, i) =>
-          r.level === i + 1 &&
-          r.bonus === `+${characterAdvancement[i]!.proficiencyBonus}` &&
-          r.features.length,
-      ),
-    `calling progression mismatch (${progression.length} rows: ${progression
-      .map((r) => `${r.level}${r.bonus} ${r.features}`)
-      .join(" | ")})`,
-  );
-  const rows = progression.map((r) => ({
-    level: r.level,
-    cells: { "proficiency-bonus": r.bonus, features: r.features },
-  }));
   // Interleaved prose on p. 144, separated by each column segment's start.
   const first = findBlock(p144, "Also at 1st level");
   const pre = split(first.text, "body", [
     { to: "row", s: "1 +4", e: "Elf-lord feature" },
   ]);
-  const revealItself =
-    "Also at 1st level, your Eldarin heritage begins to reveal itself.";
   const chooser = clean(
     between(
       pre.body!,
@@ -267,7 +221,6 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     "not killed outright,",
   );
   const introParagraph = clean(ib.intro + " " + revealItself);
-  const elvishVitality = clean(ib.vitality);
   const warrior1 = split(
     findBlock(p144, "If you make an attack roll").text,
     "warrior",
@@ -278,15 +231,9 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     "warrior",
     [{ to: "row", s: "7 +6", e: "Elf-lord feature" }],
   );
-  const elfWarrior = clean(warrior1.warrior! + " " + warrior2.warrior!);
   const craft1 = split(findBlock(p144, "You gain a craft slot").text, "craft", [
     { to: "row", s: "9 +6", e: "feature, Virtue" },
   ]);
-  const elvenCraft = clean(craft1.craft! + " " + ib.craft!);
-  const foe1 = findBlock(
-    p144,
-    "You have advantage on Intelligence saving throws",
-  );
   const foe2 = split(
     findBlock(p144, "are immune to being charmed").text,
     "foe",
@@ -300,17 +247,12 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
   );
   // The fused "resistAs" token is consumed by the x span; put "resist" back.
   foe2.foe = foe2.foe!.replace("you gain ance", "you gain resistance");
-  const foeOfTheDarkLord = clean(foe1.text + " " + foe2.foe);
   const hit = findBlock(p144, "HIT DICE: 1d8");
   const hp = split(hit.text, "hp", [
     { to: "x", s: "LIGHT OF THE TWO TREES", e: "THE TWO TREES" },
     { to: "light", s: "You gain proficiency in two", e: "radiant damage." },
     { to: "hp", s: "HIT POINTS:", e: "modifier per" },
   ]);
-  const hitPoints = clean(hp.hp!);
-  const die = hitPoints.match(/HIT DICE: 1d(\d+)/);
-  check(die?.[1] === "8", "hit dice not 1d8");
-  const lightOfTheTwoTrees = clean(hp.light!);
   const wise = findBlock(p144, "ELVEN-WISE");
   const ws = split(wise.text, "wise", [
     { to: "x", s: "ELVEN-WISE", e: "ELVEN-WISE" },
@@ -337,13 +279,214 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     "any of them (or you gain it later)",
     "any one of them (or you gain it later)",
   );
-  const elvenWise = clean(ws.wise);
+  return {
+    culture,
+    eligibility,
+    introParagraph,
+    hitPoints: clean(hp.hp!),
+    chooser,
+    elvenWise: clean(ws.wise),
+    mindFrom144: ws.mp!,
+    elfWarrior: clean(warrior1.warrior! + " " + warrior2.warrior!),
+    elvenCraft: clean(craft1.craft! + " " + ib.craft!),
+    elvishVitality: clean(ib.vitality),
+    foeOfTheDarkLord: clean(
+      findBlock(p144, "You have advantage on Intelligence saving throws")
+        .text + " " + foe2.foe,
+    ),
+    lightOfTheTwoTrees: clean(hp.light!),
+  };
+}
+
+// ---------------- CURRENT (P34 de-interleaved columns) prose ----------------
+
+function cleanProse(
+  p143: { text: string }[],
+  p144: { text: string }[],
+): Prose {
+  // Each column paragraph arrives as its own block; the prose is selected by
+  // the same content anchors, and the between() spans now run inside blocks
+  // printed in a single column.
+  const cultureHead = findBlock(p143, "Players creating an Elf-lord");
+  const beyondTenth = findBlock(
+    p143,
+    "Each time an Elf-lord gains a level beyond 10th",
+  );
+  const culture = clean(
+    between(
+      cultureHead.text,
+      "Players creating an Elf-lord must first choose",
+      "not unheard of.",
+    ) +
+      " " +
+      between(
+        beyondTenth.text,
+        "Either way, use the rules",
+        "The Lord of the Rings Roleplaying.",
+      ),
+  );
+  check(culture.includes("Elven culture"), "culture text mismatch");
+  const steps = findBlock(p143, "Creating an Elf-lord uses");
+  const higherStart = findBlock(p143, "If the Loremaster agrees");
+  // "Either way, use the rules…" belongs to the culture paragraph above.
+  const advance = between(
+    beyondTenth.text,
+    "If they already",
+    "gained after level 10.",
+  ).replace(
+    "level 10 in each. Either way, use the rules in the More Than One Calling section on page 67 of The Lord of the Rings Roleplaying. No additional",
+    "level 10 in each. No additional",
+  );
+  const eligibility = clean(
+    between(
+      textOf([steps, higherStart]),
+      "Creating an Elf-lord uses",
+      "higher than 1.",
+    ) +
+      " " +
+      advance,
+  );
+  check(eligibility.includes("more than one calling"), "eligibility mismatch");
+  const introParagraph = clean(
+    findBlock(p144, "time foes of the Dark Lord").text + " " + revealItself,
+  );
+  const chooser = clean(
+    between(
+      findBlock(p144, "Also at 1st level").text,
+      "Choose one of the following options.",
+      "at 3rd, 5th, 7th, and 9th level.",
+    ),
+  );
+  const hit = findBlock(p144, "HIT DICE: 1d8");
+  const wise = findBlock(p144, "ELVEN-WISE");
+  check(
+    wise.text.startsWith("ELVEN-WISE"),
+    "run-in heading expected on ELVEN-WISE block",
+  );
+  return {
+    culture,
+    eligibility,
+    introParagraph,
+    hitPoints: clean(hit.text),
+    chooser,
+    elvenWise: clean(wise.text.replace(/^ELVEN-WISE\s+/, "")),
+    mindFrom144: findBlock(p144, "You can speak telepathically").text,
+    elfWarrior: clean(findBlock(p144, "If you make an attack roll").text),
+    elvenCraft: clean(findBlock(p144, "You gain a craft slot").text),
+    elvishVitality: clean(
+      findBlock(p144, "When you are reduced to 0 Hit Points").text,
+    ),
+    foeOfTheDarkLord: clean(
+      findBlock(
+        p144,
+        "You have advantage on Intelligence saving throws",
+      ).text,
+    ),
+    lightOfTheTwoTrees: clean(
+      findBlock(p144, "You gain proficiency in two saving throws").text,
+    ),
+  };
+}
+
+export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
+  const p143 = pageBlocks(flow, 143),
+    p144 = pageBlocks(flow, 144),
+    p145 = pageBlocks(flow, 145),
+    p146 = pageBlocks(flow, 146);
+  const title = p144.find(
+    (b) => b.kind === "heading" && b.text.trim() === "Elf-lord",
+  );
+  check(title, "no Elf-lord heading block");
+  const name = title.text.trim();
+  for (const h of [
+    "ELF-WARRIOR",
+    "ELVEN-CRAFT",
+    "ELVISH VITALITY",
+    "FOE OF THE DARK LORD",
+    "HIT DICE: 1d8",
+    "LIGHT OF THE TWO TREES",
+    "MIND-PICTURES",
+    "ELVEN-WISE",
+    "QUICKER THAN SIGHT",
+    "RADIANCE OF THE STARS",
+    "SEE THE UNSEEN",
+    "WRATH REVEALED",
+    "VIRTUE",
+    "ELVEN-MASTERY",
+    "BODY MASTERY",
+    "CALLING MASTERY",
+    "CRAFT MASTERY",
+    "SENSES MASTERY",
+    "SKILL MASTERY",
+    "LORD OF THE ELDAR",
+  ])
+    check(textOf([...p144, ...p145, ...p146]).includes(h), `heading ${h}`);
+  // Only the pre-P34 (line-merged columns) layout carries the culture rules
+  // and the post-10 advance text in ONE block; the current layout prints
+  // them as separate column paragraphs. ("lord calling described" alone can
+  // also occur as a substring of "Elflord calling described", which both
+  // layouts print.)
+  const merged = p143.some(
+    (b) =>
+      b.text.includes("Players creating an Elf-lord") &&
+      b.text.includes("calling described"),
+  );
+  const prose = merged ? legacyProse(p143, p144) : cleanProse(p143, p144);
+  // Character-level advancement (11→20 XP + proficiency bonus): the table is
+  // split between narrow "small" blocks and interleaved prose lines; the
+  // literal row shape is the only stable anchor, and it is checked strict.
+  const characterAdvancement = Array.from(
+    textOf(p143).matchAll(/\b(1[1-9]|20) ([\d,]+) \+(\d)/g),
+    (m) => ({
+      level: Number(m[1]),
+      xp: Number(m[2]!.replace(/,/g, "")),
+      proficiencyBonus: Number(m[3]),
+    }),
+  ).sort((x, y) => x.level - y.level);
+  check(
+    characterAdvancement.length === 10 &&
+      characterAdvancement.every((r, i) => r.level === 11 + i),
+  );
+  const minCharacterLevel = characterAdvancement[0]!.level,
+    maxCharacterLevel = characterAdvancement[9]!.level;
+  // Calling progression (levels 1–10): rows interleave with feature prose.
+  // [- ]+ so both the tight join ("Elf-lord") and legacy split ("Elf- lord") match.
+  const cell = String.raw`(?:Elven[- ]+wise|Elven[- ]+mastery|Elf[- ]+lord features?|Craft or Virtue|Virtue|Lord of the Eldar)`;
+  const rowRe = new RegExp(
+    String.raw`\b(\d{1,2}) (\+\d) (${cell}(?:, (?:Elf[- ]+lord features?|Virtue|Craft or Virtue))?)`,
+    "g",
+  );
+  const progression = Array.from(
+    p144.flatMap((b) => [...b.text.matchAll(rowRe)]),
+    (m) => ({ level: Number(m[1]), bonus: m[2]!, features: clean(m[3]!) }),
+  ).sort((x, y) => x.level - y.level);
+  check(
+    progression.length === 10 &&
+      progression.every(
+        (r, i) =>
+          r.level === i + 1 &&
+          r.bonus === `+${characterAdvancement[i]!.proficiencyBonus}` &&
+          r.features.length,
+      ),
+    `calling progression mismatch (${progression.length} rows: ${progression
+      .map((r) => `${r.level}${r.bonus} ${r.features}`)
+      .join(" | ")})`,
+  );
+  const rows = progression.map((r) => ({
+    level: r.level,
+    cells: { "proficiency-bonus": r.bonus, features: r.features },
+  }));
+  const hitPoints = prose.hitPoints;
+  const die = hitPoints.match(/HIT DICE: 1d(\d+)/);
+  check(die?.[1] === "8", "hit dice not 1d8");
+  const elvenWise = prose.elvenWise;
   check(elvenWise.includes("Old Lore"), "elvenWise missing Old Lore");
   const skillList = elvenWise.match(/skills of your choice: (.+?)\.\s/)?.[1];
   check(skillList, "skill list regex failed");
   const skills = skillList!.replace(/\.$/, "").split(/, (?:or )?/);
   check(skills.length === 3, `skills parsed: ${skills.length}`);
   // Mind-pictures continues across p. 144→145, interleaved with Wrath Revealed.
+  // This interleaving survived P34 de-interleaving on both layouts.
   const wr = split(
     findBlock(p145, "As a bonus action")
       .text.replace("tempera-you", "tempera- you")
@@ -367,7 +510,7 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
   wr.mp = wr.mp!.replace("tempera- ture", "temperature");
   wr.mp = wr.mp!.replace("pro- ficiency", "proficiency");
   const mindPictures = clean(
-    ws.mp! +
+    prose.mindFrom144 +
       " " +
       wr.mp! +
       " " +
@@ -478,11 +621,11 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     ),
   ];
   const options = [
-    feature("Elf-warrior", elfWarrior, 144),
-    feature("Elven-craft", elvenCraft, 144),
-    feature("Elvish Vitality", elvishVitality, 144),
-    feature("Foe of the Dark Lord", foeOfTheDarkLord, 144),
-    feature("Light of the Two Trees", lightOfTheTwoTrees, 144),
+    feature("Elf-warrior", prose.elfWarrior, 144),
+    feature("Elven-craft", prose.elvenCraft, 144),
+    feature("Elvish Vitality", prose.elvishVitality, 144),
+    feature("Foe of the Dark Lord", prose.foeOfTheDarkLord, 144),
+    feature("Light of the Two Trees", prose.lightOfTheTwoTrees, 144),
     feature("Mind-pictures", mindPictures, 144, undefined, 145),
     feature(
       "Quicker than Sight",
@@ -578,11 +721,11 @@ export function calling(flow: Flow, o: AssembleOpts): ContentEntry[] {
     tags: ["calling", "class", "keepers-elven-rings"],
     provenance: { book, pages: [{ start: 143, end: 146 }], sectionPath: path },
     body: paragraphs(
-      culture,
-      eligibility,
-      introParagraph,
+      prose.culture,
+      prose.eligibility,
+      prose.introParagraph,
       hitPoints,
-      chooser,
+      prose.chooser,
       virtue,
       masteryParagraph,
     ),
