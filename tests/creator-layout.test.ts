@@ -48,45 +48,30 @@ function decls(selector: string): string[] {
     .map((r) => r.body);
 }
 
-it("keeps the footer a full-width row instead of a fourth flex column", () => {
-  // Reproduced in Edge with the live markup: with `.ts22` as a flex row the
-  // footer renders beside the panels (x=933 vs main x=275) and steals ~262px.
-  const root = decls(".ts22");
+it("uses one main column with a full-width footer and no side panels", () => {
+  const root = decls(".ts22").join(";");
   expect(root.length).toBeGreaterThan(0);
-  const joined = root.join(";");
-  expect(joined).not.toMatch(/flex-direction:\s*row/);
-  expect(joined).toMatch(/display:\s*grid/);
-  // The footer must be placed as a spanning row of that grid.
+  expect(root).not.toMatch(/flex-direction:\s*row/);
+  expect(root).toMatch(/display:\s*grid/);
+  expect(root).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  expect(root).toMatch(/grid-template-areas:\s*"main"\s+"foot"/);
+  expect(root).not.toMatch(/grid-template-areas:[^;]*\b(nav|aside)\b/);
   const footer = decls(".ts22 footer").join(";");
-  expect(footer).toMatch(/grid-area|grid-column:/);
-  const areas = joined.match(/grid-template-areas:\s*([^;]+)/);
-  expect(
-    areas,
-    ".ts22 must define grid areas for nav/main/aside/footer",
-  ).toBeTruthy();
-  expect(areas![1]).toMatch(/foot/);
+  expect(footer).toMatch(/grid-area:\s*foot/);
 });
 
-it("switches layout on the application width, not the monitor width", () => {
-  // Reproduced in Edge: a 760px-wide workspace inside a 1366px monitor never
-  // hit the @media breakpoints and kept three columns (main squeezed to 166px,
-  // cards clipped 581>166). The breakpoints must follow the window size.
+it("keeps the single-column layout at every application width", () => {
   const norm = css.replace(/\s+/g, " ");
   expect(norm).toContain("container-type: inline-size");
-  // A container must be declared on the Foundry frame that hosts .ts22.
   expect(
     norm,
     "container must be declared under .application.tomeshare:has(.ts22)",
   ).toMatch(
     /\.application\.tomeshare:has\(\.ts22\)[^{]*\{[^}]*container-type:\s*inline-size/,
   );
-  // Stacking lives inside a @container block, single column.
-  expect(norm).toMatch(
-    /@container[^{]*\{\s*\.ts22\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
-  );
-  // In the stacked step rail, buttons must size to their content: full-width
-  // buttons made the rail eight screens wide, hiding every step from view.
-  expect(norm).toMatch(/\.ts22 nav button\s*\{[^}]*width:\s*max-content/);
+  // Removing the side panels must not leave responsive rules that reserve
+  // their old grid tracks when the workspace is narrow.
+  expect(norm).not.toMatch(/grid-template-areas:[^;]*\b(nav|aside)\b/);
   // Viewport-sized WIDTH breakpoints cannot describe a resized window.
   // Height-only density tweaks stay allowed (they never reflow columns).
   expect(css).not.toMatch(/@media\s*\(\s*(max|min)-width/);

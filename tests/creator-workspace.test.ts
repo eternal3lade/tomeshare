@@ -386,22 +386,24 @@ function cancelNextBackground(t: ReturnType<typeof setup>) {
 }
 
 describe("creator workspace", () => {
-  it("renders the approved order with live summary, source labels, search, and nested details", async () => {
+  it("renders the approved order with source labels, search, and nested details", async () => {
     const t = setup();
     await t.open();
-    // rc.67: the step rail is gone. The header names only the current step,
-    // and movement is Continue/Back only — so the order is asserted by
-    // walking it.
-    expect(t.html()).toContain("Step 1 — Heroic Culture");
+    // The step rail and both side panels are gone. The main header names
+    // only the current step, and movement is Continue/Back only — so the
+    // order is asserted by walking it.
+    expect(t.html()).toContain("Step 1 of 10");
+    expect(t.html()).not.toContain("<nav>");
+    expect(t.html()).not.toContain("<aside");
     expect(workspaceState(t.actor)!.step).toBe("culture");
     await t.step("abilities");
-    expect(t.html()).toContain("Step 4 — Ability Scores");
+    expect(t.html()).toContain("Step 4 of 10");
     expect(t.html()).toContain("Point buy");
     expect(t.html()).toContain("Manual");
     await t.next();
     expect(workspaceState(t.actor)!.step).toBe("abilities");
-    // Live summary mirrors the sheet.
-    expect(t.html()).toContain("12 / 12");
+    // The old right-hand summary is gone; the main step content remains.
+    expect(t.html()).not.toContain("12 / 12");
     await t.step("culture");
     expect(t.html()).toContain('<input type="search"');
     expect(t.html()).toContain("<details");
@@ -1571,4 +1573,82 @@ it("red-boxes unfilled starting-equipment dropdowns and keeps Continue disabled"
   await app._onRender();
   expect(toggles).toContainEqual(["missing-required", false]);
   expect(nextButton.disabled).toBe(false);
+});
+
+it("asks for a culture tool proficiency on the initial Heroic Culture step", async () => {
+  const t = setup();
+  const race = packDoc(
+    "race",
+    ids.race,
+    "Dwarves of Durin’s Folk",
+    "dwarves:culture",
+  );
+  Object.assign(race.system.advancement, {
+    asi: {
+      type: "AbilityScoreImprovement",
+      configuration: { fixed: { con: 2 }, locked: [] },
+    },
+    tools: {
+      _id: "tsCulture0000002",
+      type: "Trait",
+      level: 0,
+      name: "Tool Proficiencies",
+      configuration: {
+        mode: "default",
+        allowReplacements: false,
+        grants: [],
+        choices: [
+          {
+            count: 1,
+            pool: ["tool:art:jeweler", "tool:art:mason", "tool:art:smith"],
+          },
+        ],
+      },
+    },
+  });
+  t.docs[0] = race;
+  await t.open();
+  await t.pick("culture", ids.race);
+  const s = workspaceState(t.actor)!;
+  expect(s.choiceGroups.culture?.map((g: { id: string }) => g.id)).toContain(
+    "tsCulture0000002",
+  );
+  expect(t.html()).toContain('data-choice-step="culture"');
+  expect(t.html()).toContain("Tool Proficiencies");
+  // The missing required choice blocks the first Continue instead of being
+  // discovered later by the Features commit.
+  await t.next();
+  expect(s.step).toBe("culture");
+  expect(s.error).toMatch(/Tool Proficiencies/);
+
+  const toolGroup = s.choiceGroups.culture.find(
+    (group: { id: string }) => group.id === "tsCulture0000002",
+  )!;
+  s.answers = {
+    ...s.answers,
+    culture: { [toolGroup.id]: ["tool:art:smith"] },
+  };
+  await t.next();
+  expect(s.step).toBe("subculture");
+  await t.pick("subculture", "blue", "blue");
+  // Selecting the branch re-plans the culture's native nodes; it must not
+  // erase the proficiency already chosen on the first step.
+  expect(s.answers.culture[toolGroup.id]).toEqual(["tool:art:smith"]);
+
+  // The branch's own tool picker re-plans culture choices as well.
+  const app = t.app();
+  let change: (() => Promise<void>) | undefined;
+  const input = {
+    dataset: { subculture: "tool" },
+    value: "lute",
+    addEventListener: (_event: string, fn: () => Promise<void>) => {
+      change = fn;
+    },
+  };
+  app.element.querySelectorAll = (selector: string) =>
+    selector === "[data-subculture]" ? [input] : [];
+  await app._onRender();
+  expect(change).toBeTypeOf("function");
+  await change?.();
+  expect(s.answers.culture[toolGroup.id]).toEqual(["tool:art:smith"]);
 });

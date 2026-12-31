@@ -293,7 +293,9 @@ function workspaceClass() {
             return;
           s.subculture = { ...s.subculture, [key]: input.value };
           s.error = "";
-          this.#invalidateChoices("culture");
+          // Changing a subculture proficiency re-plans culture choices but
+          // must not discard answers already collected on Heroic Culture.
+          this.#invalidateChoices("culture", true);
           await this.#prepareChoices("culture");
           this.#save();
           await this.render();
@@ -340,10 +342,6 @@ function workspaceClass() {
           const key = input.dataset.identity;
           this.state.identity = { ...this.state.identity, [key]: input.value };
           this.#save();
-          if (key === "name") {
-            const name = el.querySelector(".aside .name");
-            if (name) name.textContent = input.value || this.actor.name;
-          }
         });
       });
       el.querySelectorAll("select[data-gear]").forEach((select) => {
@@ -464,17 +462,7 @@ function workspaceClass() {
     }
 
     #frame() {
-      return `${this.#nav()}<main>${this.#recoveryNotice()}${this.#stepHtml()}</main><aside class="aside">${this.#summary()}</aside>${this.#footer()}`;
-    }
-
-    #nav() {
-      const s = this.state;
-      // The step rail was removed on purpose: free navigation let users jump
-      // ahead or re-enter settled steps mid-apply and wedge the flow. The
-      // single current step is shown instead; movement is Continue/Back only.
-      const index = steps.findIndex(([id]) => id === s.step);
-      const label = steps[index]?.[1] ?? "";
-      return `<nav><p class="caps">Character Creator</p><p class="current-step">Step ${index + 1} — ${esc(label)}</p><small class="grow"></small><small>Choices apply to ${esc(this.actor.name)} in this world. Nothing is deleted.</small></nav>`;
+      return `<main>${this.#recoveryNotice()}${this.#stepHtml()}</main>${this.#footer()}`;
     }
 
     #footer() {
@@ -615,11 +603,17 @@ function workspaceClass() {
         .join(" · ");
     }
 
-    #invalidateChoices(step) {
+    #invalidateChoices(step, preserveAnswers = false) {
       const s = this.state;
+      const retained = preserveAnswers ? s.answers?.[step] : undefined;
       for (const key of [step, ...(dependents[step] ?? [])]) {
-        if (s.answers) delete s.answers[key];
+        if (s.answers && (!preserveAnswers || key !== step))
+          delete s.answers[key];
         if (s.choiceGroups) delete s.choiceGroups[key];
+      }
+      if (retained) {
+        s.answers ??= {};
+        s.answers[step] = retained;
       }
     }
 
@@ -631,30 +625,32 @@ function workspaceClass() {
         s.choiceGroups[step] = [];
         return [];
       }
-      if (
-        step === "culture" &&
-        branches(row).length &&
-        !validBranch(row, s.subculture)
-      ) {
-        s.choiceGroups[step] = [];
-        return [];
-      }
       try {
         const pack = game.packs.get(row.collection);
         const doc = await pack?.getDocument(row.id);
         if (!doc) throw Error(`Unable to load the ${step} source.`);
         const data = doc.toObject();
-        if (step === "culture" && data.name) {
-          row = { ...row, name: data.name };
-          s.selected = { ...s.selected, culture: row };
-        }
+        const sourceRow = data.name ? { ...row, name: data.name } : row;
         if (step === "culture") {
+          const selectedBranches = branches(row);
+          const sourceBranches = branches(sourceRow);
+          // Native culture choices must be planned even before a subculture
+          // exists. Only branch-specific preparation waits for a valid pick.
+          const branchReady =
+            (!selectedBranches.length && !sourceBranches.length) ||
+            (sourceBranches.length > 0 && validBranch(sourceRow, s.subculture));
+          // Keep the catalog selection when the item data has no branch rules;
+          // otherwise the Subculture step would incorrectly be skipped.
+          if (sourceBranches.length || !selectedBranches.length) {
+            row = sourceRow;
+            s.selected = { ...s.selected, culture: row };
+          }
           data.flags ??= {};
           data.flags["tomeshare-import"] = {
             ...data.flags["tomeshare-import"],
             creatorCulture: true,
           };
-          prepareBranch(data, { ...row, name: data.name }, s.subculture);
+          if (branchReady) prepareBranch(data, sourceRow, s.subculture);
         }
         // Older imported packs carry no class skill-selection node: the apply
         // path (applyChoice → reconcileSkills) synthesizes it at embed time.
@@ -886,42 +882,6 @@ function workspaceClass() {
       return `<div>${this.#caps("identity", " (optional)")}<h1>Identity</h1><p>Name, portraits, and notes. Everything here is optional and can be edited later from the sheet.</p><div class="pair">${identityHtml(this.actor, s.identity, patrons(s.rows ?? []))}</div></div>`;
     }
 
-    #summary() {
-      const s = this.state;
-      const ab = this.actor.system?.abilities ?? {};
-      const cells = ["str", "dex", "con", "int", "wis", "cha"]
-        .map(
-          (k) =>
-            `<div><small>${k.toUpperCase()}</small><b>${esc(ab[k]?.value ?? "—")}</b><span>${ab[k]?.value ? (String(Math.floor((ab[k].value - 10) / 2)).padStart(2, "0") >= "0" ? "+" + Math.floor((ab[k].value - 10) / 2) : String(Math.floor((ab[k].value - 10) / 2))) : ""}</span></div>`,
-        )
-        .join("");
-      const item = (type, label) => {
-        const doc = this.actor.items.find((i) => i.type === type);
-        return `<div class="line"><label>${label}</label><span>${doc ? esc(doc.name) : "pending"}</span></div>`;
-      };
-      const feats = this.actor.items
-        .filter((i) => i.type === "feat")
-        .map(
-          (i) =>
-            `<div class="line"><label>Feature</label><span>${esc(i.name)}</span></div>`,
-        )
-        .join("");
-      const hp = this.actor.system?.attributes?.hp;
-      const pending = !s.committed
-        ? `<div class="line"><label>Apply</label><span>automatic after Background</span></div>`
-        : "";
-      const done =
-        (s.applied?.size ?? 0) +
-        (s.scoresApplied && !s.applied?.has("abilities") ? 1 : 0);
-      const lastKey = ["background", "calling", "culture"].find(
-        (k) => s.selected[k],
-      );
-      const lastPick = lastKey
-        ? `${steps.find((x) => x[0] === lastKey)[1]} — ${s.selected[lastKey].name}`
-        : "not yet";
-      return `<div class="land"><svg viewBox="0 0 80 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22 L14 12 L24 18 L38 6 L52 16 L64 9 L80 20 V30 H0 Z" fill="#1c3931"/><path d="M0 26 L20 18 L36 24 L54 15 L80 25 V30 H0 Z" fill="#101516"/></svg></div><img class="token" src="${esc(this.actor.img)}" alt=""><h2 class="name">${esc(this.actor.name)}</h2><div class="stats">${cells}</div><div class="vitals"><div><small>HP</small><b>${hp?.value ?? "—"} / ${hp?.max ?? "—"}</b></div><div><small>AC</small><b>${esc(this.actor.system?.attributes?.ac?.value ?? "—")}</b></div></div>${item("class", "Calling")}${item("race", "Culture")}${branch(s.selected.culture, s.subculture) ? `<div class="line"><label>Subculture</label><span>${esc(branch(s.selected.culture, s.subculture).name)}</span></div>` : ""}${item("background", "Background")}${feats}<div class="line"><label>Progress</label><span>${done} of 5 core applied</span></div><div class="line"><label>Last pick</label><span>${esc(lastPick)}</span></div>${s.gearSummary ? `<div class="line"><label>Gear (at finish)</label><span>${esc(s.gearSummary)}</span></div>` : ""}${pending}<div class="line"><label>Draft</label><span>${Object.keys(s.selected).length ? "saved locally" : "empty"}</span></div>`;
-    }
-
     #review() {
       const s = this.state;
       const line = (label, value) =>
@@ -1123,7 +1083,9 @@ function workspaceClass() {
           return;
         s.subculture = s.subculture?.id === id ? {} : { id };
         s.error = "";
-        this.#invalidateChoices("culture");
+        // Preserve native culture answers while the subculture re-plans them;
+        // covered groups are auto-answered below and the rest keep their picks.
+        this.#invalidateChoices("culture", true);
         await this.#prepareChoices("culture");
         this.#save();
         await this.#renderPick(target.dataset.uuid);
