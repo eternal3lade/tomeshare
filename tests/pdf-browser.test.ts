@@ -18,11 +18,11 @@ test("structural selectors read synthetic names, split headings and craft tokens
     blocks: [{ kind: "heading", size: 33, text: `Example ${i}` }],
   }));
   flow[32]!.blocks.push({ kind: "heading", size: 33, text: "O’Test" });
-  flow[2]!.blocks[0]!.text = "a b c d e System";
+  flow[2]!.blocks[0]!.text = "Based on Test Roleplaying Game by Anyone";
   flow[2]!.blocks[40] = {
-    kind: "body",
-    size: 9,
-    text: " ".repeat(35) + "Example, extra",
+    kind: "small",
+    size: 7,
+    text: "The War of the Ring, Middle-earth, Example, and the characters,",
   };
   flow[65]!.blocks = Array.from("ABCDEFGH", (c) => ({
     kind: "body",
@@ -32,8 +32,38 @@ test("structural selectors read synthetic names, split headings and craft tokens
   const profile = deriveProfile(flow);
   expect(profile.cultures[1]).toBe("Example 32 O'Test");
   expect(profile.crafts[0]).toBe("A-Test");
-  expect(profile.bookTitle).toMatch(/^Example System /);
+  expect(profile.bookTitle).toBe("Example Roleplaying Core Rulebook");
   expect(profile.callings).toHaveLength(6);
+});
+
+test("colophon parsing is index-independent (rc.59 regression)", () => {
+  // rc.58's de-interleaving reflowed the colophon and shifted the trademark
+  // block from index 40 to 39; positional parsing then threw "Unsupported
+  // PDF". The same fixture must pass with blocks removed or inserted.
+  const flow = Array.from({ length: 240 }, (_, i) => ({
+    page: i + 1,
+    blocks: [{ kind: "heading", size: 33, text: `Example ${i}` }],
+  }));
+  flow[2]!.blocks[0]!.text = "Based on Test Roleplaying Game by Anyone";
+  flow[2]!.blocks[1] = {
+    kind: "small",
+    size: 7,
+    text: "The War of the Ring, Middle-earth, Example, and the characters,",
+  };
+  flow[65]!.blocks = Array.from("ABCDEFGH", (c) => ({
+    kind: "body",
+    size: 9,
+    text: `${c}-TEST other`,
+  }));
+  for (const shift of [0, 1, 2]) {
+    const blocks = flow[2]!.blocks.slice();
+    for (let i = 0; i < shift; i++)
+      blocks.unshift({ kind: "body", size: 9, text: "GRAPHIC DESIGN" });
+    const variant = flow.map((p, i) => (i === 2 ? { ...p, blocks } : p));
+    expect(deriveProfile(variant).bookTitle).toBe(
+      "Example Roleplaying Core Rulebook",
+    );
+  }
 });
 
 test("synthetic spread preserves order, progress and page cleanup", async () => {

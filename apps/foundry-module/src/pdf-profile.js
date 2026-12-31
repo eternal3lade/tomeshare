@@ -28,9 +28,20 @@ export function deriveProfile(flow) {
         : [];
     }),
   );
+  // The colophon is matched by content, never by block index: the P34
+  // de-interleaving fix reorders page-3 blocks (each credit now sits under
+  // its own header), so positional parsing silently broke imports (rc.59).
   const credits = pages.get(3);
-  const title = credits?.[40]?.text.slice(35).split(",")[0];
-  const system = credits?.[0]?.text.split(" ")[5];
+  const trademark = (credits ?? [])
+    .map((b) => b.text)
+    .join(" ")
+    .match(/, Middle-earth, ([^,]+)/);
+  const title = trademark?.[1]?.trim();
+  const basis = (credits ?? [])
+    .map((b) => b.text)
+    .join(" ")
+    .match(/\bBased on \S.*? (\w+) Game\b/);
+  const system = basis?.[1];
   if (
     !title ||
     !system ||
