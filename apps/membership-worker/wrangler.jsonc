@@ -1,0 +1,43 @@
+{
+  // P28 membership verification Worker (Option B: Patreon handles billing;
+  // this Worker only verifies table membership). Use wrangler secret put for
+  // PATREON_CLIENT_SECRET and WORKER_SIGNING_SECRET. See README.md.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tomeshare-membership",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "observability": {
+    "enabled": false,
+  },
+  // All seven settings are Worker secrets (docs/DEPLOYMENT.md).
+  // Empty vars would collide with the secret bindings on deployment.
+  // One Durable Object per table id; state lives in the DO's SQLite storage
+  // only. Nothing is logged that could contain tokens or secrets, and log
+  // shipping stays off so request data is never persisted off-box.
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TABLE",
+        "class_name": "Table",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Table"],
+    },
+  ],
+  // Coarse edge limit on the unauthenticated /start entry point; /poll,
+  // /check and /unlink are already gated by per-table secrets.
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER",
+      "namespace_id": "2801",
+      "simple": {
+        "limit": 30,
+        "period": 60,
+      },
+    },
+  ],
+}

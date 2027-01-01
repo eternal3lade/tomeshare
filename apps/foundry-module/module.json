@@ -1,0 +1,21 @@
+{
+  "id": "tomeshare-import",
+  "title": "TomeShare",
+  "description": "Import supported local PDFs or prepared bundles into world compendiums and build characters from imported options.",
+  "version": "0.7.0-rc.70",
+  "manifest": "https://raw.githubusercontent.com/eternal3lade/tomeshare/p22-creator/apps/foundry-module/module.json",
+  "download": "https://github.com/eternal3lade/tomeshare/releases/download/v0.7.0-rc.70/tomeshare-import-0.7.0-rc.70.zip",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14"
+  },
+  "esmodules": ["main.js"],
+  "authors": [
+    {
+      "name": "TomeShare"
+    }
+  ],
+  "url": "https://github.com/eternal3lade/tomeshare",
+  "license": "UNLICENSED",
+  "styles": ["tomeshare.css"]
+}

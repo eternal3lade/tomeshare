@@ -1,0 +1,12 @@
+[
+  {
+    "frozenKey": "culture:durin’s folk dwarves of",
+    "actualName": "Dwarves of Durin’s Folk",
+    "justification": "Frozen P08 unit name is a token-rotation artifact ('durin's folk dwarves of') of the printed title 'Dwarves of Durin's Folk'. Printed occurrence: TOC and section heading; extracted entry exists with kind=background, tags [heroic-culture, lotr-core]. Alias resolves exactly one correctly-tagged candidate."
+  },
+  {
+    "frozenKey": "culture:of the north rangers",
+    "actualName": "Rangers of the North",
+    "justification": "Frozen P08 unit name 'of the north rangers' is a token-rotation artifact of the printed title 'Rangers of the North'. Printed occurrence: TOC line 'Rangers of the North 42' and body heading; extracted entry exists with kind=background, tags [heroic-culture, lotr-core]. Alias resolves exactly one correctly-tagged candidate."
+  }
+]

@@ -1,45 +1,39 @@
 # TomeShare
 
-A Plutonium-style [Foundry VTT](https://foundryvtt.com/) module for **Lord of the Rings 5e** — but instead of pulling from the 5e Tools database, content is extracted from **PDFs the end user owns**.
+Local-first tabletop RPG PDF → Foundry VTT compendium importer. Phase 0 proof of concept targets **The Lord of the Rings Roleplaying 5e** (user-supplied PDF) on **Foundry VTT 14 + dnd5e 6.1.2**.
 
-## The idea
+Instead of pulling from a third-party rules database (cf. Plutonium + 5eTools), TomeShare extracts from **PDFs the end user legally owns**, entirely on their machine, and produces native Foundry compendiums with full source provenance.
 
-[Plutonium](https://github.com/Dysrey/plutonium) ships a curated data pipeline: it ingests 5e Tools JSON and builds Foundry compendia. TomeShare inverts the source of truth:
+Non-negotiables: all PDF processing local · no copyrighted content in this repository · deterministic extraction (no mandatory AI) · native Foundry documents and APIs · no modification of Foundry core, the dnd5e system, or existing production worlds.
 
-- **End user provides the PDFs** (core rules, expansions) under a license they hold.
-- **Extraction** (rules text → structured item/actor data) happens per-user, on their machine, via a local toolchain.
-- **TomeShare** provides the schema, extractors, pack-building tooling, and the Foundry module that consumes the generated packs.
+**Start here:** `docs/PROJECT_STATUS.md` (current state), `docs/ARCHITECTURE.md`, `AGENTS.md` (working rules for humans and agents), `docs/CONTENT_HANDLING_POLICY.md`.
 
-This keeps us clear of redistributing copyrighted rule text in the repo, and keeps packs honest about provenance (every document records its source PDF + page).
+## Layout
+
+```
+packages/
+  core/            extraction engine (Foundry-free)
+  pdf/             PDF.js extraction + diagnostics
+  schema/          versioned platform-independent content schema (zod)
+  profiles/        book-specific extraction profiles (rules, not prose)
+  foundry-adapter/ schema → Foundry document payloads (pure data)
+apps/foundry-module/  the Foundry module UI + pack writer
+tests/             synthetic-fixture tests (CI)
+tools/             local-only utilities (diagnostics, overlays)
+docs/              architecture, policies, decisions, status
+```
+
+Proprietary material lives outside the repo in the local workspace:
+`F:/Projects/TomeShare-workspace/{sources,extracts,diagnostics,compendiums}`.
+
+## Quick start (development)
+
+```
+pnpm install
+pnpm build
+pnpm test        # synthetic fixtures only — always safe to run
+```
 
 ## Relationship to arcana-eriador
 
-`arcana-eriador` (local, closed) extracts from the free SRD-derived text of *Trials of Saruman*. TomeShare generalizes that pipeline: the same activity/advancement wiring (native dnd5e attacks, ItemChoice advancements, effect schemas) becomes a reusable, per-user generator.
-
-## Architecture (planned)
-
-```
-tomeshare/
-├── module/arcana-eriador-style module.json  # Foundry v14 manifest
-├── extractor/                # PDF → structured JSON (per-user, local)
-│   ├── sources/              # user drops owned PDFs here (gitignored)
-│   └── schema/               # intermediate data contracts
-├── scripts/                  # idempotent source fixers / generators
-├── packs/                    # generated compendia (build output)
-└── docs/                     # schema specs, license policy
-```
-
-## Status
-
-- [x] Repo created
-- [x] Project scaffold
-- [ ] License/policy doc: what the user-supplied-PDF model permits us to ship
-- [ ] Intermediate schema v0 (items, actors, advancements, provenance fields)
-- [ ] PDF text extraction spike (target PDF TBD)
-- [ ] First vertical slice: one weapon entry end-to-end (PDF page → live Foundry attack)
-
-## Conventions
-
-- All generator scripts are **idempotent** (re-running produces zero diffs).
-- Compendium sources live as loose JSON under `_source/`; packing uses `fvtt` CLI.
-- Live validation via headless Foundry + CDP (see arcana-eriador workflow).
+`arcana-eriador` (private, local) extracts from free SRD-derived Trials of Saruman text. TomeShare generalizes that pipeline into a reusable engine: the same native-activity/advancement wiring becomes a per-user generator driven by the user's own PDFs.

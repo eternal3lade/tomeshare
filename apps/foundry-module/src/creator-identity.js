@@ -1,0 +1,123 @@
+import { escapeHtml } from "@tomeshare/foundry-adapter";
+
+// Patron selection lives in its own Creator step, not here; identityPatch
+// remains the single source of truth for the flags.tomeshare.patron write.
+export function identityHtml(actor, identity = {}, _patrons = []) {
+  const name = String(identity.name ?? actor?.name ?? "");
+  const portrait = String(identity.portrait ?? actor?.img ?? "");
+  const token = String(
+    identity.token ?? actor?.prototypeToken?.texture?.src ?? "",
+  );
+  const biography = String(
+    identity.biography ?? actor?.system?.details?.biography?.value ?? "",
+  );
+  const physical = String(
+    identity.physical ?? actor?.system?.details?.appearance ?? "",
+  );
+
+  return `<div class="ts22-identity">
+  <label>Name <input type="text" data-identity="name" value="${escapeHtml(name)}"/></label>
+  <label>Portrait <input type="text" data-identity="portrait" value="${escapeHtml(portrait)}"/> <button type="button" data-image="portrait">Browse…</button></label>
+  <label>Token <input type="text" data-identity="token" value="${escapeHtml(token)}"/> <button type="button" data-image="token">Browse…</button></label>
+  <label>Biography <textarea data-identity="biography">${escapeHtml(biography)}</textarea></label>
+  <label>Physical Appearance <textarea data-identity="physical">${escapeHtml(physical)}</textarea></label>
+</div>`;
+}
+
+export function identityPatch(actor, identity = {}, patrons = []) {
+  if (!actor) return {};
+  const patch = {};
+
+  function validatePath(val) {
+    if (typeof val !== "string") return undefined;
+    const trimmed = val.trim();
+    if (!trimmed) return "";
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || trimmed.startsWith("//")) {
+      return undefined; // remote URL / protocol rejected
+    }
+    if (
+      trimmed.includes("<") ||
+      trimmed.includes(">") ||
+      trimmed.includes('"') ||
+      trimmed.includes("'") ||
+      trimmed.includes("javascript:")
+    ) {
+      return undefined; // XSS characters rejected
+    }
+    return trimmed;
+  }
+
+  const origName = actor.name ?? "";
+  const origPortrait = actor.img ?? "";
+  const origToken = actor.prototypeToken?.texture?.src ?? "";
+  const origBio = actor.system?.details?.biography?.value ?? "";
+  const origPhys = actor.system?.details?.appearance ?? "";
+
+  if (Object.hasOwn(identity, "name")) {
+    const v = String(identity.name ?? "").trim();
+    if (v && v !== origName) {
+      patch.name = v;
+    }
+  }
+
+  if (Object.hasOwn(identity, "portrait")) {
+    const v = validatePath(identity.portrait);
+    if (v !== undefined && v !== origPortrait) {
+      patch.img = v;
+    }
+  }
+
+  if (Object.hasOwn(identity, "token")) {
+    const v = validatePath(identity.token);
+    if (v !== undefined && v !== origToken) {
+      patch["prototypeToken.texture.src"] = v;
+    }
+  }
+
+  if (Object.hasOwn(identity, "biography")) {
+    const v = String(identity.biography ?? "");
+    if (v !== origBio) {
+      patch["system.details.biography.value"] = v;
+    }
+  }
+
+  if (Object.hasOwn(identity, "physical")) {
+    const v = String(identity.physical ?? "");
+    if (v !== origPhys) {
+      patch["system.details.appearance"] = v;
+    }
+  }
+
+  if (Object.hasOwn(identity, "patron")) {
+    const next = identity.patron || null;
+    if (next && !patrons.some((p) => p.patron && p.uuid === next))
+      throw new Error(
+        "Patron unavailable. Choose an approved patron or clear the selection.",
+      );
+    if (next !== (actor?.flags?.tomeshare?.patron ?? null))
+      patch["flags.tomeshare.patron"] = next;
+  }
+  return patch;
+}
+
+export async function chooseImage(key, current) {
+  if (typeof FilePicker === "undefined" || !FilePicker) {
+    return null;
+  }
+  return new Promise((resolve) => {
+    try {
+      const fp = new FilePicker({
+        type: "image",
+        current: current || "",
+        callback: (path) => {
+          resolve(typeof path === "string" ? path : null);
+        },
+      });
+      if (typeof fp.render === "function") {
+        fp.render(true);
+      }
+    } catch {
+      resolve(null);
+    }
+  });
+}

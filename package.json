@@ -1,0 +1,32 @@
+{
+  "name": "tomeshare",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Local-first tabletop RPG PDF content importer for Foundry VTT",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "tsc -b && vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc -b"
+  },
+  "devDependencies": {
+    "@tomeshare/core": "workspace:*",
+    "@tomeshare/schema": "workspace:*",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.0.0",
+    "prettier": "^3.0.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.0.0",
+    "vitest": "^3.0.0"
+  }
+}

@@ -1,9 +1,16 @@
-# User-owned PDFs are never committed
-extractor/sources/*.pdf
+# Source PDFs and anything derived from them NEVER enter git.
+# The proprietary workspace lives outside this repo by default
+# (F:/Projects/TomeShare-workspace); guard against in-tree copies too:
+**/*.pdf
+/workspace/
+/extracts/
+/compendiums/
 
-# Build output / scratch
-packs/
+# Build output / dependencies
+node_modules/
+dist/
 build/
+*.tsbuildinfo
 _tmp/
 __pycache__/
 *.pyc
@@ -12,3 +19,6 @@ __pycache__/
 .vscode/
 Thumbs.db
 desktop.ini
+
+# built module output (copy to Data/modules, never commit)
+apps/foundry-module/dist/
