@@ -142,7 +142,11 @@ const nodeName = (node) => (typeof node?.name === "string" && node.name) || "";
 const GENERIC_TRAIT_NAME = /^(bonus )?(traits?|proficienc)/i;
 function traitDisplayLabel(candidates, options, mode) {
   for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim() && !GENERIC_TRAIT_NAME.test(candidate.trim()))
+    if (
+      typeof candidate === "string" &&
+      candidate.trim() &&
+      !GENERIC_TRAIT_NAME.test(candidate.trim())
+    )
       return candidate.trim();
   }
   const suffix = mode === "expertise" ? " (Expertise)" : "";

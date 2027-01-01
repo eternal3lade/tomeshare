@@ -1,4 +1,4 @@
-"""Package reviewed Foundry dist and an offline Windows x64 CLI. No staging tree."""
+"""Package a reviewed Foundry build and an offline Windows x64 CLI. No staging tree."""
 import argparse
 from hashlib import sha256
 import json
@@ -45,13 +45,21 @@ ZOD_DEP = (ZOD, 'zod', 'MIT')
 PDF_DEP = (PDFJS, 'pdfjs-dist', 'Apache-2.0')
 
 
-def module_files():
-    files = {name: read(DIST, name) for name in ('module.json', 'main.js')}
+def module_files(dist):
+    files = {}
+    for path in sorted(dist.rglob('*')):
+        if not path.is_file() or path.suffix == '.map':
+            continue
+        name = path.relative_to(dist).as_posix()
+        files[name] = read(dist, name)
+    required = {'module.json', 'main.js', 'pdf.js', 'pdf.worker.js', 'tomeshare.css'}
+    missing = required - files.keys()
+    if missing:
+        raise ValueError(f'Incomplete module build; missing: {sorted(missing)}')
     if files['module.json'] != read(APP, 'module.json'):
         raise ValueError('Stale module manifest; rebuild first')
     for name in ('main.js', 'pdf.js'):
-        files[name] = read(DIST, name).removesuffix(f'//# sourceMappingURL={name}.map\n'.encode())
-    files['pdf.worker.js'] = read(DIST, 'pdf.worker.js')
+        files[name] = files[name].removesuffix(f'//# sourceMappingURL={name}.map\n'.encode())
     if files['pdf.worker.js'] != read(PDFJS, 'legacy/build/pdf.worker.min.mjs'):
         raise ValueError('PDF worker mismatch; rebuild with locked PDF.js')
     notices(files, [ZOD_DEP, PDF_DEP])
@@ -94,11 +102,15 @@ process.stdout.write(result.outputFiles[0].contents);
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--module-build', choices=['dist', 'free', 'release'], default='dist',
+                        help='Foundry build to package (default: dist)')
     parser.add_argument('output', type=Path, help='New directory outside the repository')
-    out = parser.parse_args().output.resolve()
+    args = parser.parse_args()
+    out = args.output.resolve()
     if out.is_relative_to(ROOT) or out.exists():
         parser.error('Use a NEW directory outside the repository')
-    module = module_files()
+    dist = DIST if args.module_build == 'dist' else APP / 'build' / args.module_build
+    module = module_files(dist)
     meta = json.loads(module['module.json'])
     version = meta['version']
     if meta['id'] != 'tomeshare-import' or not re.fullmatch(r'\d+\.\d+\.\d+(?:-rc\.\d+)?', version):

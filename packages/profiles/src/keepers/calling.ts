@@ -291,8 +291,9 @@ function legacyProse(
     elvenCraft: clean(craft1.craft! + " " + ib.craft!),
     elvishVitality: clean(ib.vitality),
     foeOfTheDarkLord: clean(
-      findBlock(p144, "You have advantage on Intelligence saving throws")
-        .text + " " + foe2.foe,
+      findBlock(p144, "You have advantage on Intelligence saving throws").text +
+        " " +
+        foe2.foe,
     ),
     lightOfTheTwoTrees: clean(hp.light!),
   };
@@ -300,10 +301,7 @@ function legacyProse(
 
 // ---------------- CURRENT (P34 de-interleaved columns) prose ----------------
 
-function cleanProse(
-  p143: { text: string }[],
-  p144: { text: string }[],
-): Prose {
+function cleanProse(p143: { text: string }[], p144: { text: string }[]): Prose {
   // Each column paragraph arrives as its own block; the prose is selected by
   // the same content anchors, and the between() spans now run inside blocks
   // printed in a single column.
@@ -377,10 +375,7 @@ function cleanProse(
       findBlock(p144, "When you are reduced to 0 Hit Points").text,
     ),
     foeOfTheDarkLord: clean(
-      findBlock(
-        p144,
-        "You have advantage on Intelligence saving throws",
-      ).text,
+      findBlock(p144, "You have advantage on Intelligence saving throws").text,
     ),
     lightOfTheTwoTrees: clean(
       findBlock(p144, "You gain proficiency in two saving throws").text,

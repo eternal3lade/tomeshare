@@ -53,8 +53,10 @@ def node(*args):
 
 module = root / 'tomeshare-import'
 assert json.loads((module / 'module.json').read_bytes())['id'] == module.name
-for name in ('main.js', 'pdf.js', 'pdf.worker.js'):
+for name in ('main.js', 'pdf.js', 'pdf.worker.js', 'tomeshare.css'):
     assert (module / name).is_file()
+assert (module / 'assets/icons/pipe.svg').is_file()
+assert (module / 'assets/trials-saruman-maps.json').is_file()
 for path in module.glob('*.js'):
     subprocess.run(['node', '--input-type=module', '--check'], input=path.read_bytes(), check=True, cwd=root)
 cli = 'tomeshare-cli/packages/cli/dist/main.mjs'

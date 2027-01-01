@@ -915,7 +915,9 @@ export function actors(
             const k = entityKey(r.name);
             return (
               k.length > 3 &&
-              !spreadHeads.some((hk) => hk && (" " + hk + " ").includes(" " + k + " ")) &&
+              !spreadHeads.some(
+                (hk) => hk && (" " + hk + " ").includes(" " + k + " "),
+              ) &&
               self.includes(" " + k + " ")
             );
           });

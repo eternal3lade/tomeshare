@@ -44,4 +44,13 @@ python tools/package-rc.py F:/Projects/TomeShare-workspace/release/rc1
 python tools/package-rc-test.py F:/Projects/TomeShare-workspace/release/check1
 ```
 
-The packager reads the freshly built module dist, bundles CLI sources and copies named runtime files only. ZIP names use the module RC version. The test builds twice with the same inputs and toolchain, compares checksums and runs a synthetic extraction from the unpacked software. Only the ZIPs and `SHA256SUMS` are distribution candidates, never the test directory. Inspect them before release; this does not replace live Foundry acceptance or license review.
+For a distribution build, build it first and pass the matching packager option:
+
+```powershell
+pnpm --filter @tomeshare/foundry-module-app build:release
+python tools/package-rc.py --module-build release F:/Projects/TomeShare-workspace/release/public1
+```
+
+The packager includes the complete module runtime, including CSS and assets, while excluding source maps. `--module-build free` selects the free distribution; the default remains the development `dist` build.
+
+The test builds twice with the same inputs and toolchain, compares checksums and runs a synthetic extraction from the unpacked software. Only the ZIPs and `SHA256SUMS` are distribution candidates, never the test directory. Inspect them before release; this does not replace live Foundry acceptance or license review.
